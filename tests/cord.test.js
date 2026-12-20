@@ -1,0 +1,102 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {existsSync,readFileSync} from 'node:fs'
+import {sampleCord} from '../web/cord.js'
+
+const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]))
+const length=p=>p.slice(1).reduce((total,v,i)=>total+distance(v,p[i]),0)
+
+test('axle interception keeps the trailing axle and the finger attached',()=>{
+  const a={balls:[[1,0,0]],strings:[[[0,0,0],[1,1,0],'L7','Y0']],L:{7:[2,2,0]}}
+  const b={balls:[[2,0,0]],strings:[[[0,0,0],'Y0','L7','Y0']],L:{7:[3,2,0]}}
+  assert.deepEqual(sampleCord(a,b,0,.5),[[0,0,0],[1.5,.5,0],[2.5,2,0],[1.5,0,0]])
+})
+
+test('a disappearing bend reaches the moving straight strand continuously',()=>{
+  const a={strings:[[[0,0,0],[1,1,0],'Y0']],balls:[[2,0,0]]}
+  const b={strings:[[[0,0,0],'Y0']],balls:[[3,0,0]]}
+  assert.deepEqual(sampleCord(a,b,0,.5),[[0,0,0],[1.25,.5,0],[2.5,0,0]])
+  const flat={strings:[['Y0','Y0']],balls:[[1,0,0]]}
+  assert.ok(sampleCord(a,flat,0,.5).flat().every(Number.isFinite))
+})
+
+const file=new URL('../motion.json',import.meta.url)
+test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',
+  {skip:!existsSync(file)},()=>{
+  const {frames}=JSON.parse(readFileSync(file,'utf8'))
+  const a=frames[91],b=frames[92]
+  const p=sampleCord(a,b,0,(3.05-a.t)/(b.t-a.t))
+  const xy=p.map(([x,y])=>[227+338*(x-p.at(-1)[0]),643-338*(y-p.at(-1)[1])])
+  assert.ok(distance(xy[3],[247,611])<3)
+  assert.ok(distance(xy[5],[242,633])<3)
+  assert.ok(distance(xy[4],[275,629])<4)
+  assert.ok(distance(xy[1],[223,574])<3)
+  assert.ok(Math.abs(length(p)-1.16)<1e-5)
+  for(let i=89;i<100;i++){
+    for(let h=1;h<8;h++){
+      const curve=sampleCord(frames[i],frames[i+1],0,h/8)
+      const pairs=curve.filter((point,j)=>curve.slice(j+1).some(q=>distance(q,point)<1e-8))
+      assert.equal(pairs.length,3,'two junctions plus the repeated axle at '+i)
+    }
+  }
+})
+
+test('4.36 s retains the branch, two long sides and the short closing edge',
+  {skip:!existsSync(file)},()=>{
+  const {frames}=JSON.parse(readFileSync(file,'utf8'))
+  const a=frames[130],b=frames[131]
+  const p=sampleCord(a,b,0,(4.36-a.t)/(b.t-a.t))
+  const xy=p.map(([x,y])=>[318.8+338*(x-p.at(-1)[0]),665-338*(y-p.at(-1)[1])])
+  assert.deepEqual(p[1],p.at(-2))
+  assert.deepEqual(p[2],p.at(-1))
+  assert.ok(distance(xy[1],[294.4,638.2])<2)
+  assert.ok(distance(xy[1],xy[2])>34)
+  assert.ok(distance(xy[4],xy[6])>15)
+  assert.ok(Math.abs(length(p)-1.16)<1e-5)
+})
+
+test('no boundary jump in the corrected recording',{skip:!existsSync(file)},()=>{
+  const {frames}=JSON.parse(readFileSync(file,'utf8'))
+  for(let i=1;i<frames.length;i++){
+    const a=frames[i-1],b=frames[i]
+    for(let h=0;h<=8;h++){
+      const curve=sampleCord(a,b,0,h/8)
+      assert.ok(Math.abs(length(curve)-1.16)<.00001,'length drift at '+i)
+      const depths=[...sampleCord(a,b,0,0),...sampleCord(a,b,0,1)].map(p=>p[2])
+      const low=Math.min(...depths),high=Math.max(...depths)
+      assert.ok(curve.every(p=>p[2]>=low-1e-7 && p[2]<=high+1e-7))
+      assert.equal(a.strings.length,1)
+    }
+    for(const t of [0,1]){
+      const limit=sampleCord(a,b,0,t===0?1e-8:1-1e-8)
+      const pose=sampleCord(a,b,0,t)
+      assert.ok(Math.abs(length(pose)-length(limit))<1e-6,'length jump at '+i)
+      for(const p of pose)assert.ok(limit.some(q=>distance(p,q)<1e-6),'corner lost at '+i)
+    }
+  }
+  const approach=x=>{
+    const p=sampleCord(frames[45],frames[46],0,x)
+    return distance(p[frames[46].strings[0].indexOf('Y0')],p.at(-1))
+  }
+  assert.ok(approach(.3)>.05)
+  assert.ok(approach(.9)<.015)
+  assert.equal(approach(1),0)
+  const lengths=Array.from({length:111},(_,ms)=>{
+    const t=1.51+ms/1000
+    const i=frames.findLastIndex(f=>f.t<=t),a=frames[i],b=frames[i+1]
+    return length(sampleCord(a,b,0,(t-a.t)/(b.t-a.t)))
+  })
+  assert.ok(Math.max(...lengths)-Math.min(...lengths)<.00001)
+})
+
+test('rotation correction leaves a planar strand in its measured plane',()=>{
+  const pose=(end,tag)=>({strings:[[[0,0,.42],end]],phase:[tag]})
+  const a=pose([1,0,.42],'normal')
+  for(const [tag,len] of [['normal',1],['return',.4],['throw',1.2]]){
+    const b=pose([0,len,.42],tag)
+    const p=sampleCord(a,b,0,.5)
+    assert.ok(p.every(v=>v[2]===.42))
+    assert.ok(Math.abs(length(p)-(1+len)/2)<1e-5)
+  }
+})
+

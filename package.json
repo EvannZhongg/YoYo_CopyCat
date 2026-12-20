@@ -1,0 +1,23 @@
+{
+  "name": "yoyo_copycat",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": ".venv\\\\Scripts\\\\python.exe -m unittest discover -s tests && node --test tests/cord.test.js",
+    "build": "vite build web --outDir ../dist --emptyOutDir",
+    "start": ".venv\\\\Scripts\\\\python.exe -m uvicorn server:app --port 8765"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "lucide": "^1.94.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^7.3.6"
+  }
+}
+

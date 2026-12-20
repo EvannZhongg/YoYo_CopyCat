@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YoYo Lab · 悠悠球招式研习室</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header><div class="inner">
+  <div class="brand"><svg viewBox="0 0 46 44" width="43" height="43" fill="none" aria-hidden="true"><g transform="rotate(-34 23 22)" fill="#305ff4"><ellipse cx="14" cy="22" rx="8" ry="17"/><rect x="13" y="18" width="19" height="8"/><ellipse cx="30" cy="22" rx="10" ry="18" stroke="white" stroke-width="2.4"/><ellipse cx="30" cy="22" rx="4.7" ry="10" stroke="white" stroke-width="2.4"/></g></svg>YoYo Lab</div>
+  <nav><button class="active" id="desk"><i data-lucide="box"></i>练习台</button><button id="library"><i data-lucide="folder-open"></i>我的招式</button></nav>
+  <div class="actions"><button id="help" title="使用指南"><i data-lucide="circle-help"></i><span>使用指南</span></button>
+  <button id="upload" class="primary"><i data-lucide="upload"></i>上传视频</button></div>
+</div></header>
+<main>
+<section class="player" id="player" aria-busy="true">
+  <div id="stage">
+    <div class="overlay">
+      <div class="heading">
+        <div><h1 id="name">侧挂搭绳</h1><b id="division">1A</b></div>
+        <span id="subtitle">Trapeze</span>
+        <span id="cordState" title="各绳当前状态及估算放出长度"></span>
+      </div>
+      <div class="views">
+        <button class="selected" data-view="home">自由</button>
+        <button data-view="front">正面</button><button data-view="side">侧面</button>
+        <button data-view="back">背面</button><button data-view="top">俯视</button>
+      </div>
+    </div>
+    <canvas class="axis" width="160" height="160"></canvas>
+    <div class="hint"><i data-lucide="mouse"></i>拖动旋转 · 滚轮缩放</div>
+    <div class="tools">
+      <button id="hands" title="聚焦双手"><i data-lucide="scan"></i></button>
+      <button id="zoomIn" title="放大"><i data-lucide="plus"></i></button>
+      <button id="zoomOut" title="缩小"><i data-lucide="minus"></i></button>
+      <button id="reset" title="重置视角"><i data-lucide="rotate-ccw"></i></button>
+    </div>
+    <video muted playsinline id="original" hidden></video>
+  </div>
+  <div class="timeline">
+    <div class="ruler" id="ruler"></div>
+    <div class="track"><div id="fill"></div><div id="markers"></div>
+      <input type="range" min="0" max="6" step="any" value="3.6" id="seek" aria-label="时间轴">
+    </div>
+    <div class="controls">
+      <div class="transport"><button id="prev" title="上一帧 (←)"><i data-lucide="step-back"></i></button>
+      <button id="play" title="播放或暂停 (空格)"><i data-lucide="play"></i></button>
+      <button id="next" title="下一帧 (→)"><i data-lucide="step-forward"></i></button>
+      <div class="time"><strong id="elapsed">00:03.60</strong> / <span id="duration">00:06.00</span></div></div>
+      <div class="options">
+        <button id="compare" hidden title="原片对照"><i data-lucide="picture-in-picture-2"></i><span>原片</span></button>
+        <label class="speed"><select id="rate" aria-label="播放速度">
+          <option value=".25">0.25×</option><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1.0×</option><option value="1.5">1.5×</option><option value="2">2.0×</option>
+        </select><i data-lucide="chevron-down"></i></label>
+        <button id="loop" title="循环播放"><i data-lucide="repeat"></i></button>
+        <button id="expand" title="全屏"><i data-lucide="maximize"></i></button>
+      </div>
+    </div>
+  </div>
+</section>
+<aside>
+  <section class="steps panel">
+    <div class="panelTitle"><h2><i data-lucide="list-video"></i>动作拆解</h2><span id="count"></span></div>
+    <div id="steps"></div>
+    <div class="repeatStep"><button id="segment"><i data-lucide="repeat-1"></i>循环当前步骤</button></div>
+  </section>
+  <section class="layers panel">
+    <div class="panelTitle"><h2><i data-lucide="layers"></i>显示设置</h2></div>
+    <label><i data-lucide="person-standing"></i>人物模型<input type="checkbox" role="switch" data-layer="rig" checked></label>
+    <label><i data-lucide="spline"></i>悠悠球绳<input type="checkbox" role="switch" data-layer="cord" checked></label>
+    <label><i data-lucide="orbit"></i>运动轨迹<input type="checkbox" role="switch" data-layer="trail" checked></label>
+    <label><i data-lucide="grid-3x3"></i>空间网格<input type="checkbox" role="switch" data-layer="grid" checked></label>
+  </section>
+</aside>
+</main>
+<dialog id="modal">
+<div class="panelTitle"><h2 id="dialogTitle"></h2><button id="close" title="关闭"><i data-lucide="x"></i></button></div>
+<div id="content"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="./main.js"></script>
+</body></html>

@@ -1,0 +1,251 @@
+import {studio} from './scene.js'
+import {createIcons,Box,FolderOpen,CircleHelp,Upload,Mouse,Scan,Plus,Minus,RotateCcw,
+  StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
+  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo} from 'lucide'
+const icons={Box,FolderOpen,CircleHelp,Upload,Mouse,Scan,Plus,Minus,RotateCcw,StepBack,Play,Pause,
+  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo}
+const paint=()=>createIcons({icons})
+const $=s=>document.querySelector(s)
+const all=s=>[...document.querySelectorAll(s)]
+const click=(id,fn)=>$('#'+id).addEventListener('click',fn)
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const time=t=>[Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')
+const precise=t=>time(t)+'.'+String(Math.floor(t*100+.0001)%100).padStart(2,'0')
+const modal=$('#modal'),content=$('#content'),video=$('#original'),seek=$('#seek')
+let clip,id,models,viewer,now=0,active=-1,playing=false,loop='none',last=0,request,notice
+paint()
+
+function toast(msg){
+  clearTimeout(notice)
+  $('#toast').textContent=msg;$('#toast').hidden=false
+  notice=setTimeout(()=>$('#toast').hidden=true,3800)
+}
+async function api(path,options){
+  const response=await fetch('/api/'+path,options)
+  if(!response.ok){
+    const info=await response.json().catch(()=>({}))
+    const d=info.detail
+    throw Error(typeof d==='string'?d:d?.[0]?.msg||'本地服务暂时不可用')
+  }
+  return response.json()
+}
+function highlight(){
+  const index=clip.steps.findLastIndex(s=>s.t<=now)
+  if(active===index)return
+  active=index
+  $('#count').textContent=(active+1)+' / '+clip.steps.length
+  const items=all('.step')
+  items.forEach((item,i)=>item.classList.toggle('current',i===active))
+  const parent=$('#steps'),item=items[active]
+  const offset=item.getBoundingClientRect().top-parent.getBoundingClientRect().top
+  if(offset<0||offset+item.offsetHeight>parent.clientHeight)parent.scrollTop+=offset-8
+}
+function sync(){
+  if(video.hidden)return
+  // Frame timestamps are rounded to microseconds. Seek just inside the
+  // selected frame to avoid displaying the previous one when stepping.
+  const target=playing?now:Math.min(clip.duration,now+1e-5)
+  if(!playing||Math.abs(video.currentTime-now)>1.25/clip.fps)video.currentTime=target
+  video.playbackRate=Number($('#rate').value)
+  if(playing&&video.paused)video.play().catch(()=>{})
+  if(!playing)video.pause()
+}
+function render(t){
+  now=Math.min(clip.duration,Math.max(t,0))
+  seek.value=now
+  $('#elapsed').textContent=precise(now)
+  $('#fill').style.width=100*now/clip.duration+'%'
+  highlight()
+  viewer.show(now)
+  sync()
+}
+function animate(stamp){
+  if(!playing)return
+  let t=now+Math.min((stamp-last)/1000,.15)*Number($('#rate').value)
+  last=stamp
+  if(loop==='step'&&t>=(clip.steps[active+1]?.t??clip.duration))t=clip.steps[active].t
+  if(t>=clip.duration){
+    if(loop==='all')t=0
+    else {pause();render(clip.duration);return}
+  }
+  render(t)
+  request=requestAnimationFrame(animate)
+}
+function toggle(){
+  if(playing)return pause()
+  if(now>=clip.duration)render(loop==='step'?clip.steps[active].t:0)
+  playing=true
+  $('#play').innerHTML='<i data-lucide="pause"></i>';paint()
+  last=performance.now()
+  request=requestAnimationFrame(animate)
+}
+function pause(){
+  if(!playing)return
+  playing=false;cancelAnimationFrame(request);video.pause()
+  $('#play').innerHTML='<i data-lucide="play"></i>';paint()
+}
+function repeat(mode){
+  loop=loop===mode?'none':mode
+  $('#loop').classList.toggle('on',loop==='all')
+  $('#segment').classList.toggle('on',loop==='step')
+  $('#segment').lastChild.textContent=loop==='step'?'取消步骤循环':'循环当前步骤'
+}
+function step(dir){
+  pause()
+  const next=dir>0?clip.frames.find(f=>f.t>now+1e-6):clip.frames.findLast(f=>f.t<now-1e-6)
+  render(next?.t??(dir>0?clip.duration:0))
+}
+function selectView(mode){
+  all('[data-view]').forEach(el=>el.classList.toggle('selected',el.dataset.view===mode))
+}
+async function load(key='demo',original=false,cached=null,at=0){
+  pause()
+  const data=cached||await api('clips/'+key)
+  id=key;clip=data;active=-1
+  repeat('none')
+  modal.close()
+  video.pause();video.removeAttribute('src');video.load()
+  $('#compare').hidden=!original;$('#compare').classList.toggle('on',original)
+  video.hidden=!original
+  if(original)video.src='/api/video/'+key
+  $('#name').textContent=data.name;$('#name').title=data.name
+  $('#division').textContent=data.division
+  $('#subtitle').textContent=key==='demo'?'Trapeze  ·  示范':models.divisions[clip.division].label+' · '+(clip.source==='estimate'?'单目估算':'Agent 导入')
+  $('#duration').textContent=precise(clip.duration)
+  seek.max=clip.duration
+  $('#steps').innerHTML=clip.steps.map((s,i)=>'<button class="step"><span class="number">'+(i+1)+'</span><b>'+esc(s.title)+'</b><time>'+precise(s.t)+'</time><small>'+esc(s.note)+'</small></button>').join('')
+  all('.step').forEach((el,i)=>el.onclick=()=>{pause();render(clip.steps[i].t)})
+  $('#markers').innerHTML=clip.steps.slice(1).map(s=>'<i style="left:'+100*s.t/clip.duration+'%"></i>').join('')
+  const ticks=clip.duration===6?6:5
+  $('#ruler').style.setProperty('--tick',100/(ticks*10)+'%')
+  $('#ruler').innerHTML=Array.from({length:ticks+1},(_,i)=>{
+    const t=clip.duration*i/ticks
+    return '<span style="left:'+100*i/ticks+'%">'+(clip.duration<5?t.toFixed(1)+'s':time(t))+'</span>'
+  }).join('')
+  const start=key==='demo'?3.63:Math.min(clip.duration,Math.max(0,at))
+  viewer.load(clip,start);render(start);selectView('home')
+  $('#player').removeAttribute('aria-busy')
+}
+function dialog(title,html){
+  pause()
+  $('#dialogTitle').textContent=title
+  content.innerHTML=html;paint()
+  if(!modal.open)modal.showModal()
+}
+function showError(err){
+  
+  dialog('无法完成操作','<p class="error">'+esc(err.message)+'</p><button class="primary" id="retry">重新选择文件</button>')
+  click('retry',upload)
+}
+function upload(){
+  dialog('上传招式视频',`
+    <label class="drop" id="drop"><i data-lucide="file-video"></i><strong id="fileName">点击选择或拖入视频</strong>
+    <small>建议正面拍摄，双手和球保持在画面内</small>
+    <input id="file" type="file" accept="video/*" hidden></label>
+    <div class="fields">
+    <label>组别<select id="group">${Object.entries(models.divisions).map(([d,s])=>'<option value="'+d+'">'+d+' · '+s.label+'</option>').join('')}</select></label>
+    <label>出球手<select id="hand"><option value="R">右手</option><option value="L">左手</option></select></label></div>
+    <p>限 120 秒、256 MB 以内。原片和结果保存在本机。单目深度、遮挡和绕绳关系为估算。</p>
+    <button class="primary" id="submit">开始解析</button>
+    <footer><button class="link" id="import">导入 Agent JSON</button><a href="/api/schema" download="yoyo.schema.json">下载协议</a></footer>
+    <input type="file" id="json" accept=".json" hidden>`)
+  let file
+  const pick=f=>{file=f;$('#fileName').textContent=f?.name||'点击选择或拖入视频'}
+  $('#file').onchange=e=>pick(e.target.files[0])
+  $('#drop').ondragover=e=>e.preventDefault()
+  $('#drop').ondrop=e=>{e.preventDefault();pick(e.dataTransfer.files[0])}
+  $('#group').onchange=e=>$('#hand').disabled=['2A','3A'].includes(e.target.value)
+  click('import',()=>$('#json').click())
+  $('#json').onchange=async e=>{
+    const file=e.target.files[0]
+    if(!file)return
+    try{
+      const row=await api('clips',{method:'POST',headers:{'Content-Type':'application/json'},body:await file.text()})
+      await load(row.id)
+    }catch(e){showError(e)}
+  }
+  click('submit',async()=>{
+    if(!file)return $('#file').click()
+    if(file.size>256*1024**2)return showError(Error('请选择 256 MB 以内的视频'))
+    const body=new FormData()
+    body.set('video',file);body.set('division',$('#group').value);body.set('hand',$('#hand').value)
+    
+    dialog('正在解析','<p id="phase">准备视频和模型…</p><progress max="100" value="0"></progress><p>可关闭窗口继续练习，完成后在「我的招式」中查看。</p>')
+    const task=$('#phase'),bar=$('progress')
+    try{
+      const {id:key}=await api('analyze',{method:'POST',body})
+      while(true){
+        const row=await api('jobs/'+key)
+        if(row.error)throw Error(row.error)
+        if(row.clip){
+          
+          if(modal.open&&task.isConnected)await load(key,row.clip.video)
+          else toast('解析完成，已保存到「我的招式」')
+          break
+        }
+        bar.value=row.progress
+        task.textContent=(row.progress===0?'等待解析':row.progress<90?'追踪人体、手指和球位':'重建绳路并生成回放')+' · '+row.progress+'%'
+        await new Promise(r=>setTimeout(r,400))
+      }
+    }catch(err){
+      
+      if(modal.open&&task.isConnected)showError(err)
+      else toast(err.message)
+    }
+  })
+}
+async function library(){
+  try{
+    const rows=[{id:'demo',name:'侧挂搭绳 · 示范',division:'1A',duration:6},...await api('clips')]
+    dialog('我的招式',rows.map(r=>'<button class="entry"><b>'+r.division+'</b><span>'+esc(r.name)+'</span><small>'+precise(r.duration)+'</small></button>').join('')+
+      '<footer><a download="motion.json" href="/api/clips/'+id+'">导出当前动作 JSON</a><button class="link" id="add">上传或导入</button></footer>')
+    all('.entry').forEach((el,i)=>el.onclick=()=>load(rows[i].id,rows[i].video).catch(showError))
+    click('add',upload)
+  }catch(err){showError(err)}
+}
+click('desk',()=>{modal.close();viewer.view();selectView('home')})
+click('help',()=>dialog('使用指南',`
+  <p><b>观察动作</b><br>拖动旋转，右键拖动平移，滚轮缩放。触屏可双指缩放和平移。点击取景框聚焦双手，点击回转箭头复位。</p>
+  <p><b>慢放练习</b><br>点击步骤跳转，按空格播放或暂停，方向键逐帧查看。开启步骤循环可反复练习一个动作。</p>
+  <p><b>阅读结果</b><br>橙色为球绳，蓝色虚线为球的历史轨迹。单目深度、手指遮挡、绳路与配重为近似，建议打开原片核对。示范为手工编排。</p>
+  <p><b>接入 Agent</b><br>在「我的招式」导出动作 JSON，在上传窗口导入修订版。协议版本为 yoyo/1。</p>
+  <footer><a href="/api/schema" download="yoyo.schema.json">下载 JSON Schema</a><a href="/docs" target="_blank">本地 API 文档</a></footer>`))
+click('upload',upload);click('library',library);click('close',()=>modal.close())
+click('prev',()=>step(-1));click('next',()=>step(1));click('play',toggle)
+click('loop',()=>repeat('all'));click('segment',()=>repeat('step'))
+click('compare',()=>{video.hidden=!video.hidden;$('#compare').classList.toggle('on',!video.hidden);if(video.hidden)video.pause();else sync()})
+click('expand',async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await $('#player').requestFullscreen()})
+seek.oninput=()=>{pause();render(Number(seek.value))}
+all('[data-view]').forEach(el=>el.onclick=()=>{selectView(el.dataset.view);viewer.view(el.dataset.view)})
+all('[data-layer]').forEach(el=>el.onchange=()=>{viewer.settings[el.dataset.layer]=el.checked;viewer.show(now)})
+click('zoomIn',()=>viewer.zoom(.8));click('zoomOut',()=>viewer.zoom(1.25))
+click('hands',()=>{selectView('home');viewer.view('hands')})
+click('reset',()=>{selectView('home');viewer.view()})
+$('#stage').addEventListener('pointermove',e=>{if(e.buttons&&e.target.tagName==='CANVAS')selectView('home')})
+window.addEventListener('keydown',e=>{
+  if(!clip||modal.open||e.target.tagName==='SELECT'||e.altKey||e.ctrlKey)return
+  if(['Space','ArrowRight','ArrowLeft'].includes(e.code)){
+    e.preventDefault()
+    if(e.code==='Space')toggle()
+    else step(e.code==='ArrowRight'?1:-1)
+  }
+})
+async function init(){
+  models=await api('models')
+  viewer=studio($('#stage'),models)
+  const params=new URLSearchParams(location.search)
+  const key=params.get('clip')
+  if(key&&/^[0-9a-f]{32}$/.test(key)){
+    const row=(await api('clips')).find(r=>r.id===key)
+    if(row){
+      await load(key,row.video,null,Number(params.get('t'))||0)
+      if(params.get('view')==='hands')viewer.view('hands')
+      return
+    }
+    toast('未找到指定记录，已打开示范')
+  }
+  await load('demo')
+}
+init().catch(e=>{console.error(e);toast('加载失败 · '+e.message)})
+
+

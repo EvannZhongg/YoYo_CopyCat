@@ -1,0 +1,11 @@
+.venv/
+node_modules/
+dist/
+data/
+scratch/
+__pycache__/
+*.pyc
+models/end2end.onnx
+models/rtmw.zip
+YoYo-Lab-Windows.zip
+*.log

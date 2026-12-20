@@ -1,0 +1,116 @@
+import unittest
+from unittest.mock import patch
+import numpy as np
+import calibration
+from pydantic import ValidationError
+from demo import demonstration
+from motion import Motion, ROOT, CATALOG, weights
+from analyze import analyze, lift, chapters
+from collision import clearance
+
+class Protocol(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.demo = demonstration()
+
+    def test_weights(self):
+        self.assertTrue(weights().exists())
+
+    def test_demo_phases(self):
+        frames = self.demo.frames
+        self.assertEqual({f.phase[0] for f in frames},{"normal","throw","return"})
+        for frame in frames:
+            self.assertAlmostEqual(frame.cord_length(0),.865,delta=.00001)
+        obj = self.demo.model_dump()
+        for i,bad in [(25,"normal"),(25,"return"),(345,"throw")]:
+            old = obj["frames"][i]["phase"][0]
+            obj["frames"][i]["phase"][0] = bad
+            with self.assertRaises(ValidationError):
+                Motion.model_validate(obj)
+            obj["frames"][i]["phase"][0] = old
+
+    def test_demo_response_isolation(self):
+        from server import demo
+        first = demo()
+        first.headers["content-encoding"] = "gzip"
+        second = demo()
+        self.assertNotIn("content-encoding",second.headers)
+        self.assertEqual(first.body,second.body)
+
+    def test_protocol(self):
+        for division, spec in CATALOG["divisions"].items():
+            obj = self.demo.model_dump()
+            obj["division"] = division
+            obj["frames"] = obj["frames"][:2]
+            count = spec["count"]
+            for f in obj["frames"]:
+                f["balls"] *= count
+                f["axes"] *= count
+                f["phase"] *= count
+                f["wound"] *= count
+                if count==2:
+                    f["strings"].append(["L10","Y1"])
+                elif division=="4A":
+                    f["strings"] = [["R10","Y0","L7"]]
+                elif division=="5A":
+                    f["weight"] = [0,0,.35]
+                    f["strings"] = [["CW","R9","Y0"]]
+            Motion.model_validate(obj)
+            obj["frames"][0]["strings"][0][-1] = "Y0" if division=="4A" else "R4"
+            with self.assertRaises(ValidationError):
+                Motion.model_validate(obj)
+
+    def test_invalid(self):
+        for prop,value in [("L",[]),("strings",[["R10","L8"]]),("strings",[["R10","CW","Y0"]]),
+                           ("strings",[["R10","Y0"]]*3),("t",1),("balls",[[float("nan"),0,0]])]:
+            obj = self.demo.model_dump()
+            obj["frames"] = obj["frames"][:2]
+            obj["frames"][0][prop]=value
+            with self.assertRaises(ValidationError):
+                Motion.model_validate(obj)
+
+    def test_opening(self):
+        video = next((ROOT/"video_test").glob("*.mp4"),None)
+        if not video:
+            self.skipTest("Local sample absent")
+        with patch("analyze.lift",wraps=lift) as solve:
+            clip = analyze(video,automatic=False)
+            points,_,_,spans = solve.call_args.args[:4]
+        self.assertEqual(clip.source,"estimate")
+        marks = calibration.lookup(video,"1A","R")
+        if marks:
+            targets = np.array(marks["ball"])
+            xy = np.array([f.balls[0][:2] for f in clip.frames])
+            projected = points[:,[5,6]].mean(1)+xy*[1,-1]*np.array(spans)[:,None]/CATALOG["rig"]["shoulders"]
+            error = np.linalg.norm(projected-targets[:,:2],axis=1)
+            self.assertLess(error[targets[:,2]>0].max(),30)
+        for data in [clip,self.demo]:
+            frames = data.model_dump()["frames"]
+            # Test both recorded poses and player interpolation at 240 Hz.
+            for t in np.arange(0,.10001,1/240):
+                i = max(j for j,f in enumerate(frames) if f["t"]<=t)
+                f,g = frames[i:i+2]
+                u = (t-f["t"])/(g["t"]-f["t"])
+                pose = {k:np.array(f[k])*(1-u)+np.array(g[k])*u for k in ("body","L","R","balls")}
+                self.assertAlmostEqual(clearance(pose,.03574,0),pose["balls"][0,2],delta=.002)
+                for e,w in [(7,9),(8,10)]:
+                    forearm = np.linspace(pose["body"][e],pose["body"][w],40)
+                    # Conservative elliptic torso expanded by forearm radius.
+                    gap = (forearm[:,0]/.249)**2+(forearm[:,2]/.173)**2
+                    self.assertGreater(gap.min(),1,(t,e,forearm[gap.argmin()]))
+        self.assertEqual(clip.frames[0].t,0)
+        self.assertGreater(clip.frames[0].body[10][2],.21)
+
+    def test_division_lifting(self):
+        # Deterministic image-space proxy to exercise all five constraint solvers.
+        p = np.zeros((2,133,2))
+        p[:,5,0],p[:,6,0]=50,-50
+        p[:,7],p[:,8]=[70,38],[-70,38]
+        p[:,9],p[:,10]=[35,45],[-35,45]
+        p[:,11],p[:,12]=[20,130],[-20,130]
+        tracks=[(np.array([[x,80],[x,75]]),[.8,.9]) for x in (15,-28)]
+        for d in CATALOG["divisions"]:
+            poses = lift(p,np.ones((2,133)),tracks,[100,100],[0,.04],d,"R",[{},{}])
+            Motion(version="yoyo/1",division=d,name="test",fps=25,duration=.08,
+                   frames=poses,steps=chapters(poses,25),source="estimate")
+

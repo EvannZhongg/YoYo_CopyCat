@@ -1,0 +1,24 @@
+{
+  "pose": {
+    "name": "RTMW WholeBody · 133",
+    "file": "end2end.onnx",
+    "sha256": "68db326c5c6f3273456f803eae0faf5440478369f2c3ee67258d2f36512e8d76",
+    "archive": "rtmw.zip",
+    "input": [192,256], "split": 2,
+    "mean": [123.675,116.28,103.53], "std": [58.395,57.12,57.375]
+  },
+  "rig": {"shoulders":0.395,"upperArm":0.31,"forearm":0.265,"palm":0.089,
+    "fingers":[[0.039,0.031,0.026],[0.041,0.026,0.019],[0.045,0.029,0.021],[0.042,0.027,0.019],[0.033,0.021,0.017]]},
+  "profiles": {
+    "butterfly":{"diameter":56,"width":44.4,"gap":4.7,"source":"https://yoyofactory.com/products/shutter-yoyo"},
+    "loop":{"diameter":58.79,"width":33.9,"gap":1.95,"source":"https://yoyofactory.com/en-ca/products/loop-720-yoyo"},
+    "wide":{"diameter":77.09,"width":59.05,"gap":2.5,"source":"https://yoyofactory.com/products/flight-yoyo"}
+  },
+  "divisions":{
+    "1A":{"label":"单手线上","profile":"butterfly","count":1},
+    "2A":{"label":"双手回旋","profile":"loop","count":2},
+    "3A":{"label":"双手线上","profile":"butterfly","count":2},
+    "4A":{"label":"离绳","profile":"wide","count":1},
+    "5A":{"label":"离手","profile":"butterfly","count":1}
+  }
+}

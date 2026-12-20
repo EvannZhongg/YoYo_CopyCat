@@ -1,0 +1,147 @@
+import json
+import logging
+import re
+import shutil
+import subprocess
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+import imageio_ffmpeg
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from demo import demonstration
+from motion import ROOT, Division, Motion, CATALOG
+
+app = FastAPI(title="YoYo Lab",version="1.0")
+app.add_middleware(GZipMiddleware,minimum_size=2048,compresslevel=3)
+app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
+DATA = ROOT / "data"
+DATA.mkdir(exist_ok=True)
+queue = ThreadPoolExecutor(1)
+jobs = {}
+
+def folder(key):
+    if not re.fullmatch("[a-f0-9]{32}",key):
+        raise HTTPException(404,"记录不存在")
+    return DATA/key
+
+def save(key, clip):
+    path = folder(key)
+    path.mkdir(exist_ok=True)
+    (path/"motion.json").write_text(clip.model_dump_json(exclude_none=True),encoding="utf8")
+    metadata = dict(id=key,name=clip.name,division=clip.division,duration=clip.duration,
+                    source=clip.source,video=(path/"preview.mp4").exists())
+    temp = path/"meta.tmp"
+    temp.write_text(json.dumps(metadata,ensure_ascii=False),encoding="utf8")
+    temp.replace(path/"meta.json")
+    return metadata
+
+def preview(path):
+    for encoder in ("h264_nvenc","libx264"):
+        cmd = [imageio_ffmpeg.get_ffmpeg_exe(),"-v","error","-y","-protocol_whitelist","file",
+               "-i",str(path/"input.video"),"-an","-vf","scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+               "-c:v",encoder,"-pix_fmt","yuv420p","-movflags","+faststart",str(path/"preview.mp4")]
+        if subprocess.run(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=150).returncode==0:
+            return
+    (path/"preview.mp4").unlink(missing_ok=True)
+
+def process(key,name,division,hand):
+    path = folder(key)
+    try:
+        from analyze import analyze
+        def progress(value):
+            jobs[key] = dict(progress=value)
+        progress(1)
+        clip = analyze(path/"input.video",division,name,progress,hand)
+        progress(95)
+        try:
+            preview(path)
+        except (OSError,subprocess.TimeoutExpired):
+            logging.exception("Original preview unavailable")
+            (path/"preview.mp4").unlink(missing_ok=True)
+        save(key,clip)
+        jobs.pop(key,None)
+    except Exception as exc:
+        logging.exception("Analysis failed")
+        reason = str(exc) if type(exc) is ValueError else "解析失败，请检查视频格式和本地模型"
+        jobs[key] = dict(error=reason)
+        shutil.rmtree(path)
+
+@app.get("/api/models")
+def models():
+    return CATALOG
+
+@app.get("/api/schema")
+def schema():
+    return Motion.model_json_schema()
+
+@app.get("/api/clips")
+def clips():
+    return [json.loads(p.read_text("utf8")) for p in
+            sorted(DATA.glob("*/meta.json"),key=lambda p:p.stat().st_mtime,reverse=True)]
+
+@app.post("/api/analyze",status_code=202)
+def upload(video:UploadFile=File(),division:Division=Form(),hand:Literal["R","L"]=Form("R")):
+    if not video.size or video.size>256*1024**2:
+        raise HTTPException(413,"视频须在 256 MB 以内")
+    key = uuid.uuid4().hex
+    path = folder(key)
+    path.mkdir()
+    with (path/"input.video").open("wb") as stream:
+        shutil.copyfileobj(video.file,stream)
+    jobs[key] = dict(progress=0)
+    queue.submit(process,key,Path(video.filename or "练习").stem or "练习",division,hand)
+    return dict(id=key)
+
+@app.post("/api/clips")
+def submit(clip:Motion,original:str|None=None):
+    key = uuid.uuid4().hex
+    if original:
+        src = folder(original)/"preview.mp4"
+        if not src.is_file():
+            raise HTTPException(404,"原片不存在")
+        folder(key).mkdir()
+        shutil.copyfile(src,folder(key)/"preview.mp4")
+    return save(key,clip)
+
+@app.get("/api/jobs/{key}")
+def job(key:str):
+    if key in jobs:
+        return jobs[key]
+    info = folder(key)/"meta.json"
+    if not info.exists():
+        raise HTTPException(404,"未找到任务")
+    return dict(progress=100,clip=json.loads(info.read_text("utf8")))
+
+@lru_cache(maxsize=1)
+def demo_bytes():
+    return demonstration().model_dump_json(exclude_none=True).encode("utf8")
+
+@app.get("/api/clips/demo")
+def demo():
+    # GZipMiddleware mutates response headers. Only the body may be shared.
+    return Response(demo_bytes(),media_type="application/json")
+
+@app.get("/api/clips/{key}")
+def motion(key:str):
+    file = folder(key)/"motion.json"
+    if not file.exists():
+        raise HTTPException(404,"未找到动作数据")
+    return FileResponse(file,media_type="application/json")
+
+@app.get("/api/video/{key}")
+def video(key:str):
+    file = folder(key)/"preview.mp4"
+    if not file.exists():
+        raise HTTPException(404,"未找到视频")
+    return FileResponse(file,media_type="video/mp4")
+
+if (ROOT/"dist").exists():
+    app.mount("/",StaticFiles(directory=ROOT/"dist",html=True))
+
