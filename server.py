@@ -9,6 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+import assets
 import imageio_ffmpeg
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from demo import demonstration
-from motion import ROOT, Division, Motion, CATALOG
+from motion import ROOT, Division, MotionFile, CATALOG, motion_json
 
 app = FastAPI(title="YoYo CopyCat",version="1.0")
 app.add_middleware(GZipMiddleware,minimum_size=2048,compresslevel=3)
@@ -31,12 +32,17 @@ def folder(key):
         raise HTTPException(404,"记录不存在")
     return DATA/key
 
-def save(key, clip):
+def save(key, clip, *, asset_id=None, parent=None):
     path = folder(key)
     path.mkdir(exist_ok=True)
-    (path/"motion.json").write_text(clip.model_dump_json(exclude_none=True),encoding="utf8")
+    (path/"motion.json").write_text(motion_json(clip),encoding="utf8")
+    media = assets.directory(DATA, asset_id) if asset_id else None
     metadata = dict(id=key,name=clip.name,division=clip.division,duration=clip.duration,
-                    source=clip.source,video=(path/"preview.mp4").exists())
+                    source=clip.source,video=bool(media and (media/"preview.mp4").is_file()))
+    if asset_id:
+        metadata["assetId"] = asset_id
+    if parent:
+        metadata["parentId"] = parent
     temp = path/"meta.tmp"
     temp.write_text(json.dumps(metadata,ensure_ascii=False),encoding="utf8")
     temp.replace(path/"meta.json")
@@ -65,7 +71,13 @@ def process(key,name,division,hand):
         except (OSError,subprocess.TimeoutExpired):
             logging.exception("Original preview unavailable")
             (path/"preview.mp4").unlink(missing_ok=True)
-        save(key,clip)
+        asset_id = assets.register(path)
+        save(key,clip,asset_id=asset_id)
+        for name in ("input.video", "preview.mp4"):
+            try:
+                (path/name).unlink(missing_ok=True)
+            except OSError:
+                logging.warning("保留临时文件 %s", path/name)
         jobs.pop(key,None)
     except Exception as exc:
         logging.exception("Analysis failed")
@@ -79,7 +91,13 @@ def models():
 
 @app.get("/api/schema")
 def schema():
-    return Motion.model_json_schema()
+    return MotionFile.model_json_schema()
+
+@app.get("/api/calibration-schema")
+def calibration_schema():
+    from calibration_spec import CalibrationSpec
+    return CalibrationSpec.model_json_schema()
+
 
 @app.get("/api/clips")
 def clips():
@@ -100,15 +118,22 @@ def upload(video:UploadFile=File(),division:Division=Form(),hand:Literal["R","L"
     return dict(id=key)
 
 @app.post("/api/clips")
-def submit(clip:Motion,original:str|None=None):
+def submit(clip:MotionFile,original:str|None=None):
+    clip = clip.expanded
     key = uuid.uuid4().hex
-    if original:
-        src = folder(original)/"preview.mp4"
-        if not src.is_file():
-            raise HTTPException(404,"原片不存在")
-        folder(key).mkdir()
-        shutil.copyfile(src,folder(key)/"preview.mp4")
-    return save(key,clip)
+    if not original:
+        return save(key,clip)
+    path = folder(original)
+    if not (path/"meta.json").is_file():
+        raise HTTPException(404,"原记录不存在")
+    metadata = json.loads((path/"meta.json").read_bytes())
+    asset_id = metadata.get("assetId")
+    if not asset_id or not (assets.directory(DATA, asset_id)/"preview.mp4").is_file():
+        raise HTTPException(404,"预览不存在")
+    if abs(metadata["duration"]-clip.duration)>1e-5:
+        raise HTTPException(422,"原片和修订版时长不同")
+    return save(key,clip,asset_id=asset_id,parent=original)
+
 
 @app.get("/api/jobs/{key}")
 def job(key:str):
@@ -121,7 +146,7 @@ def job(key:str):
 
 @lru_cache(maxsize=1)
 def demo_bytes():
-    return demonstration().model_dump_json(exclude_none=True).encode("utf8")
+    return motion_json(demonstration()).encode("utf8")
 
 @app.get("/api/clips/demo")
 def demo():
@@ -137,7 +162,11 @@ def motion(key:str):
 
 @app.get("/api/video/{key}")
 def video(key:str):
-    file = folder(key)/"preview.mp4"
+    meta = folder(key)/"meta.json"
+    asset_id = json.loads(meta.read_bytes()).get("assetId") if meta.is_file() else None
+    if not asset_id:
+        raise HTTPException(404,"未找到视频")
+    file = assets.directory(DATA, asset_id)/"preview.mp4"
     if not file.exists():
         raise HTTPException(404,"未找到视频")
     return FileResponse(file,media_type="video/mp4")

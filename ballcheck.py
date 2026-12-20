@@ -1,16 +1,16 @@
 """Conservative clearance checks for the 1A butterfly in metres."""
 import numpy as np
 
-from motion import CATALOG, CORD_RADIUS
+from motion import CATALOG, CORD_RADIUS, GEOMETRY
 
 PROFILE = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
 R = PROFILE["diameter"]/2000
 W = PROFILE["width"]/2000
 GAP = PROFILE["gap"]/2000
-AXLE = .004
+AXLE = GEOMETRY["axleRadiusMm"]/1000
 # Meridional profile from web/scene.js. Fill the outer cup up to the
 # outermost trim ring so the test also protects the rim and hub covers.
-WALL = np.array([[.003,GAP],[R*.37,GAP],[R*.66,W*.32],[R*.91,W*.55],
+WALL = np.array([[.003,GAP],[R*GEOMETRY["throatRatio"],GAP],[R*.66,W*.32],[R*.91,W*.55],
                  [R*.99,W*.7],[R,W*.89],[R,W+.0011],[.003,W+.0011]])
 STEP = .0002
 

@@ -5,7 +5,26 @@ from copy import deepcopy
 import numpy as np
 
 from fingers import (NAMES, articulate, audit, contact_timeline, finger_report,
-                     pinned_poses, pose_free_digits)
+                     pinned_poses, finger_directions, swept_distance)
+
+
+def pose_free_digits(frames,annotations,guard):
+    """Apply explicit direction keys to an already reconstructed track."""
+    from motion import RIG
+    changed = set()
+    for i,k,directions in finger_directions([f["strings"] for f in frames],annotations):
+        side,start = NAMES[k][0],1+4*(k%5)
+        hand = frames[i][side]
+        base = np.linalg.norm(np.asarray(hand[start])-hand[0])
+        lengths = np.r_[base,RIG["fingers"][k%5]]
+        points = hand[0]+np.cumsum(directions*lengths[:,None],axis=0)
+        hand[start:start+4] = points.round(7).tolist()
+        changed.add((i,k))
+    for i,k in sorted(changed):
+        side,start = NAMES[k][0],1+4*(k%5)
+        pose = np.asarray(frames[i][side][start:start+4])
+        if swept_distance(frames,i,side,start,pose[None])[0]<guard:
+            raise ValueError(f"第 {i} 帧 {NAMES[k]} 指姿与球过近")
 
 
 def frame(t, path):
@@ -40,7 +59,7 @@ class FingerContact(unittest.TestCase):
             f["balls"][0] = [.3,.2,.3]
         self.assertTrue(finger_report(frames[0])["otherStrandNear"])
         before = deepcopy(frames)
-        articulate(frames,{})
+        articulate(frames)
         for a,b in zip(before,frames,strict=True):
             self.assertEqual(a["R"][:11],b["R"][:11])
             self.assertEqual(a["strings"],b["strings"])

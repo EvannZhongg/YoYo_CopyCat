@@ -24,7 +24,11 @@ npm.cmd test
 | --- | --- |
 | models/manifest.json | RTMW 权重路径、校验值、输入参数、统一骨架、球型尺寸、组别映射 |
 | axle.py | 固定球轴、有依据的转向区间及逐帧方向复核 |
-| motion.py | 严格协议校验、模型加载与校验 |
+| motion.py、web/motion.js | yoyo/2 编码和展开，Python 端负责跨帧约束与模型校验 |
+| sampling.py | 统一原片采样、时间戳、分析画面缩放 |
+| calibration_spec.py | 标定 Schema、关键帧与区间校验、逐帧计划 |
+| diagnostics.py | 复用几何检查、时间定位和帧间采样 |
+| editing.py | 摘要、局部读取、增量补丁、球轴修复 |
 | analyze.py | 自适应裁剪、单批预读、8 帧批推理、球位追踪、批量手部重定向、绳路与分段估计 |
 | review.py | 按球心对齐原片和三维绳路，生成三栏视频和复核报告 |
 | calibration.py、reach.py | 1A 标定匹配、遮挡深度、绳长可达性与回收约束 |
@@ -39,7 +43,8 @@ npm.cmd test
 | collision.py | 臂长和深度约束、球与手部间距保护 |
 | demo.py | 显式定义接触顺序的内置教学动作 |
 | web/scene.js | 按清单程序化建立三维模型和时间插值，渲染关节、球绳与轨迹 |
-| data/记录ID/ | input.video、preview.mp4、motion.json、meta.json |
+| data/记录ID/ | motion.json、meta.json。修订来源由 parentId 记录 |
+| assets.py、data/assets/原片SHA256/ | 共享 input.video 和 preview.mp4，记录通过 assetId 引用 |
 
 ## 运行和分发
 

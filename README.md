@@ -28,4 +28,17 @@
 
 > 使用 $yoyo-analysis 分析 practice.mp4，1A，右手出球。核对搭绳与脱绳，输出可导入的 motion.json，并标出看不清的时间段。
 
+## 动作与标定格式
+
+当前仅接受 `yoyo/2`。每手存 20 个指节点，腕点从身体恢复。首帧给出球轴，后续只需写发生变化的球轴、收放状态和卷绕量。均匀采样可省略时间戳。标定使用具名的路线、步骤、深度和收放关键帧。旧版导出文件需重新生成。
+
+```powershell
+$py = ".\.venv\Scripts\python.exe"
+& $py -X utf8 yoyo.py summarize motion.json
+& $py -X utf8 yoyo.py inspect motion.json --frames 40:55 --fields balls,strings
+& $py -X utf8 yoyo.py calibration-schema
+```
+
+[标定与试算](skills/yoyo-analysis/references/CALIBRATION.md) · [增量修订](skills/yoyo-analysis/references/PATCHES.md) · [几何和原片复核](skills/yoyo-analysis/references/DIAGNOSTICS.md)
+
 [开发与打包](docs/development.md) · [动作协议](skills/yoyo-analysis/references/PROTOCOL.md) · [本地 API](http://127.0.0.1:8765/docs)

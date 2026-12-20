@@ -426,26 +426,7 @@ def finger_directions(paths,annotations):
             yield i,k,directions
 
 
-def pose_free_digits(frames,annotations,guard):
-    """Apply explicit direction keys to an already reconstructed track."""
-    from motion import RIG
-    changed = set()
-    for i,k,directions in finger_directions([f["strings"] for f in frames],annotations):
-        side,start = NAMES[k][0],1+4*(k%5)
-        hand = frames[i][side]
-        base = np.linalg.norm(np.asarray(hand[start])-hand[0])
-        lengths = np.r_[base,RIG["fingers"][k%5]]
-        points = hand[0]+np.cumsum(directions*lengths[:,None],axis=0)
-        hand[start:start+4] = points.round(7).tolist()
-        changed.add((i,k))
-    for i,k in sorted(changed):
-        side,start = NAMES[k][0],1+4*(k%5)
-        pose = np.asarray(frames[i][side][start:start+4])
-        if swept_distance(frames,i,side,start,pose[None])[0]<guard:
-            raise ValueError(f"第 {i} 帧 {NAMES[k]} 指姿与球过近")
-
-
-def articulate(frames,spec):
+def articulate(frames):
     """Solve digit rotations at source times against the player's swept cord."""
     from motion import CATALOG
     profile = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]

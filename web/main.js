@@ -1,3 +1,4 @@
+import {expandMotion} from './motion.js'
 import {studio} from './scene.js'
 import {createIcons,Box,FolderOpen,CircleHelp,Upload,Mouse,Scan,Plus,Minus,RotateCcw,
   StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
@@ -109,9 +110,9 @@ function step(dir){
 function selectView(mode){
   all('[data-view]').forEach(el=>el.classList.toggle('selected',el.dataset.view===mode))
 }
-async function load(key='demo',original=false,cached=null,at=0){
+async function load(key='demo',original=false,at=0){
   pause()
-  const data=cached||await api('clips/'+key)
+  const data=expandMotion(await api('clips/'+key))
   id=key;clip=data;active=-1
   repeat('none')
   modal.close()
@@ -219,7 +220,7 @@ click('help',()=>dialog('使用指南',`
   <p><b>观察动作</b><br>拖动旋转，右键拖动平移，滚轮缩放。触屏可双指缩放和平移。点击取景框聚焦双手，点击回转箭头复位。</p>
   <p><b>慢放练习</b><br>点击步骤跳转，按空格播放或暂停，方向键逐帧查看。开启步骤循环可反复练习一个动作。</p>
   <p><b>阅读结果</b><br>橙色绳线和指节标出当前帧的系绳与托绳位置，左上角按绳序列出接触手指。蓝色虚线是球的历史轨迹。遮挡处的指位、深度、球轴与绕法为估计，可打开原片核对。</p>
-  <p><b>接入 Agent</b><br>在「我的招式」导出动作 JSON，在上传窗口导入修订版。协议版本为 yoyo/1。</p>
+  <p><b>接入 Agent</b><br>在「我的招式」导出动作 JSON，在上传窗口导入修订版。协议版本为 yoyo/2。</p>
   <footer><a href="/api/schema" download="yoyo.schema.json">下载 JSON Schema</a><a href="/docs" target="_blank">本地 API 文档</a></footer>`))
 click('upload',upload);click('library',library);click('close',()=>modal.close())
 click('prev',()=>step(-1));click('next',()=>step(1));click('play',toggle)
@@ -249,7 +250,7 @@ async function init(){
   if(key&&/^[0-9a-f]{32}$/.test(key)){
     const row=(await api('clips')).find(r=>r.id===key)
     if(row){
-      await load(key,row.video,null,Number(params.get('t'))||0)
+      await load(key,row.video,Number(params.get('t'))||0)
       if(params.get('view')==='hands')viewer.view('hands')
       return
     }

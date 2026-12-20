@@ -1,3 +1,4 @@
+import {expandMotion} from '../web/motion.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync,readFileSync} from 'node:fs'
@@ -31,7 +32,7 @@ test('a disappearing bend reaches the moving straight strand continuously',()=>{
 const file=new URL('../motion.json',import.meta.url)
 test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',
   {skip:!existsSync(file)},()=>{
-  const {frames}=JSON.parse(readFileSync(file,'utf8'))
+  const {frames}=expandMotion(JSON.parse(readFileSync(file,'utf8')))
   const a=frames[91],b=frames[92]
   const p=sampleCord(a,b,0,(3.05-a.t)/(b.t-a.t))
   const xy=p.map(([x,y])=>[227+338*(x-p.at(-1)[0]),643-338*(y-p.at(-1)[1])])
@@ -51,7 +52,7 @@ test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',
 
 test('4.36 s retains the branch, two long sides and the short closing edge',
   {skip:!existsSync(file)},()=>{
-  const {frames}=JSON.parse(readFileSync(file,'utf8'))
+  const {frames}=expandMotion(JSON.parse(readFileSync(file,'utf8')))
   const a=frames[130],b=frames[131]
   const p=sampleCord(a,b,0,(4.36-a.t)/(b.t-a.t))
   const xy=p.map(([x,y])=>[318.8+338*(x-p.at(-1)[0]),665-338*(y-p.at(-1)[1])])
@@ -64,7 +65,7 @@ test('4.36 s retains the branch, two long sides and the short closing edge',
 })
 
 test('no boundary jump in the corrected recording',{skip:!existsSync(file)},()=>{
-  const {frames}=JSON.parse(readFileSync(file,'utf8'))
+  const {frames}=expandMotion(JSON.parse(readFileSync(file,'utf8')))
   for(let i=1;i<frames.length;i++){
     const a=frames[i-1],b=frames[i]
     for(let h=0;h<=8;h++){
@@ -165,3 +166,25 @@ test('coincident material ends remain fixed through an exact half-turn',()=>{
   }
 })
 
+test('compact records restore wrists and tracks without inheriting confidence or explicit time',()=>{
+  const hand=Array.from({length:20},(_,i)=>[i+1,0,0])
+  const body=Array.from({length:17},(_,i)=>[0,i,0])
+  const base={L:hand,R:hand,body,strings:[['R10','Y0']]}
+  const file={version:'yoyo/2',fps:30,frames:[
+    {...base,axes:[[0,0,1]],wound:[0],confidence:[.8]},
+    {...base,t:.035,phase:['return'],wound:[.01]},
+    {...base}
+  ]}
+  const [first,second,last]=expandMotion(file).frames
+  assert.deepEqual(first.L[0],body[9])
+  assert.deepEqual(last.R[0],body[10])
+  assert.deepEqual(last.R[10],hand[9])
+  assert.deepEqual(first.phase,['normal'])
+  assert.equal(second.t,.035)
+  assert.equal(last.t,.066667)
+  assert.deepEqual(last.axes,first.axes)
+  assert.deepEqual(last.wound,[.01])
+  assert.deepEqual(last.phase,['return'])
+  assert.equal(last.confidence,undefined)
+  assert.equal(hand.length,20)
+})

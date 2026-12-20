@@ -104,7 +104,7 @@ def demonstration():
                     hi = scale
         f["phase"] = [phase]
         f["wound"] = [max(0.,round(float(budget-measured()),6))]
-    return Motion(version="yoyo/1",source="demo",name="侧挂搭绳",division="1A",
+    return Motion(version="yoyo/2",source="demo",name="侧挂搭绳",division="1A",
                   duration=6,fps=60,frames=frames,
                   steps=[dict(t=t,title=s,note=n) for t,s,n in steps])
 

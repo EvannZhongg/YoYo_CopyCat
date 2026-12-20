@@ -16,8 +16,8 @@ def filtered(a, passes=1):
     return a
 
 
-def normalize(v):
-    return v / np.maximum(1e-8, np.linalg.norm(v, axis=-1, keepdims=True))
+def normalize(v, *, epsilon=1e-8):
+    return v / np.maximum(epsilon, np.linalg.norm(v, axis=-1, keepdims=True))
 
 
 def _track(xy, valid, rest):

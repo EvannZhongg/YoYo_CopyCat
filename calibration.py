@@ -1,5 +1,5 @@
 """Optional, content-bound 1A annotations. Pixel coordinates use the analysis raster."""
-import hashlib
+from assets import digest as file_digest
 import json
 from pathlib import Path
 
@@ -8,30 +8,27 @@ import numpy as np
 from motion import ROOT
 from hand import hand_pose
 from skeleton import arm_scale, filtered, normalize, reconstruct_body, solve_arm
-from axle import AxlePlan
-from cord import anchor, constrain, phase_schedule
+from calibration_spec import CalibrationPlan
+from cord import anchor, constrain
 from reach import catch_volume, fit_depth
-from linecheck import enforce, validate_observations
+from linecheck import enforce
 
 
 def lookup(file, division, throw, override=None):
     if override is None and (division != "1A" or not (ROOT/"calibrations").is_dir()):
         return None
-    with open(file, "rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    digest = file_digest(file)
     path = Path(override) if override else ROOT/"calibrations"/(digest+".json")
     if not override and not path.exists():
         return None
     spec = json.loads(path.read_text("utf8"))
-    if spec["sha256"] != digest:
+    if not isinstance(spec, dict) or spec.get("sha256") != digest:
         raise ValueError("标定与视频内容不匹配")
-    if division != "1A" or spec["division"] != division or spec["hand"] != throw:
+    if division != "1A" or spec.get("division") != division or spec.get("hand") != throw:
         if override:
             raise ValueError("标定与组别或出球手不匹配")
         return None
-    validate_observations(spec,len(spec["ball"]))
-    AxlePlan.model_validate(spec.get("axle")).track(len(spec["ball"]))
-    return spec
+    return CalibrationPlan(spec)
 
 
 def interpolate(rows, indices):
@@ -160,12 +157,12 @@ def projected_depth(f,route):
 
 def reconstructed(points, scores, times, spec):
     from collision import resolve_depth
-    from fingers import articulate, finger_directions
+    from fingers import articulate
 
     indices = np.arange(len(times))
     if len(spec["ball"]) != len(times) or not np.allclose(times,indices/spec["fps"],atol=1e-6):
         raise ValueError("标定帧数或时间基准不匹配")
-    axes = AxlePlan.model_validate(spec["axle"]).track(len(times))
+    axes = spec.axes
     scale = spec["pixelsPerMeter"]
     origin = filtered(points[:,[5,6]].mean(1),2)
     def project(pixels):
@@ -179,24 +176,15 @@ def reconstructed(points, scores, times, spec):
     grips = interpolate(spec["grips"], indices)
     observations = np.array(spec["ball"])
     balls = np.c_[project(observations[:,:2]),bz]
-    _,wound = phase_schedule(times,0,spec["cordLength"],spec)
-    budgets = spec["cordLength"]-wound
-    routes = dict(spec["routes"])
-    paths = []
-    for i in indices:
-        if i in routes:
-            route = routes[i].split()
-        paths.append([route])
-    priors = {"L":[],"R":[]}
-    for i,k,directions in finger_directions(paths,spec.get("fingerPoses",[])):
-        priors["L" if k<5 else "R"].append((i,k%5,directions))
+    budgets = spec.rope.budgets
+    routes = spec.rope.routes
     hands = {}
     for key,side,base,pixels,z in (("R",1,112,grips[:,:2],rz),("L",-1,91,grips[:,2:],lz)):
         index = 10 if key==spec["hand"] else 7
         target = np.c_[.8*project(pixels)+.2*filtered(project(pixels)),z]
         catch = catch_volume(target,balls[:,:2],budgets) if key==spec["hand"] else None
         hand = hand_pose(xy[:,base:base+21],side,scores[:,base:base+21],
-                         grip=index,target=target,catch=catch,priors=priors[key])
+                         grip=index,target=target,catch=catch,priors=spec.priors[key])
         if key in spec.get("handYaw",{}):
             theta = np.radians(interpolate(spec["handYaw"][key],indices))
             x,zlocal = hand[:,:,0].copy(),hand[:,:,2].copy()
@@ -229,22 +217,22 @@ def reconstructed(points, scores, times, spec):
         return np.round(v,5).tolist()
     frames = []
     for i,t in enumerate(times):
-        route = paths[i][0]
+        route = routes[i]
         path = [rounded(guides[k][i]) if k in guides else k for k in route]
         frames.append(dict(t=t,body=rounded(body[i]),L=rounded(hands["L"][i]),
                            R=rounded(hands["R"][i]),balls=[rounded(balls[i])],
                            strings=[path],axes=[axes[i]],confidence=[observations[i,2]]))
     bounds = resolve_depth(frames,behind)
     for i,f in enumerate(frames):
-        route = paths[i][0]
+        route = routes[i]
         release_guides(f,route)
         round_loops(f,route,spec.get("curves",[]))
         projected_depth(f,route)
     for event in spec.get("armTransfers",[]):
         arm_transfer(frames,spec["hand"],**event)
-    fit_depth(frames,spec,budgets,bounds)
+    fit_depth(frames,spec,bounds)
     constrain(frames,spec["division"],spec)
-    articulate(frames,spec)
+    articulate(frames)
     enforce(frames,spec)
     steps = [dict(t=times[i],title=title,note=note) for i,title,note in spec["steps"]]
     return frames,steps

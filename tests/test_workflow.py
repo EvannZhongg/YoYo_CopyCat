@@ -1,0 +1,224 @@
+import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+import assets
+from calibration_spec import CalibrationPlan, CalibrationSpec
+from demo import demonstration
+from diagnostics import diagnose
+from editing import compact_calibration, inspect_frames, normalize_axes, patch_data, summary
+from motion import Motion, ROOT, MotionFile, encode_motion, motion_json
+from review import compare, line_coverage
+from sampling import SamplingPlan, open_video
+
+
+def route(i, refs="R10 Y0"):
+    return dict(startFrame=i, nodes=refs.split())
+
+
+def marks():
+    return dict(sha256="a"*64, division="1A", hand="R", fps=30, name="sample",
+                pixelsPerMeter=300, cordLength=1.1,
+                axle=dict(axis=[0,0,1], evidence="sample", turns=[]),
+                ball=[[100,200,1]]*3,
+                observations=[dict(frame=i, status="uncertain", lines=[]) for i in range(3)],
+                depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.1,leftZ=.2,ballZ=.3)], grips=[[0,10,20,30,40]],
+                steps=[dict(startFrame=0,title="start",note="watch")], routes=[route(0,"R10 Y0"),route(1,"R10 Y0")])
+
+
+def apply(data, *ops):
+    raw = json.dumps(data).encode()
+    return patch_data(raw, dict(version="yoyo-patch/1",
+                                baseSha256=hashlib.sha256(raw).hexdigest(), operations=ops))
+
+
+class CalibrationWorkflow(unittest.TestCase):
+    def test_schema_and_named_fields(self):
+        self.assertIn("routes", CalibrationSpec.model_json_schema()["required"])
+        s = marks()
+        s.update(depth=[dict(frame=0, shoulderYawDeg=0, rightZ=.1, leftZ=.2, ballZ=.3)],
+                 phases=[dict(endFrame=0, phase="normal", woundM=0)],
+                 routes=[dict(startFrame=0, nodes=["R10", "Y0"]),
+                         dict(startFrame=2, nodes=["R10", dict(type="releaseGuide", anchor="L7"), "Y0"])])
+        plan = CalibrationPlan(s)
+        self.assertEqual(plan["depth"], [[0,0,.1,.2,.3]])
+        self.assertEqual(plan.rope.routes[2], ["R10","~L7","Y0"])
+        self.assertEqual(plan.rope.budgets.tolist(), [1.1]*3)
+        plan.check_timeline(SamplingPlan(60,6,2))
+        with self.assertRaises(ValueError):
+            plan.check_timeline(SamplingPlan(60,8,2))
+
+    def test_bad_data_is_rejected_before_inference(self):
+        for update in [dict(typo=True), dict(grips=[]), dict(routes=[route(1,"R10 Y0")]),
+                       dict(routes=[route(0,"R10 Y0"),route(0,"R10 L7 Y0")]),
+                       dict(routes=[route(0,"R10 missing Y0")]),
+                       dict(routes=[route(0,"R10 Y0"),route(2,"R10 L7 R7 Y0")]),
+                       dict(routes=[dict(startFrame=0, nodes=["R10 L7","Y0"])]),
+                       dict(traced=[[2,3,1]]), dict(phases=[dict(endFrame=0,phase="normal",woundM=0),dict(endFrame=2,phase="throw",woundM=.2)]),
+                       dict(steps=[dict(startFrame=3,title="a",note="b")]), dict(behind=[[2,1,"R"]]),
+                       dict(guideDepthMm=[[1,{"g":3}]]), dict(guides={"Y0":[[0,0,0]]})]:
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                CalibrationPlan(marks() | update)
+        s = marks()
+        s["observations"][0].update(status="visible", lines=[[[0,0],[1,1]]], limit=1)
+        with self.assertRaisesRegex(ValueError, "masks"):
+            CalibrationPlan(s)
+
+    def test_compaction_and_route_patch(self):
+        for path in (ROOT/"calibrations").glob("*.json"):
+            s = json.loads(path.read_bytes())
+            self.assertEqual(CalibrationPlan(s).rope.routes,
+                             CalibrationPlan(compact_calibration(s)).rope.routes)
+        self.assertEqual(compact_calibration(marks())["routes"], [route(0,"R10 Y0")])
+        patched = apply(marks(), dict(op="setRoute", startFrame=2, nodes=["R10","L7","Y0"]),
+                        dict(op="updateStep", index=0, title="changed"))
+        self.assertEqual(patched["steps"][0]["title"], "changed")
+        self.assertEqual(CalibrationPlan(patched).rope.routes[2], ["R10","L7","Y0"])
+
+    def test_partial_is_not_passed(self):
+        rows = [dict(status="visible", passed=True),dict(status="partial", passed=None)]
+        coverage = line_coverage(rows)
+        self.assertEqual(coverage["fullyCheckedRatio"], .5)
+        self.assertEqual(coverage["verificationStatus"], "partial")
+        rows[0]["passed"] = False
+        self.assertEqual(line_coverage(rows)["verificationStatus"], "failed")
+
+
+class MotionWorkflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        data = demonstration().model_dump(mode="json", exclude_none=True)
+        cls.data = dict(data, frames=data["frames"][:3], steps=data["steps"][:1], duration=.05)
+
+    def test_partial_phase_still_checks_every_transition(self):
+        for division in ("2A","4A","5A"):
+            data = copy.deepcopy(self.data)
+            data["division"] = division
+            for f in data["frames"]:
+                f.pop("phase")
+                f.pop("wound")
+                if division == "2A":
+                    f["axes"] *= 2
+                    f["balls"] *= 2
+                    f["strings"] = [["R10","Y0"],["L10","Y1"]]
+                elif division == "4A":
+                    f["strings"] = [["R10","L7"]]
+                else:
+                    f.update(weight=[0,0,.1], strings=[["CW","Y0"]])
+            count = len(f["balls"])
+            data["frames"][1]["strings"][0][1:1] = ["L8","R7"]
+            data["frames"][1]["phase"] = ["normal"]*count
+            with self.subTest(division=division), self.assertRaisesRegex(ValueError, "接触顺序"):
+                Motion.model_validate(data)
+            data["frames"][1].pop("phase")
+            data["frames"][1]["wound"] = [0]*count
+            with self.assertRaisesRegex(ValueError, "整段"):
+                Motion.model_validate(data)
+
+    def test_views_and_normalization(self):
+        clip = Motion.model_validate(self.data)
+        out = summary(clip, geometry=True)
+        self.assertNotIn("frames", out)
+        self.assertEqual(out["frameCount"], 3)
+        self.assertEqual(out["issues"]["missingConfidenceFrames"], [0,1,2])
+        self.assertEqual(len(inspect_frames(clip, frames="0:1")), 2)
+        self.assertEqual(set(inspect_frames(clip, time="0:0", fields="axes")[0]), {"frame","axes","t"})
+        for bad in (dict(time="-1:0"), dict(frames="2:1"), dict(fields="bad")):
+            with self.assertRaises(ValueError):
+                inspect_frames(clip, **bad)
+        data = encode_motion(clip)
+        data["frames"][0]["axes"] = [[0,0,1.00001]]
+        self.assertEqual(normalize_axes(json.dumps(data))["frames"][0]["axes"], [[0,0,1]])
+        data["frames"][0]["axes"] = [[0,0,0]]
+        with self.assertRaises(ValueError):
+            normalize_axes(json.dumps(data))
+
+    def test_hash_bound_edit_preserves_all_frames(self):
+        op = dict(op="updateStep", index=0, note="changed")
+        stored = encode_motion(Motion.model_validate(self.data))
+        edited = apply(stored, op)
+        self.assertEqual(edited["frames"], stored["frames"])
+        self.assertEqual(edited["steps"][0]["note"], "changed")
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            patch_data(b"{}", dict(version="yoyo-patch/1",baseSha256="0"*64,operations=[op]))
+        with self.assertRaises(ValueError):
+            apply(stored, dict(op="setRoute",startFrame=0,nodes=["R10","Y0"]))
+
+    def test_real_sampling_and_calibration_override(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            video = root/"high.avi"
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 60, (64,64))
+            try:
+                for i in range(6):
+                    writer.write(np.full((64,64,3), 20*i, np.uint8))
+            finally:
+                writer.release()
+            with open_video(video) as (plan, frames):
+                self.assertEqual(plan.fps, 30)
+                np.testing.assert_allclose([im.mean() for im in frames], [0,40,80], atol=2)
+            spec, motion, report = (root/name for name in ("spec.json","motion.json","report.json"))
+            spec.write_text(json.dumps(marks() | dict(sha256=assets.digest(video))), encoding="utf8")
+            data = copy.deepcopy(self.data)
+            data.update(duration=.1, fps=30)
+            for i, f in enumerate(data["frames"]):
+                f["t"] = plan.time(i)
+            motion.write_text(motion_json(Motion.model_validate(data)), encoding="utf8")
+            compare(video, motion, report=report, calibration=spec, substeps=2, at=[.01])
+            result = json.loads(report.read_bytes())
+            geometry = diagnose(Motion.model_validate(data), at=[.01])
+            self.assertEqual(result["coverage"]["verificationStatus"], "unchecked")
+            self.assertEqual(result["ropes"], geometry["ropes"])
+            for key, value in geometry["player"][0].items():
+                self.assertEqual(result["player"][0][key], value)
+            self.assertIsNone(result["player"][0]["passed"])
+
+    def test_shared_assets_and_revisions(self):
+        import server
+        with tempfile.TemporaryDirectory() as folder, patch.object(server, "DATA", Path(folder)):
+            first = "a"*32
+            path = server.folder(first)
+            path.mkdir()
+            (path/"preview.mp4").write_bytes(b"video")
+            (path/"input.video").write_bytes(b"source")
+            clip = Motion.model_validate(self.data)
+            server.save(first, clip, asset_id=assets.register(path))
+            clip = MotionFile.model_validate(encode_motion(clip))
+            child = server.submit(clip, first)
+            again = server.submit(clip, child["id"])
+            self.assertEqual(child["assetId"], again["assetId"])
+            self.assertEqual(again["parentId"], child["id"])
+            self.assertEqual(server.video(again["id"]).path.read_bytes(), b"video")
+            self.assertFalse((server.folder(child["id"])/"preview.mp4").exists())
+            self.assertEqual(len(server.clips()), 3)
+
+    def test_compact_roundtrip(self):
+        clip = demonstration()
+        stored = encode_motion(clip)
+        self.assertEqual(len(stored["frames"][0]["L"]),20)
+        self.assertNotIn("axes", stored["frames"][1])
+        self.assertEqual(MotionFile.model_validate(stored).expanded,clip)
+        stored["frames"][0].pop("axes")
+        with self.assertRaisesRegex(ValueError,"首帧"):
+            MotionFile.model_validate(stored)
+
+    def test_sparse_fields_and_explicit_time(self):
+        data = encode_motion(Motion.model_validate(self.data))
+        frames = data["frames"]
+        frames[1]["t"] = .02
+        frames[1]["axes"] = [[1,0,0]]
+        frames[0]["confidence"] = [0]
+        clip = MotionFile.model_validate(data).expanded
+        self.assertEqual(clip.frames[2].axes, [(1,0,0)])
+        self.assertEqual(clip.frames[1].t, .02)
+        self.assertIsNone(clip.frames[1].confidence)
+        self.assertEqual(MotionFile.model_validate(encode_motion(clip)).expanded, clip)
+        with self.assertRaises(ValueError):
+            MotionFile.model_validate(self.data)

@@ -1,46 +1,30 @@
 """Extract the same 1A analysis raster and prepare a blank observation ledger."""
 import argparse
-import hashlib
+import sys
 import json
 from pathlib import Path
 
 import cv2
 
 
+project = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(project if (project / "yoyo.py").exists() else Path.cwd()))
+from sampling import open_video
+from assets import digest as file_digest
+
+
 def prepare(video, output):
-    with video.open("rb") as f:
-        digest = hashlib.file_digest(f,"sha256").hexdigest()
-    cap = cv2.VideoCapture(str(video),cv2.CAP_FFMPEG)
     rows = []
-    try:
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        if not cap.isOpened() or not 1<=fps<=240:
-            raise ValueError("无法读取视频或帧率无效")
-        stride = max(1,round(fps/30))
-        output.mkdir(parents=True,exist_ok=False)
-        source = -1
-        while cap.grab():
-            source += 1
-            if source%stride:
-                continue
-            ok,image = cap.retrieve()
-            if not ok:
-                raise ValueError(f"第 {source} 帧解码失败")
-            h,w = image.shape[:2]
-            scale = min(1.,1280/max(h,w))
-            if scale<1:
-                image = cv2.resize(image,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
-            name = output/f"{len(rows):05d}.png"
-            if not cv2.imwrite(str(name),image):
+    with open_video(video) as (plan, samples):
+        output.mkdir(parents=True, exist_ok=False)
+        for i, image in enumerate(samples):
+            name = output/f"{i:05d}.png"
+            if not cv2.imwrite(str(name), image):
                 raise OSError(name)
-            rows.append(dict(frame=len(rows),status="pending",lines=[]))
-    finally:
-        cap.release()
-    if len(rows)<2:
-        raise ValueError("至少需要两个采样帧")
-    spec = dict(sha256=digest,fps=fps/stride,observations=rows)
-    (output/"observations.json").write_text(json.dumps(spec,indent=2),encoding="utf8")
-    print(f"{len(rows)} frames, stride {stride}, {fps/stride:g} fps")
+            rows.append(dict(frame=i, status="pending", lines=[]))
+    spec = dict(sha256=file_digest(video), fps=plan.fps, observations=rows)
+    (output/"observations.json").write_text(json.dumps(spec, indent=2), encoding="utf8")
+    print(f"{len(rows)} frames, stride {plan.stride}, {plan.fps:g} fps")
 
 
 if __name__=="__main__":

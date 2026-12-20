@@ -5,7 +5,9 @@ import {position} from './cord.js'
 import {fitSurfaceLength} from './contact.js'
 
 export const cordRadius=manifest.cordDiameterMm/2000
-export const axleRadius=.004
+export const axleRadius=manifest.geometry.axleRadiusMm/1000
+export const throatRatio=manifest.geometry.throatRatio
+const margin=manifest.geometry.grooveMarginMm/1000
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
 const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t)
 const sub=(a,b)=>a.map((v,i)=>v-b[i])
@@ -45,10 +47,10 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
   const source=path
   const radius=spec.diameter/2000, half=spec.width/2000, gap=spec.gap/2000
   const hub=axleRadius+cordRadius+.00022
-  const rim=radius+cordRadius+.0004, cap=half+.0011+cordRadius+.0004
-  const slot=gap-cordRadius-.0004
-  const flare=Math.min(.55,(half*.32-gap)/(radius*(.66-.37)))
-  const start=radius*.37+.0004, mouth=slot+(rim-start)*flare
+  const rim=radius+cordRadius+margin, cap=half+.0011+cordRadius+margin
+  const slot=gap-cordRadius-margin
+  const flare=Math.min(.55,(half*.32-gap)/(radius*(.66-throatRatio)))
+  const start=radius*throatRatio+margin, mouth=slot+(rim-start)*flare
   const bound=Math.hypot(rim,cap)
   const n=axis.map(v=>v/Math.hypot(...axis))
   // A doubled side has two visits to the same branch and the same axle.

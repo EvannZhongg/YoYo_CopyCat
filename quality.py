@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from cord import anchor, arc
-from motion import Motion, RIG
+from motion import MotionFile, RIG
 
 
 def rope_metrics(frames, index=0, samples=129):
@@ -62,8 +62,9 @@ def rig_metrics(frames):
     return result
 
 
-def metrics(clip):
-    frames = clip.model_dump()["frames"]
+def metrics(clip, frames=None):
+    if frames is None:
+        frames = clip.model_dump()["frames"]
     return dict(name=clip.name,frames=len(frames),fps=clip.fps,rig=rig_metrics(frames),
                 ropes=[rope_metrics(frames,i) for i in range(len(frames[0]["strings"]))])
 
@@ -73,5 +74,5 @@ if __name__=="__main__":
     parser.add_argument("clips",type=Path,nargs="+")
     args = parser.parse_args()
     for file in args.clips:
-        print(json.dumps(metrics(Motion.model_validate_json(file.read_bytes())),
+        print(json.dumps(metrics(MotionFile.model_validate_json(file.read_bytes()).expanded),
                          ensure_ascii=False,indent=2,allow_nan=False))

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {axleRadius,bearingAngles,bearingAt,cordRadius,surfaceCord} from './groove.js'
+import {axleRadius,throatRatio,bearingAngles,bearingAt,cordRadius,surfaceCord} from './groove.js'
 import {sampleCord,fingerContacts} from './cord.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
@@ -240,7 +240,7 @@ function yoyo(spec,profile,index) {
     const half=new T.Group()
     obj.add(half);half.rotation.z=side<0?Math.PI:0
     const mid=profile==='loop'?.94:profile==='wide'?.52:.66
-    const wall=turn([[.003,gap],[r*.37,gap],[r*mid,w*.32],[r*.91,w*.55],
+    const wall=turn([[.003,gap],[r*throatRatio,gap],[r*mid,w*.32],[r*.91,w*.55],
       [r*.99,w*.7],[r,w*.89],[r*.96,w],[r*.81,w],[r*.76,w*.94],[r*.73,w*.73],
       [r*.55,w*.55],[r*.32,w*.43],[r*.22,w*.78],[.003,w*.78],[.003,gap]])
     mesh(half,wall,color)

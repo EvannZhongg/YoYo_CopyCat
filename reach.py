@@ -42,7 +42,7 @@ def compress_guides(frame, budget):
         path[j] = xyz[j].round(7).tolist()
 
 
-def fit_depth(frames, spec, budgets, bounds):
+def fit_depth(frames, spec, bounds):
     """Find feasible depths near the occlusion solution for taut exposures.
 
     Visible guides have a strict projection tolerance. Only the axle Z
@@ -50,16 +50,13 @@ def fit_depth(frames, spec, budgets, bounds):
     corrections over adjacent exposures to avoid isolated depth spikes.
     """
     lower,upper = bounds
-    traced = {i:t/spec["pixelsPerMeter"] for a,b,t in spec.get("traced",[])
-              for i in range(a,b+1)}
-    offsets = dict(spec.get("guideDepthMm",[]))
-    routes = dict(spec["routes"])
+    traced, offsets = spec.rope.traced, spec.rope.offsets
+    budgets = spec.rope.budgets
     z = np.array([f["balls"][0][2] for f in frames])
     correction = np.zeros(len(frames))
     crossings = {}
     for i,(f,budget) in enumerate(zip(frames,budgets)):
-        if i in routes:
-            route = routes[i].split()
+        route = spec.rope.routes[i]
         path = f["strings"][0]
         pins = [k for k in path if isinstance(k,str)]
         if i not in traced:

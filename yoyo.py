@@ -1,49 +1,119 @@
-"""CLI for any agent that can read a video and write JSON."""
+"""Command line tools for analysis, validation and non-destructive agent edits."""
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
-from motion import Motion, CATALOG, weights
+from assets import digest as file_digest
+
+from motion import CATALOG, MotionFile, motion_json, weights
+
+
+def emit(value, output=None):
+    payload = value if isinstance(value, str) else json.dumps(
+        value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if output is None:
+        print(payload)
+    else:
+        with output.open("x", encoding="utf8") as stream:
+            stream.write(payload)
+
+
+def parser():
+    p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/2")
+    sub = p.add_subparsers(dest="command", required=True)
+    for name in ("models", "demo", "schema", "calibration-schema", "patch-schema"):
+        sub.add_parser(name)
+    for name in ("validate", "validate-calibration", "summarize", "inspect", "apply-patch",
+                 "compact-calibration", "normalize-axes"):
+        cmd = sub.add_parser(name)
+        cmd.add_argument("file", type=Path)
+        if name == "validate-calibration":
+            cmd.add_argument("--video", type=Path, help="额外核对原片摘要和采样时间轴")
+        if name.startswith("validate"):
+            continue
+        if name == "apply-patch":
+            cmd.add_argument("patch", type=Path)
+        if name == "summarize":
+            cmd.add_argument("--geometry", action="store_true", help="附加源帧手指和绳臂检查")
+        if name == "inspect":
+            group = cmd.add_mutually_exclusive_group()
+            group.add_argument("--frames", help="起帧:止帧，零基，包含两端")
+            group.add_argument("--time", help="起秒:止秒，包含两端")
+            cmd.add_argument("--fields", help="帧字段列表，逗号分隔")
+        cmd.add_argument("-o", "--output", type=Path, required=name not in ("summarize", "inspect"))
+    a = sub.add_parser("analyze")
+    a.add_argument("video", type=Path)
+    a.add_argument("-d", "--division", choices=CATALOG["divisions"], required=True)
+    a.add_argument("--hand", choices=["L","R"], default="R")
+    a.add_argument("-o", "--output", type=Path)
+    marks = a.add_mutually_exclusive_group()
+    marks.add_argument("--calibration", type=Path, help="指定人工复核的标定文件")
+    marks.add_argument("--raw", action="store_true", help="忽略本地标定，运行自动估算")
+    return p
+
+
+def run(args):
+    command = args.command
+    if command == "schema":
+        return emit(MotionFile.model_json_schema())
+    if command == "models":
+        print(weights(), "SHA-256 OK")
+        return emit(CATALOG)
+    if command == "demo":
+        from demo import demonstration
+        return emit(motion_json(demonstration()))
+    if command == "calibration-schema":
+        from calibration_spec import CalibrationSpec
+        return emit(CalibrationSpec.model_json_schema())
+    if command == "patch-schema":
+        from editing import Patch
+        return emit(Patch.model_json_schema())
+    if getattr(args, "output", None) and args.output.exists():
+        raise ValueError(f"输出文件已存在，请使用新路径 {args.output}")
+    if command == "analyze":
+        from analyze import analyze
+        clip = analyze(args.video, args.division, args.video.stem, throw=args.hand,
+                       calibration=args.calibration, automatic=not args.raw)
+        return emit(motion_json(clip), args.output)
+
+    import editing
+    raw = args.file.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if command == "validate-calibration":
+        from calibration_spec import CalibrationPlan
+        plan = CalibrationPlan(json.loads(raw))
+        if args.video:
+            from sampling import open_video
+            if plan["sha256"] != file_digest(args.video):
+                raise ValueError("标定与视频内容不匹配")
+            with open_video(args.video) as (sampling, _):
+                plan.check_timeline(sampling)
+        return emit(dict(valid=True, frameCount=len(plan.axes), baseSha256=digest,
+                         videoChecked=bool(args.video)))
+    if command == "apply-patch":
+        return emit(editing.patch_data(raw, json.loads(args.patch.read_bytes())), args.output)
+    if command == "normalize-axes":
+        return emit(editing.normalize_axes(raw), args.output)
+    if command == "compact-calibration":
+        return emit(editing.compact_calibration(json.loads(raw)), args.output)
+    clip = MotionFile.model_validate_json(raw).expanded
+    if command == "validate":
+        print(f"OK {clip.division} {len(clip.frames)} frames / {len(clip.steps)} steps")
+    elif command == "summarize":
+        return emit(dict(baseSha256=digest, **editing.summary(clip, geometry=args.geometry)), args.output)
+    elif command == "inspect":
+        return emit(editing.inspect_frames(clip, args.frames, args.time, args.fields), args.output)
+
 
 def main():
-    p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/1")
-    sub = p.add_subparsers(dest="command",required=True)
-    sub.add_parser("models")
-    sub.add_parser("schema")
-    sub.add_parser("demo")
-    validate = sub.add_parser("validate")
-    validate.add_argument("file",type=Path)
-    a = sub.add_parser("analyze")
-    a.add_argument("video",type=Path)
-    a.add_argument("-d","--division",choices=CATALOG["divisions"],required=True)
-    a.add_argument("--hand",choices=["L","R"],default="R")
-    a.add_argument("-o","--output",type=Path)
-    marks = a.add_mutually_exclusive_group()
-    marks.add_argument("--calibration",type=Path,help="指定人工复核的标定文件")
-    marks.add_argument("--raw",action="store_true",help="忽略本地标定，运行自动估算")
-    args = p.parse_args()
-    if args.command=="schema":
-        print(json.dumps(Motion.model_json_schema(),indent=2))
-    elif args.command=="models":
-        print(weights(), "SHA-256 OK")
-        print(json.dumps(CATALOG,ensure_ascii=False,indent=2))
-    elif args.command=="validate":
-        clip = Motion.model_validate_json(args.file.read_bytes())
-        print(f"OK {clip.division} {len(clip.frames)} frames / {len(clip.steps)} steps")
-    elif args.command=="demo":
-        from demo import demonstration
-        print(demonstration().model_dump_json(exclude_none=True))
-    else:
-        from analyze import analyze
-        clip = analyze(args.video,args.division,args.video.stem,throw=args.hand,
-                       calibration=args.calibration,automatic=not args.raw)
-        result = clip.model_dump_json(exclude_none=True)
-        if args.output:
-            args.output.write_text(result,encoding="utf8")
-        else:
-            print(result)
+    p = parser()
+    try:
+        run(p.parse_args())
+    except (OSError, ValueError) as error:
+        p.error(str(error))
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     main()
-

@@ -61,9 +61,9 @@ def fixed_axes(division):
     return [axis.copy() for _ in range(CATALOG["divisions"][division]["count"])]
 
 
-def audit_axes(frames, plan):
+def audit_axes(frames, plan, track=None):
     actual = np.array([f["axes"][0] for f in frames])
-    expected = np.asarray(plan.track(len(frames)))
+    expected = np.asarray(plan.track(len(frames)) if track is None else track)
     changes = np.linalg.norm(np.diff(actual,axis=0),axis=1)
     return dict(plan=plan.model_dump(), fixed=bool(np.all(changes < 1e-7)),
                 maxStepDegrees=round(float(np.degrees(2*np.arcsin(min(1.,changes.max()/2)))),6),

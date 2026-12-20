@@ -17,7 +17,7 @@ const results=queries.map(([i,j,t])=>{
     const blend=key=>a[key][0].map((v,k)=>v+(b[key][0][k]-v)*u)
     const pose=a.body&&a.L&&a.R?Object.fromEntries(['body','L','R'].map(key=>
       [key,a[key].map((p,i)=>p.map((v,k)=>v+(b[key][i][k]-v)*u))])):null
-    result.surface=surfaceCord(path,blend('balls'),blend('axes'),manifest.profiles.butterfly,
+    result.surface=surfaceCord(path,blend('balls'),blend('axes'),manifest.profiles[manifest.divisions['1A'].profile],
                                bearingAt(turns,i,u),pose)
   }
   return result

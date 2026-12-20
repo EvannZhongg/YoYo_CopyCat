@@ -6,10 +6,10 @@ support geometry. Never displace a named contact or use Z to correct length.
 import numpy as np
 
 from cord import BUTTERFLY, RIM, THROAT, anchor, arc, throat_depth
-from motion import CORD_RADIUS
+from motion import CORD_RADIUS, GEOMETRY
 
 # 7 mm finger capsule plus a small safety allowance and the physical cord.
-FINGER_CLEARANCE = .00745+CORD_RADIUS
+FINGER_CLEARANCE = GEOMETRY["fingerGuardMm"]/1000+CORD_RADIUS
 
 
 def closest(points, a, b):

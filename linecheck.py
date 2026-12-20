@@ -60,8 +60,10 @@ def validate_observations(spec, count):
                     not np.isfinite(points).all() or np.any((points<0)|(points>1280))):
                 raise ValueError(f"第 {i} 帧中心线坐标无效")
         if state=="visible":
-            if not 0<row["limit"] or not np.isfinite(row["limit"]):
+            if not row.get("limit") or not np.isfinite(row["limit"]) or row["limit"] <= 0:
                 raise ValueError("可见线段误差上限无效")
+            if row.get("masks") is None:
+                raise ValueError(f"第 {i} 帧 visible 观测缺少 masks")
             for x,y,r in row["masks"]:
                 if not np.isfinite([x,y,r]).all() or r<=0:
                     raise ValueError("遮挡圆无效")

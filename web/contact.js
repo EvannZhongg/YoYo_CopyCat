@@ -1,5 +1,6 @@
 // Metres. Match dynamics.FINGER_CLEARANCE, including the cord radius.
-const radius=.008
+import manifest from '../models/manifest.json' with {type:'json'}
+const radius=manifest.geometry.fingerGuardMm/1000+manifest.cordDiameterMm/2000
 const lerp=(a,b,t)=>a.map((v,i)=>v+t*(b[i]-v))
 const clamp=x=>Math.max(0,Math.min(1,x))
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])

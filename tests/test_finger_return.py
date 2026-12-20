@@ -3,7 +3,8 @@ import unittest
 import numpy as np
 
 from ballcheck import inspect_surface
-from cord import anchor, arc, constrain, fit_return
+from cord import anchor, arc, fit_return
+from calibration_spec import RopePlan
 from fingers import closest_pairs
 from motion import CORD_RADIUS
 from playback import sample
@@ -61,10 +62,10 @@ class FingerReturn(unittest.TestCase):
         with self.assertRaises(ValueError):
             fit_return(self.frames[0], 0, .45, 0)
         event = dict(start=0, end=1, joint="R7", side=1, evidence="index")
-        marks = dict(cordLength=.45, routes=[[0, "R10 Y0 R8 Y0"]], fingerReturns=[event])
+        marks = dict(cordLength=.45, routes=[[0, ["R10", "Y0", "R8", "Y0"]]], fingerReturns=[event])
         with self.assertRaisesRegex(ValueError, "标定不符"):
-            constrain(self.frames, "1A", marks)
+            RopePlan(marks, len(self.frames))
         event["joint"] = "R8"
         marks["fingerReturns"].append(event)
         with self.assertRaisesRegex(ValueError, "覆盖"):
-            constrain(self.frames, "1A", marks)
+            RopePlan(marks, len(self.frames))

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from demo import demonstration
-from motion import ROOT
+from motion import ROOT, Motion, motion_json
 
 
 class GeometryCheck(unittest.TestCase):
@@ -15,7 +15,7 @@ class GeometryCheck(unittest.TestCase):
     def setUpClass(cls):
         demo = demonstration()
         cls.frames = demo.model_dump()["frames"][:3]
-        cls.data = dict(version="yoyo/1", name="短片", division="1A", source="estimate",
+        cls.data = dict(version="yoyo/2", name="短片", division="1A", source="estimate",
                         fps=60, duration=.05, steps=[demo.steps[0].model_dump()])
 
     def setUp(self):
@@ -23,7 +23,7 @@ class GeometryCheck(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.motion = Path(folder.name) / "motion.json"
         self.report = Path(folder.name) / "geometry.json"
-        self.motion.write_text(json.dumps(dict(self.data, frames=self.frames)), encoding="utf8")
+        self.motion.write_text(motion_json(Motion(**self.data, frames=self.frames)), encoding="utf8")
 
     def run_cli(self, *args):
         script = ROOT / "skills/yoyo-analysis/scripts/diagnose.py"

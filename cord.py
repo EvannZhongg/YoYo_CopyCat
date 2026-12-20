@@ -1,14 +1,14 @@
 """One ordered material path per physical cord. Lengths are in metres."""
 import numpy as np
-from motion import CATALOG, CORD_RADIUS
+from motion import CATALOG, CORD_RADIUS, GEOMETRY, resolve_node
 
 
 # Clearance cone at the throat of the butterfly. Leave 0.4 mm beyond
 # the cord radius, as in the bearing path renderer.
 BUTTERFLY = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
 RIM = BUTTERFLY["diameter"]/2000 + CORD_RADIUS + .001
-THROAT = BUTTERFLY["diameter"]*.37/2000 + .0004
-_SLOT = BUTTERFLY["gap"]/2000 - CORD_RADIUS - .0004
+THROAT = BUTTERFLY["diameter"]*GEOMETRY["throatRatio"]/2000 + GEOMETRY["grooveMarginMm"]/1000
+_SLOT = BUTTERFLY["gap"]/2000 - CORD_RADIUS - GEOMETRY["grooveMarginMm"]/1000
 _SLOPE = _SLOT/THROAT
 
 
@@ -31,13 +31,8 @@ def throat_depth(points, center, normal):
 
 
 def anchor(frame,key):
-    if not isinstance(key,str):
-        return np.asarray(key)
-    if key=="CW":
-        return np.asarray(frame["weight"])
-    if key[0]=="Y":
-        return np.asarray(frame["balls"][int(key[1:])])
-    return np.asarray(frame[key[0]][int(key[1:])])
+    return np.asarray(resolve_node(frame.get("L"), frame.get("R"), frame.get("balls"),
+                                   frame.get("weight"), key))
 
 
 def arc(points):
@@ -415,53 +410,29 @@ def constrain(frames,division,calibration=None):
                         for f in frames)
             budget = max(1.12,reach)
             track_contacts(frames,index,budget)
+            tags, wound = phase_schedule(frames,index,budget,None)
+            traced, returns = {}, {}
         else:
             budget = float(calibration["cordLength"])
-        tags,wound = phase_schedule(frames,index,budget,calibration)
-        routes = dict(calibration["routes"]) if calibration else {}
-        traced = {}
-        if calibration:
-            for start,stop,pixels in calibration.get("traced",[]):
-                if not 0<=start<=stop<len(frames) or pixels<=0:
-                    raise ValueError("无效的实测绳路范围或像素容差")
-                traced.update(dict.fromkeys(range(start,stop+1),pixels/calibration["pixelsPerMeter"]))
-        route = []
-        offsets = dict(calibration.get("guideDepthMm",[])) if calibration else {}
-        if not offsets.keys()<=traced.keys():
-            raise ValueError("球槽导向点深度需在实测绳路范围内")
-        returns = {}
-        for event in (calibration or {}).get("fingerReturns", []):
-            start, end = event["start"], event["end"]
-            joint = event["joint"]
-            if (division != "1A" or not 0 <= start <= end < len(frames)
-                    or joint not in {f"{hand}{j}" for hand in "LR" for j in range(1,21)}
-                    or not event["evidence"].strip()):
-                raise ValueError("请指定有效的绕指回股区间、关节和画面依据")
-            for i in range(start, end+1):
-                if i in traced or i in returns:
-                    raise ValueError("绕指回股不能覆盖实测绳路或其他回股区间")
-                returns[i] = joint, event["side"]
+            plan = calibration.rope
+            tags, wound = plan.tags, plan.wound
+            traced, returns = plan.traced, plan.returns
         fixed = {}
         crossings = {}
         locked_by_frame = {}
         for i,f in enumerate(frames):
             f["phase"].append(tags[i])
             f["wound"].append(round(float(wound[i]),6))
-            if i in routes:
-                route = routes[i].split()
+            route = plan.routes[i] if calibration else []
             if i in traced:
-                crossings = fit_trace(f,index,route,budget-wound[i],traced[i],offsets.get(i),
+                crossings = fit_trace(f,index,route,budget-wound[i],traced[i],plan.offsets.get(i),
                                       crossings)
                 fixed[i] = range(len(f["strings"][index]))
                 continue
             crossings = {}
-            transfer = calibration and any(e["start"]<=i<=e["release"]
-                                          for e in calibration.get("armTransfers",[]))
+            transfer = calibration and i in plan.transfers
             if i in returns:
-                joint, side = returns[i]
-                if (transfer or "arm" in route or len(route)<4 or route[-2] not in (joint,"~"+joint)
-                        or route[-3]!="Y0" or route[-1]!="Y0"):
-                    raise ValueError(f"第 {i} 帧的绳路与绕指回股标定不符")
+                _, side = returns[i]
                 locked = fit_return(f,index,budget-wound[i],side)
                 # The arm pass must retain the same throat and finger guides.
                 fixed[i] = locked

@@ -1,16 +1,18 @@
 """Shared contract for local inference, external agents and the viewer."""
 import json
-from math import dist
+from math import dist, floor, isfinite
 import hashlib
 import zipfile
 from pathlib import Path
 from typing import Annotated, Literal
+from functools import cached_property
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ROOT = Path(__file__).resolve().parent
 MODELS = ROOT / "models"
 CATALOG = json.loads((MODELS / "manifest.json").read_text("utf8"))
 RIG = CATALOG["rig"]
+GEOMETRY = CATALOG["geometry"]
 CORD_RADIUS = CATALOG["cordDiameterMm"]/2000
 
 
@@ -30,6 +32,20 @@ def weights():
 
 
 Division = Literal["1A", "2A", "3A", "4A", "5A"]
+
+
+def resolve_node(body_left, body_right, balls, weight, key):
+    """Resolve one protocol node for both model instances and solver arrays."""
+    if not isinstance(key, str):
+        return key
+    if key == "CW":
+        return weight
+    index = int(key[1:])
+    if key[0] == "Y":
+        return balls[index]
+    if key[0] not in ("L", "R"):
+        raise ValueError(f"未知节点 {key}")
+    return (body_left if key[0] == "L" else body_right)[index]
 
 
 def one_contact_change(a,b):
@@ -59,40 +75,40 @@ class Step(Record):
     note: str = Field(min_length=1, max_length=300)
 
 
-class Frame(Record):
-    t: float = Field(ge=0)
+class FrameData(Record):
     body: list[Point] = Field(min_length=17, max_length=17)
-    L: Hand
-    R: Hand
     balls: list[Point] = Field(min_length=1, max_length=2)
     strings: list[Cord] = Field(min_length=1, max_length=2)
     weight: Point | None = None
-    axes: list[Point] = Field(min_length=1, max_length=2)
     confidence: list[Score] | None = None
-    phase: list[Literal["normal","throw","return"]] | None = None
-    wound: list[Annotated[float, Field(ge=0,le=5)]] | None = None
+    phase: list[Literal["normal","throw","return"]] | None = Field(None, description="按绳序，省略沿用上一帧，首次声明前视作 normal")
+    wound: list[Annotated[float, Field(ge=0,le=5)]] | None = Field(None, description="轴上卷绕米数。如使用，首帧必填，省略沿用上一帧")
+
+
+class Frame(FrameData):
+    t: float = Field(ge=0)
+    L: Hand
+    R: Hand
+    axes: list[Point] = Field(min_length=1, max_length=2)
 
     def cord_length(self,i):
-        def position(k):
-            if not isinstance(k,str):
-                return k
-            if k=="CW":
-                return self.weight
-            if k[0]=="Y":
-                return self.balls[int(k[1:])]
-            return getattr(self,k[0])[int(k[1:])]
-        path = list(map(position,self.strings[i]))
+        path = [resolve_node(self.L, self.R, self.balls, self.weight, k)
+                for k in self.strings[i]]
         return sum(map(dist,path,path[1:]))+(self.wound[i] if self.wound else 0.)
 
 
-class Motion(Record):
-    version: Literal["yoyo/1"]
+class MotionHeader(Record):
+    version: Literal["yoyo/2"]
     name: str = Field(min_length=1, max_length=120)
     division: Division
     fps: float = Field(gt=0, le=240)
     duration: float = Field(gt=0, le=600)
     source: Literal["agent", "estimate", "demo"]
     steps: list[Step] = Field(min_length=1, max_length=200)
+
+
+class Motion(MotionHeader):
+    """Expanded numeric tracks used only by solvers and diagnostics."""
     frames: list[Frame] = Field(min_length=2, max_length=18001)
 
     @model_validator(mode="after")
@@ -108,13 +124,17 @@ class Motion(Record):
         previous = [None]*count
         normal_length = [None]*count
         prior = [None]*count
+        constrained = d in ("1A", "3A") or any(f.phase is not None for f in self.frames)
+        has_wound = self.frames[0].wound is not None
         for j,f in enumerate(self.frames):
+            if (f.wound is not None) != has_wound:
+                raise ValueError(f"第 {j} 帧卷绕量需要整段提供或整段省略")
             if len(f.balls) != count or len(f.strings) != count:
                 raise ValueError(f"{d} 需要 {count} 球、{count} 根绳")
             if (f.weight is not None) != (d == "5A"):
                 raise ValueError("仅 5A 必须提供配重")
             if len(f.axes) != count or any(abs(sum(x*x for x in a)-1)>1e-5 for a in f.axes):
-                raise ValueError("每个球须有一个单位球轴向量")
+                raise ValueError(f"第 {j} 帧每个球须有一个单位球轴向量")
             if j and any(sum(x*y for x,y in zip(a,b)) < -1e-8
                          for a,b in zip(self.frames[j-1].axes,f.axes)):
                 raise ValueError("相邻球轴方向翻转，请统一轴端或补充中间帧")
@@ -142,15 +162,13 @@ class Motion(Record):
                     raise ValueError("绳尾必须连接对应球轴")
                 if start!=self.frames[0].strings[i][0]:
                     raise ValueError("同一根绳不能切换系绳手")
-                if d in ("1A","3A") or f.phase is not None or self.frames[0].phase is not None:
+                if constrained:
                     contacts = [k for k in path[1:-1] if isinstance(k,str)]
                     if previous[i] is not None and not one_contact_change(previous[i],contacts):
                         raise ValueError(f"{f.t:.4f} 秒接触顺序跳变，请补充搭绳或脱绳中间帧")
                     previous[i] = contacts
                     total = f.cord_length(i)
                     free = total-(f.wound[i] if f.wound else 0.)
-                    if (f.wound is None)!=(self.frames[0].wound is None):
-                        raise ValueError("卷绕量需要整段提供或整段省略")
                     if f.wound is not None and lengths[i] is None:
                         lengths[i] = total
                     if free<=0 or (lengths[i] is not None and abs(total-lengths[i])>.001):
@@ -168,3 +186,78 @@ class Motion(Record):
                     prior[i] = free
         return self
 
+
+Digits = Annotated[list[Point], Field(min_length=20, max_length=20)]
+
+
+class StoredFrame(FrameData):
+    """L/R store joints 1–20. Axes, phase and wound persist until their next key."""
+    L: Digits
+    R: Digits
+    t: float | None = Field(None, ge=0, description="秒。省略时按帧号除以 fps，四舍五入到微秒")
+    axes: list[Point] | None = Field(None, min_length=1, max_length=2,
+                                    description="首帧必填，之后省略沿用上一帧")
+
+
+def nominal_time(i, fps):
+    micros = i / fps * 1_000_000
+    if not isfinite(micros):
+        raise ValueError("帧率过小，无法计算时间戳")
+    return floor(micros + .5) / 1_000_000
+
+
+class MotionFile(MotionHeader):
+    """yoyo/2 disk and HTTP representation. Expand before all geometry operations."""
+    frames: list[StoredFrame] = Field(min_length=2, max_length=18001)
+
+    @cached_property
+    def expanded(self):
+        frames = []
+        axes = wound = None
+        phase = (["normal"]*len(self.frames[0].strings)
+                 if any(f.phase is not None for f in self.frames) else None)
+        for i, f in enumerate(self.frames):
+            if f.axes is not None:
+                axes = f.axes
+            if axes is None:
+                raise ValueError("首帧缺少球轴 axes")
+            if f.phase is not None:
+                phase = f.phase
+            if f.wound is not None:
+                wound = f.wound
+            frames.append(Frame(t=f.t if f.t is not None else nominal_time(i,self.fps),
+                                body=f.body, L=[f.body[9], *f.L], R=[f.body[10], *f.R],
+                                weight=f.weight, balls=f.balls, strings=f.strings,
+                                axes=axes, confidence=f.confidence, phase=phase, wound=wound))
+        return Motion(**self.model_dump(exclude={"frames"}), frames=frames)
+
+    @model_validator(mode="after")
+    def validate_tracks(self):
+        # FastAPI and the CLI use the very same cross-frame checks.
+        _ = self.expanded
+        return self
+
+
+def encode_motion(clip):
+    """Encode validated solver output without rounding any measured value."""
+    result = clip.model_dump(mode="json", exclude_none=True)
+    last = {}
+    has_phase = any(f.phase is not None for f in clip.frames)
+    for i, frame in enumerate(result["frames"]):
+        for side in ("L", "R"):
+            frame[side] = frame[side][1:]
+        if frame["t"] == nominal_time(i,clip.fps):
+            del frame["t"]
+        if has_phase:
+            frame.setdefault("phase", ["normal"]*len(frame["strings"]))
+        for key in ("axes", "phase", "wound"):
+            if key in frame:
+                if last.get(key) == frame[key]:
+                    del frame[key]
+                else:
+                    last[key] = frame[key]
+    return result
+
+
+def motion_json(clip):
+    return json.dumps(encode_motion(clip), ensure_ascii=False, separators=(",",":"), allow_nan=False)

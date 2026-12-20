@@ -1,8 +1,10 @@
 """Single-view reconstruction. All lengths in metres, Y up, Z towards camera."""
 import os
+from itertools import islice
+from sampling import open_video
 from collision import separate
 from hand import hand_pose
-from skeleton import filtered, reconstruct_body
+from skeleton import filtered, reconstruct_body, normalize
 from cord import constrain
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -197,10 +199,6 @@ def tracks(records, points, spans, count, throw="R"):
     return all_tracks
 
 
-def unit(v):
-    return v / np.maximum(1e-6,norm(v,axis=-1,keepdims=True))
-
-
 def lift(points, scores, tracks_, spans, times, division, throw, rays):
     frames = []
     active = [False]*len(tracks_)
@@ -226,7 +224,7 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
             projected = (track[t]-origin)*[1,-1]*RIG["shoulders"]/span
             ball = np.r_[projected, start[2]+.035]
             if norm(ball-start)>1.06 and division not in ("4A","5A"):
-                ball = start+unit(ball-start)*1.06
+                ball = start+normalize(ball-start, epsilon=1e-6)*1.06
             distance = norm(ball-other)
             via = norm(start-other)+distance
             left,right,bridge = rays[t].get(tuple(track[t]),(0.,0.,0.))
@@ -321,46 +319,29 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, thro
             calibration=None, automatic=True):
     from calibration import lookup, reconstructed
     spec_marks = lookup(file, division, throw, calibration) if automatic or calibration else None
-    cap = cv2.VideoCapture(str(file),cv2.CAP_FFMPEG)
-    fps, total = cap.get(cv2.CAP_PROP_FPS), cap.get(cv2.CAP_PROP_FRAME_COUNT)
-    if not cap.isOpened() or not 1<=fps<=240 or total<2 or total/fps>120:
-        cap.release()
-        raise ValueError("请选择 2 帧以上、120 秒以内的有效视频")
-    stride = max(1,round(fps/30))
     spec = CATALOG["divisions"][division]
     diameter = CATALOG["profiles"][spec["profile"]]["diameter"]/1000
     points,scores,times,records,spans = [],[],[],[],[]
     unique,source_frame = [],[]
     prev = crop = None
-    def decode():
-        images = []
-        for j in range(BATCH*stride):
-            if not cap.grab():
-                break
-            if j%stride:
-                continue
-            ok,im = cap.retrieve()
-            if not ok:
-                break
-            h,w = im.shape[:2]
-            if max(h,w)>1280:
-                scale = 1280/max(h,w)
-                im = cv2.resize(im,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
-            images.append(im)
-        return images
-
     # Decode at most one batch ahead. Only the worker touches the capture
     # until it joins, and the next pose crop still depends on the last one.
-    try:
+    with open_video(file) as (plan, samples):
+        if spec_marks is not None:
+            spec_marks.check_timeline(plan)
+
+        def decode():
+            return list(islice(samples, BATCH))
+
         with ThreadPoolExecutor(max_workers=1) as decoder:
             pending = decoder.submit(decode)
-            for first in range(0,int(total),stride*BATCH):
+            for first in range(0, plan.count, BATCH):
                 images = pending.result()
                 if not images:
                     break
-                if first+stride*BATCH < int(total):
+                if first + BATCH < plan.count:
                     pending = decoder.submit(decode)
-                times.extend(round((first+j*stride)/fps,6) for j in range(len(images)))
+                times.extend(plan.time(first+j) for j in range(len(images)))
                 h,w = images[0].shape[:2]
                 if crop is None:
                     crop = (w/2,h/2,h*1.03)
@@ -391,9 +372,7 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, thro
                 if conf[:,5:11].mean()>.4:
                     center = raw[:,[5,6,11,12]].mean((0,1))
                     crop = (*(.7*np.array(crop[:2])+.3*center),np.clip(spans[-1]*6,h*.4,h*1.3))
-                report(min(89,int(90*(first+len(images)*stride)/total)))
-    finally:
-        cap.release()
+                report(min(89,int(90*(first+len(images))/plan.count)))
     if len(points)<2 or np.mean(np.array(scores)[:,5:11])<.32:
         raise ValueError("没有识别到清晰的上半身，请使用人物居中、双手可见的视频")
     pts = np.array(points)
@@ -401,8 +380,8 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, thro
     if spec_marks is not None:
         report(92)
         frames,steps = reconstructed(pts,scores,times,spec_marks)
-        return Motion(version="yoyo/1",source="agent",division=division,name=spec_marks["name"],
-                      frames=frames,duration=round(len(points)*stride/fps,6),fps=fps/stride,
+        return Motion(version="yoyo/2",source="agent",division=division,name=spec_marks["name"],
+                      frames=frames,duration=plan.time(len(points)),fps=plan.fps,
                       steps=steps)
     options,rays = zip(*records)
     sparse = tracks(options,pts[unique],np.array(spans)[unique],
@@ -411,9 +390,9 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, thro
     rays = [rays[i] for i in source_frame]
     report(92)
     frames = lift(pts,scores,paths,spans,times,division,throw,rays)
-    return Motion(version="yoyo/1",source="estimate",division=division,name=name[:120],
-                  frames=frames,duration=round(len(points)*stride/fps,6),fps=fps/stride,
-                  steps=chapters(frames,fps/stride))
+    return Motion(version="yoyo/2",source="estimate",division=division,name=name[:120],
+                  frames=frames,duration=plan.time(len(points)),fps=plan.fps,
+                  steps=chapters(frames,plan.fps))
 
 
 
