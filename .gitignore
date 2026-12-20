@@ -3,6 +3,7 @@ node_modules/
 dist/
 data/
 scratch/
+replays/
 __pycache__/
 *.pyc
 models/end2end.onnx
