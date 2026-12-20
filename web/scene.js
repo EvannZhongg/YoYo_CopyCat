@@ -1,4 +1,5 @@
 import * as T from 'three'
+import manifest from '../models/manifest.json' with {type:'json'}
 import {axleRadius,throatRatio,bearingAngles,bearingAt,cordRadius,surfaceCord} from './groove.js'
 import {sampleCord,fingerContacts} from './cord.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
@@ -252,6 +253,29 @@ function yoyo(spec,profile,index) {
   return obj
 }
 
+// The CW anchor is the centre. Stop the spherical profile at the two
+// bore rims, then revolve the inside wall in reverse for inward normals.
+export function counterweight(){
+  const {diameterMm,boreDiameterMm}=manifest.counterweight
+  const radius=diameterMm/2000,bore=boreDiameterMm/2000
+  const arc=Math.acos(bore/radius)
+  const profile=Array.from({length:49},(_,i)=>{
+    const angle=arc*(i/24-1)
+    return [radius*Math.cos(angle),radius*Math.sin(angle)]
+  })
+  const group=new T.Group()
+  mesh(group,turn(profile,64),blue)
+  mesh(group,turn([profile.at(-1),profile[0]],64),joint)
+  return group
+}
+
+export function poseCounterweight(group,path){
+  const origin=path[0]
+  group.position.copy(origin)
+  const next=path.find(p=>p.distanceToSquared(origin)>1e-16)
+  group.quaternion.setFromUnitVectors(up,next ? next.clone().sub(origin).normalize() : up)
+}
+
 export function studio(container,models){
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(32,1,.01,32)
   const renderer=new T.WebGLRenderer({antialias:true,alpha:true})
@@ -284,7 +308,8 @@ export function studio(container,models){
   const balls=new T.Group(), cords=new T.Group(), trails=new T.Group()
   scene.add(balls,cords,trails)
   const drawCord=makeCord(cords)
-  const weight=oval(scene,blue,[.016,.016,.016])
+  const weight=counterweight()
+  scene.add(weight)
   weight.visible=false
   const pool={}
   for(const profile in models.profiles)
@@ -333,7 +358,9 @@ export function studio(container,models){
       const slope=Math.tan(T.MathUtils.degToRad(camera.fov/2))
       const p=new T.Vector3()
       for(const f of clip.frames){
-        for(const point of [...f.balls,f.L[7],f.R[7],f.L[10],f.R[10]]){
+        const points=[...f.balls,f.L[7],f.R[7],f.L[10],f.R[10]]
+        if(f.weight)points.push(f.weight)
+        for(const point of points){
           p.fromArray(point).sub(target)
           const extent=Math.max((Math.abs(p.dot(right))+.065)/camera.aspect,
             Math.abs(p.dot(vertical))+.065)
@@ -366,7 +393,7 @@ export function studio(container,models){
     const a=frames[lo], b=frames[lo+1]||a
     const x=a===b?0:(t-a.t)/(b.t-a.t)
     const blend=(p,q)=>vec(p).lerp(vec(q||p),x)
-    const f={weight:a.weight&&blend(a.weight,b.weight),turn:bearingAt(turns,lo,x)}
+    const f={turn:bearingAt(turns,lo,x)}
     for(const k of ['body','L','R','balls','axes']){
       if(a[k])f[k]=a[k].map((p,i)=>blend(p,b[k]?.[i]))
     }
@@ -392,8 +419,8 @@ export function studio(container,models){
     if(fingers && fingers.textContent!==(active?.text||''))fingers.textContent=active?.text||''
     rig.root.visible=settings.rig;rig.pose(f,active?.pins)
     grid.visible=settings.grid
-    weight.visible=!!f.weight
-    if(f.weight)weight.position.copy(f.weight)
+    weight.visible=clip.division==='5A'
+    if(weight.visible)poseCounterweight(weight,f.strings[0])
     f.balls.forEach((p,i)=>{
       const obj=balls.children[i]
       obj.position.copy(p)

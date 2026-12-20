@@ -17,6 +17,6 @@ if (-not $build -or ($fromSource -and ($sources | Where-Object { $_.LastWriteTim
     npm.cmd run build
     if ($LASTEXITCODE) { throw 'Could not build frontend' }
 }
-& .venv/Scripts/python.exe -c "from motion import weights; print(weights())"
+& .venv/Scripts/python.exe -c "from copycat.motion import weights; print(weights())"
 if ($LASTEXITCODE) { throw 'Check models/manifest.json and the RTMW file' }
 & .venv/Scripts/python.exe -m uvicorn server:app --host 127.0.0.1 --port 8765

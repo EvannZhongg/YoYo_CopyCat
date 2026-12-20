@@ -1,17 +1,17 @@
 """Optional, content-bound 1A annotations. Pixel coordinates use the analysis raster."""
-from assets import digest as file_digest
+from copycat.assets import digest as file_digest
 import json
 from pathlib import Path
 
 import numpy as np
 
-from motion import ROOT
-from hand import hand_pose
-from skeleton import arm_scale, filtered, normalize, reconstruct_body, solve_arm
-from calibration_spec import CalibrationPlan
-from cord import anchor, constrain
-from reach import catch_volume, fit_depth
-from linecheck import enforce
+from copycat.motion import ROOT
+from copycat.rig.hand import hand_pose
+from copycat.rig.skeleton import arm_scale, filtered, normalize, reconstruct_body, solve_arm
+from copycat.analysis.calibration_spec import CalibrationPlan
+from copycat.physics.cord import anchor, constrain
+from copycat.physics.reach import catch_volume, fit_depth
+from copycat.checks.linecheck import enforce
 
 
 def lookup(file, division, throw, override=None):
@@ -156,8 +156,8 @@ def projected_depth(f,route):
 
 
 def reconstructed(points, scores, times, spec):
-    from collision import resolve_depth
-    from fingers import articulate
+    from copycat.physics.collision import resolve_depth
+    from copycat.physics.fingers import articulate
 
     indices = np.arange(len(times))
     if len(spec["ball"]) != len(times) or not np.allclose(times,indices/spec["fps"],atol=1e-6):

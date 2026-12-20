@@ -2,12 +2,12 @@ import unittest
 
 import numpy as np
 
-from ballcheck import inspect_surface
-from cord import anchor, arc, fit_return
-from calibration_spec import RopePlan
-from fingers import closest_pairs
-from motion import CORD_RADIUS
-from playback import sample
+from copycat.checks.ballcheck import inspect_surface
+from copycat.physics.cord import anchor, arc, fit_return
+from copycat.analysis.calibration_spec import RopePlan
+from copycat.physics.fingers import closest_pairs
+from copycat.motion import CORD_RADIUS
+from copycat.playback import sample
 
 
 def exposure(t, ball, tip, tie):

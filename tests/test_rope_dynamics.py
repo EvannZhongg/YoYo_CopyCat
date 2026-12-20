@@ -2,11 +2,11 @@ import unittest
 
 import numpy as np
 
-from cord import anchor, arc, constrain, fit_slack, fit_trace
-from armcord import arm_gaps, project
-from dynamics import motion_target, settle
-from motion import CORD_RADIUS
-from quality import rope_metrics
+from copycat.physics.cord import anchor, arc, constrain, fit_slack, fit_trace
+from copycat.physics.armcord import arm_gaps, project
+from copycat.physics.dynamics import motion_target, settle
+from copycat.motion import CORD_RADIUS
+from copycat.checks.quality import rope_metrics
 
 
 def exposure(t, ball, *guides):

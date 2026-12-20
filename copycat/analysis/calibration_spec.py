@@ -5,8 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StrictFloat, StrictInt
 
-from axle import AxlePlan
-from motion import Record, one_contact_change
+from copycat.physics.axle import AxlePlan
+from copycat.motion import Record, one_contact_change
 
 Index = Annotated[StrictInt, Field(ge=0)]
 Number = StrictFloat
@@ -142,7 +142,7 @@ def compact_routes(keys):
 
 class RopePlan:
     def __init__(self, spec, count):
-        from cord import phase_schedule
+        from copycat.physics.cord import phase_schedule
 
         check_keys("routes", spec["routes"], count, from_zero=True)
         keys = compact_routes(spec["routes"])
@@ -192,8 +192,8 @@ class RopePlan:
 class CalibrationPlan(Mapping):
     """Expose normalized input to existing numeric kernels and cache derived tracks."""
     def __init__(self, raw):
-        from fingers import finger_directions
-        from linecheck import validate_observations
+        from copycat.physics.fingers import finger_directions
+        from copycat.checks.linecheck import validate_observations
 
         model = CalibrationSpec.model_validate(raw)
         s = self.data = model.solver_input()

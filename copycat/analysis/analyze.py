@@ -1,18 +1,18 @@
 """Single-view reconstruction. All lengths in metres, Y up, Z towards camera."""
 import os
 from itertools import islice
-from sampling import open_video
-from collision import separate
-from hand import hand_pose
-from skeleton import filtered, reconstruct_body, normalize
-from cord import constrain
+from copycat.analysis.sampling import open_video
+from copycat.physics.collision import separate
+from copycat.rig.hand import hand_pose
+from copycat.rig.skeleton import filtered, reconstruct_body, normalize
+from copycat.physics.cord import constrain
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import onnxruntime as ort
-from motion import CATALOG, RIG, Motion, weights
-from axle import fixed_axes
+from copycat.motion import CATALOG, RIG, Motion, weights
+from copycat.physics.axle import fixed_axes
 
 BATCH = 8
 norm = np.linalg.norm
@@ -317,7 +317,7 @@ def chapters(frames, fps):
 
 def analyze(file, division="1A", name="招式练习", report=lambda n:None, throw="R",
             calibration=None, automatic=True):
-    from calibration import lookup, reconstructed
+    from copycat.analysis.calibration import lookup, reconstructed
     spec_marks = lookup(file, division, throw, calibration) if automatic or calibration else None
     spec = CATALOG["divisions"][division]
     diameter = CATALOG["profiles"][spec["profile"]]["diameter"]/1000

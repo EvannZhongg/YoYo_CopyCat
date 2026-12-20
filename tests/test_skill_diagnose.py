@@ -6,8 +6,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from demo import demonstration
-from motion import ROOT, Motion, motion_json
+from copycat.demo import demonstration
+from copycat.motion import ROOT, Motion, motion_json
 
 
 class GeometryCheck(unittest.TestCase):

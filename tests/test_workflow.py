@@ -9,14 +9,14 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-import assets
-from calibration_spec import CalibrationPlan, CalibrationSpec
-from demo import demonstration
-from diagnostics import diagnose
-from editing import compact_calibration, inspect_frames, normalize_axes, patch_data, summary
-from motion import Motion, ROOT, MotionFile, encode_motion, motion_json
-from review import compare, line_coverage
-from sampling import SamplingPlan, open_video
+from copycat import assets
+from copycat.analysis.calibration_spec import CalibrationPlan, CalibrationSpec
+from copycat.demo import demonstration
+from copycat.checks.diagnostics import diagnose
+from copycat.editing import compact_calibration, inspect_frames, normalize_axes, patch_data, summary
+from copycat.motion import Motion, ROOT, MotionFile, encode_motion, motion_json
+from copycat.checks.review import compare, line_coverage
+from copycat.analysis.sampling import SamplingPlan, open_video
 
 
 def route(i, refs="R10 Y0"):

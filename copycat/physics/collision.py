@@ -1,6 +1,29 @@
 """Contact guards for the parametric rig. Shoulder midpoint is the origin."""
 import numpy as np
-from motion import CATALOG
+from copycat.motion import CATALOG, RIG
+
+
+def ball_radius(division):
+    spec = CATALOG["profiles"][CATALOG["divisions"][division]["profile"]]
+    return np.hypot(spec["width"],spec["diameter"])/2000
+
+
+def head_depth(body, centers, radius):
+    """Front depth bound for the entire linear sweep between two exposures.
+
+    In the ear midpoint's frame, minimize projected distance analytically.
+    A common bound on relative Z at both ends then holds throughout the
+    interval, even if a fast crossing falls between all player samples.
+    """
+    head = body[:,3:5].mean(1)
+    xy = centers[:,:2]-head[:,:2]
+    delta = np.diff(xy,axis=0)
+    u = np.clip(-(xy[:-1]*delta).sum(1)/np.maximum((delta*delta).sum(1),1e-16),0,1)
+    nearest = xy[:-1]+delta*u[:,None]
+    reach = RIG["headRadius"]+radius+.004
+    dz = np.sqrt(np.maximum(0,reach**2-(nearest*nearest).sum(1)))
+    bound = np.maximum(np.r_[0,dz],np.r_[dz,0])
+    return np.where(bound>0,head[:,2]+bound,-np.inf)
 
 
 def finger_midpoints(hand):
@@ -29,25 +52,33 @@ def clearance(frame, radius, index):
 
 
 def separate(frames,division):
-    spec = CATALOG["profiles"][CATALOG["divisions"][division]["profile"]]
-    radius = np.hypot(spec["width"],spec["diameter"])/2000
-    for i in range(len(frames[0]["balls"])):
-        depth = np.array([clearance(f,radius,i) for f in frames])
+    body = np.array([f["body"] for f in frames])
+
+    def apply(points, radius, depth):
+        depth = np.maximum(depth,head_depth(body,np.asarray(points),radius))
         # Ease in/out on both sides of an occlusion, including frame zero.
         for seq in (range(1,len(depth)),range(len(depth)-2,-1,-1)):
             for j in seq:
                 k = j-seq.step
                 dt = abs(frames[j]["t"]-frames[k]["t"])
                 depth[j] = max(depth[j],depth[k]-dt*1.25)
-        for f,z in zip(frames,depth):
-            f["balls"][i][2] = round(float(z),5)
+        for p,z in zip(points,depth):
+            p[2] = round(float(z),5)
+
+    radius = ball_radius(division)
+    for i in range(len(frames[0]["balls"])):
+        apply([f["balls"][i] for f in frames],radius,[clearance(f,radius,i) for f in frames])
+    if division=="5A":
+        points = [f["weight"] for f in frames]
+        apply(points,CATALOG["counterweight"]["diameterMm"]/2000,[p[2] for p in points])
     return frames
 
 
 def capsule_bounds(poses, behind, radius):
     """Evaluate eight samples per interval, in bounded blocks of frames."""
     n = len(behind)
-    lower,upper = np.full(n,.155),np.full(n,1.1)
+    lower = np.maximum(.155,head_depth(poses["body"],poses["balls"][:,0],radius))
+    upper = np.full(n,1.1)
     radii = np.r_[np.full(36,.013),np.full(7,.042),
                   np.linspace(.056,.035,21),np.linspace(.069,.052,21)]
     guard2 = (radius+radii+.004)**2
@@ -82,8 +113,7 @@ def capsule_bounds(poses, behind, radius):
 
 def resolve_depth(frames, behind):
     """Project the depth prior onto visibility constraints at subframe times."""
-    spec = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
-    radius = np.hypot(spec["width"],spec["diameter"])/2000
+    radius = ball_radius("1A")
     poses = {k:np.array([f[k] for f in frames]) for k in ("body","L","R","balls")}
     target = poses["balls"][:,0,2]
     lower,upper = capsule_bounds(poses,behind,radius)

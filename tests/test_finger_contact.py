@@ -4,13 +4,13 @@ from copy import deepcopy
 
 import numpy as np
 
-from fingers import (NAMES, articulate, audit, contact_timeline, finger_report,
+from copycat.physics.fingers import (NAMES, articulate, audit, contact_timeline, finger_report,
                      pinned_poses, finger_directions, swept_distance)
 
 
 def pose_free_digits(frames,annotations,guard):
     """Apply explicit direction keys to an already reconstructed track."""
-    from motion import RIG
+    from copycat.motion import RIG
     changed = set()
     for i,k,directions in finger_directions([f["strings"] for f in frames],annotations):
         side,start = NAMES[k][0],1+4*(k%5)

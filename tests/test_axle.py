@@ -3,11 +3,11 @@ import unittest
 import numpy as np
 from pydantic import ValidationError
 
-from axle import AxlePlan, audit_axes, fixed_axes
-from cord import throat_depth
-from demo import demonstration
-from dynamics import guide_rim
-from motion import Motion
+from copycat.physics.axle import AxlePlan, audit_axes, fixed_axes
+from copycat.physics.cord import throat_depth
+from copycat.demo import demonstration
+from copycat.physics.dynamics import guide_rim
+from copycat.motion import Motion
 
 
 class AxleTests(unittest.TestCase):

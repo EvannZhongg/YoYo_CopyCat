@@ -1,6 +1,6 @@
 """One ordered material path per physical cord. Lengths are in metres."""
 import numpy as np
-from motion import CATALOG, CORD_RADIUS, GEOMETRY, resolve_node
+from copycat.motion import CATALOG, CORD_RADIUS, GEOMETRY, resolve_node
 
 
 # Clearance cone at the throat of the butterfly. Leave 0.4 mm beyond
@@ -440,9 +440,9 @@ def constrain(frames,division,calibration=None):
                 locked = fit_slack(f,index,budget-wound[i],transfer,"arm" in route,
                                    free_swing=calibration is None)
             locked_by_frame[i] = locked
-        from dynamics import settle
-        from fingers import deflect_strands
-        from armcord import ArmProjectionError, clear_arms, project
+        from copycat.physics.dynamics import settle
+        from copycat.physics.fingers import deflect_strands
+        from copycat.physics.armcord import BodyProjectionError, clear_body, project
         settle(frames, index, budget-wound, locked_by_frame, calibration)
         if calibration:
             # Preserve the measured wrist intercept. The outer tangent
@@ -453,13 +453,13 @@ def constrain(frames,division,calibration=None):
                 for i in range(e["lift"],e["release"]+1):
                     fixed[i] = (outer,pickup) if i==e["release"] else (pickup,)
             deflect_strands(frames,fixed)
-            clear_arms(frames,calibration,fixed)
+            clear_body(frames,calibration,fixed)
         else:
             deflect_strands(frames,locked_by_frame,index)
             for i,f in enumerate(frames):
                 try:
                     project(f,locked_by_frame[i],index=index)
-                except ArmProjectionError:
+                except BodyProjectionError:
                     # With no annotated wrap side a noisy pose can put a
                     # fixed contact inside an arm. Keep the last solution
                     # at the observed ball and hand locations in that case.

@@ -1,9 +1,9 @@
 """Reconcile the estimated depth and guide positions with the available cord."""
 import numpy as np
 
-from cord import anchor, arc, fit_trace
-from linecheck import compare_lines, projection
-from skeleton import normalize
+from copycat.physics.cord import anchor, arc, fit_trace
+from copycat.checks.linecheck import compare_lines, projection
+from copycat.rig.skeleton import normalize
 
 
 def catch_volume(target, ball_xy, free):

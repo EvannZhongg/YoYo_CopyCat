@@ -1,6 +1,8 @@
 // Metres. Match dynamics.FINGER_CLEARANCE, including the cord radius.
 import manifest from '../models/manifest.json' with {type:'json'}
 const radius=manifest.geometry.fingerGuardMm/1000+manifest.cordDiameterMm/2000
+const headGuard=manifest.rig.headRadius+manifest.cordDiameterMm/2000+.001
+const headCenter=body=>lerp(body[3],body[4],.5)
 const lerp=(a,b,t)=>a.map((v,i)=>v+t*(b[i]-v))
 const clamp=x=>Math.max(0,Math.min(1,x))
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])
@@ -70,6 +72,16 @@ function limits(path,pins,from,to,x,walls){
   const balls=from.balls.map((p,i)=>lerp(p,to.balls[i],x))
   const free=path.map(p=>Math.max(0,Math.min(cap,...balls.map(b=>distance(p,b)-.043))))
   for(const i of pins)free[i]=0
+  if(from.body&&to.body){
+    const head=lerp(headCenter(from.body),headCenter(to.body),x)
+    for(let i=1;i<path.length;i++){
+      const h=approach(head,head,path[i-1],path[i],headGuard+cap)
+      if(!h)continue
+      const margin=Math.max(0,h.gap-headGuard)
+      free[i-1]=Math.min(free[i-1],margin)
+      free[i]=Math.min(free[i],margin)
+    }
+  }
   if(from.body&&to.body)for(const j of [5,6,7,8]){
     const a=lerp(from.body[j],to.body[j],x),b=lerp(from.body[j+2],to.body[j+2],x)
     const r=j<=6?.066:.059,s=j<=6?.050:.035
@@ -125,7 +137,8 @@ export function fitSurfaceLength(curve,source,pose,center) {
   const limit=error>0?.022:.006
   const free=curve.map(()=>limit)
   const anchors=new Set([0,curve.length-1])
-  const obstacles=[]
+  const head=headCenter(pose.body)
+  const obstacles=[[head,head,headGuard]]
   for(const hand of [pose.L,pose.R]){
     for(let j=1;j<21;j+=4){
       const radius=j===1?.011:j===17?.008:.0095

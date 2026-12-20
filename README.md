@@ -41,4 +41,8 @@ $py = ".\.venv\Scripts\python.exe"
 
 [标定与试算](skills/yoyo-analysis/references/CALIBRATION.md) · [增量修订](skills/yoyo-analysis/references/PATCHES.md) · [几何和原片复核](skills/yoyo-analysis/references/DIAGNOSTICS.md)
 
-[开发与打包](docs/development.md) · [动作协议](skills/yoyo-analysis/references/PROTOCOL.md) · [本地 API](http://127.0.0.1:8765/docs)
+## 源码导航
+
+Python 实现在 [copycat/](copycat/)，按 [视频分析](copycat/analysis/)、[人体骨架](copycat/rig/)、[物理仿真](copycat/physics/) 和 [诊断复核](copycat/checks/) 分组。播放器在 [web/](web/)，回归测试在 [tests/](tests/)。
+
+[项目结构与打包](docs/development.md#项目结构) · [动作协议](skills/yoyo-analysis/references/PROTOCOL.md) · [本地 API](http://127.0.0.1:8765/docs)

@@ -9,8 +9,8 @@ import cv2
 
 project = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(project if (project / "yoyo.py").exists() else Path.cwd()))
-from sampling import open_video
-from assets import digest as file_digest
+from copycat.analysis.sampling import open_video
+from copycat.assets import digest as file_digest
 
 
 def prepare(video, output):

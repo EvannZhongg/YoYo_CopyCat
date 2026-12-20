@@ -2,9 +2,9 @@ import unittest
 
 import numpy as np
 
-from collision import finger_midpoints
-from motion import RIG
-from skeleton import ANKLE_Y, HIPS, SHIN, THIGH, TORSO, reconstruct_body, solve_arm
+from copycat.physics.collision import finger_midpoints
+from copycat.motion import RIG
+from copycat.rig.skeleton import ANKLE_Y, HIPS, SHIN, THIGH, TORSO, reconstruct_body, solve_arm
 
 
 class Skeleton(unittest.TestCase):

@@ -3,12 +3,14 @@ from bisect import bisect_left
 
 import numpy as np
 
-from armcord import LIMBS, arm_gaps
-from ballcheck import audit_ball, inspect_surface
-from cord import anchor
-from fingers import audit, contact_timeline, finger_report
-from playback import sample
-from quality import metrics
+from copycat.physics.armcord import LIMBS, body_gaps, head_gaps
+from copycat.physics.collision import ball_radius
+from copycat.motion import RIG
+from copycat.checks.ballcheck import audit_ball, inspect_surface
+from copycat.physics.cord import anchor
+from copycat.physics.fingers import audit, contact_timeline, finger_report
+from copycat.playback import sample
+from copycat.checks.quality import metrics
 
 
 def ball_track(frames, index):
@@ -21,11 +23,19 @@ def ball_track(frames, index):
                 missingConfidenceFrames=[j for j, s in enumerate(scores) if s is None])
 
 
-def source_frame(i, frame):
+def ball_head_mm(body, balls, radius):
+    center = body[3:5].mean(0)
+    gap = np.linalg.norm(balls-center,axis=1).min()-RIG["headRadius"]-radius
+    return round(float(gap)*1000,3)
+
+
+def source_frame(i, frame, radius):
     body = np.asarray(frame["body"])
-    gap = min(arm_gaps(body, np.array([anchor(frame, k) for k in path]))[0].min()
-              for path in frame["strings"])
-    return dict(frame=i, t=frame["t"], armClearanceMm=round(float(gap)*1000, 3),
+    gaps = np.min([body_gaps(body, np.array([anchor(frame, k) for k in path]))[0].min(1)
+                   for path in frame["strings"]],axis=0)
+    return dict(frame=i, t=frame["t"], armClearanceMm=round(float(gaps[:-1].min())*1000, 3),
+                cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
+                ballHeadClearanceMm=ball_head_mm(body,np.asarray(frame["balls"]),radius),
                 fingers=finger_report(frame))
 
 
@@ -44,10 +54,15 @@ def player_checks(frames, times, *, annotate=None):
         a, b = frames[i], frames[j]
         u = item["u"]
         body = (1-u)*np.asarray(a["body"]) + u*np.asarray(b["body"])
-        gaps = arm_gaps(body, np.asarray(item["path"]))[0].min(axis=1)
+        gaps = body_gaps(body, np.asarray(item["path"]))[0].min(axis=1)
+        surface = head_gaps(body,np.asarray(item["surface"]))[0].min()
+        balls = (1-u)*np.asarray(a["balls"])+u*np.asarray(b["balls"])
         shell, bearing = inspect_surface(a, b, item)
         row = dict(t=t, between=[i, j], fraction=u, length=item["length"],
-                         armClearanceMm=dict(zip(LIMBS, (gaps*1000).round(3).tolist())),
+                         armClearanceMm=dict(zip(LIMBS, (gaps[:-1]*1000).round(3).tolist())),
+                         cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
+                         surfaceHeadClearanceMm=round(float(surface)*1000,3),
+                         ballHeadClearanceMm=ball_head_mm(body,balls,ball_radius("1A")),
                          shellClearanceMm=round(shell*1000, 3),
                          bearingClearanceMm=round(bearing*1000, 3))
         if annotate:
@@ -64,13 +79,16 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
     if frames is None:
         frames = clip.model_dump()["frames"]
     player = player_checks(frames, at, annotate=annotate)
-    rows = [source_frame(i, f) for i, f in enumerate(frames)]
+    radius = ball_radius(clip.division)
+    rows = [source_frame(i, f, radius) for i, f in enumerate(frames)]
     report = dict(metrics(clip, frames), division=clip.division, source=clip.source,
                   ballTracks=[ball_track(frames, i) for i in range(len(frames[0]["balls"]))],
                   fingerTimeline=contact_timeline(frames),
                   fingerReview=[r["frame"] for r in rows if r["fingers"]["nearMm"]],
                   otherStrandReview=[r["frame"] for r in rows if r["fingers"]["otherStrandNear"]],
-                  minArmClearanceMm=min(r["armClearanceMm"] for r in rows), sourceFrames=rows)
+                  minArmClearanceMm=min(r["armClearanceMm"] for r in rows),
+                  minCordHeadClearanceMm=min(r["cordHeadClearanceMm"] for r in rows),
+                  minBallHeadClearanceMm=min(r["ballHeadClearanceMm"] for r in rows), sourceFrames=rows)
     if substeps is not None:
         report.update(substeps=substeps, subframes=audit(frames, substeps),
                       ballSurface=audit_ball(frames, substeps))

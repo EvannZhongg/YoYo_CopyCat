@@ -6,8 +6,8 @@ from typing import Literal
 
 from pydantic import Field, StrictInt
 
-from calibration_spec import CalibrationPlan, RouteKey, compact_routes
-from motion import Frame, MotionFile, StoredFrame, Record
+from copycat.analysis.calibration_spec import CalibrationPlan, RouteKey, compact_routes
+from copycat.motion import Frame, MotionFile, StoredFrame, Record
 
 
 def summary(clip, *, geometry=False):
@@ -33,7 +33,7 @@ def summary(clip, *, geometry=False):
     result.update(segments=segments, issues=issues, validation={"structure":"passed",
                   "geometry":"unchecked", "sourceLines":"unchecked"})
     if geometry:
-        from diagnostics import diagnose
+        from copycat.checks.diagnostics import diagnose
         report = diagnose(clip)
         issues.update(fingerWarnings=report["fingerReview"], otherStrandWarnings=report["otherStrandReview"],
                       armCollisions=[r["frame"] for r in report["sourceFrames"] if r["armClearanceMm"] < 0])

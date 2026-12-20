@@ -4,12 +4,12 @@ from unittest.mock import patch
 
 import numpy as np
 
-import calibration
-from analyze import analyze
-from fingers import finger_report
-from linecheck import check_frames
-from motion import ROOT
-from quality import metrics
+from copycat.analysis import calibration
+from copycat.analysis.analyze import analyze
+from copycat.physics.fingers import finger_report
+from copycat.checks.linecheck import check_frames
+from copycat.motion import ROOT
+from copycat.checks.quality import metrics
 
 
 class RedRecording(unittest.TestCase):

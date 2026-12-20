@@ -9,15 +9,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-import assets
+from copycat import assets
 import imageio_ffmpeg
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from demo import demonstration
-from motion import ROOT, Division, MotionFile, CATALOG, motion_json
+from copycat.demo import demonstration
+from copycat.motion import ROOT, Division, MotionFile, CATALOG, motion_json
 
 app = FastAPI(title="YoYo CopyCat",version="1.0")
 app.add_middleware(GZipMiddleware,minimum_size=2048,compresslevel=3)
@@ -60,7 +60,7 @@ def preview(path):
 def process(key,name,division,hand):
     path = folder(key)
     try:
-        from analyze import analyze
+        from copycat.analysis.analyze import analyze
         def progress(value):
             jobs[key] = dict(progress=value)
         progress(1)
@@ -95,7 +95,7 @@ def schema():
 
 @app.get("/api/calibration-schema")
 def calibration_schema():
-    from calibration_spec import CalibrationSpec
+    from copycat.analysis.calibration_spec import CalibrationSpec
     return CalibrationSpec.model_json_schema()
 
 

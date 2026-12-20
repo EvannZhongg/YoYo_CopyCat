@@ -1,7 +1,7 @@
 """Conservative clearance checks for the 1A butterfly in metres."""
 import numpy as np
 
-from motion import CATALOG, CORD_RADIUS, GEOMETRY
+from copycat.motion import CATALOG, CORD_RADIUS, GEOMETRY
 
 PROFILE = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
 R = PROFILE["diameter"]/2000
@@ -72,7 +72,7 @@ def inspect_surface(a,b,result):
 
 def audit_ball(frames,steps=8):
     """Check every recorded pose and the interior samples of each interval."""
-    from playback import sample
+    from copycat.playback import sample
     minimum = np.full(2,np.inf)
     failed = []
     differences = []

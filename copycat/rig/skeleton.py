@@ -1,7 +1,7 @@
 """Metric reconstruction in the shoulder-centred coordinate system."""
 import numpy as np
 
-from motion import RIG
+from copycat.motion import RIG
 
 # Dimensions of the mannequin in web/scene.js, in metres.
 TORSO, HIPS = .493, .212

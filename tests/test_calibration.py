@@ -3,17 +3,17 @@ from unittest.mock import patch
 
 import numpy as np
 
-import calibration
-from analyze import analyze, discard_detours
-from cord import track_contacts, fit_slack, fit_trace, phase_schedule
-from motion import ROOT, RIG, Motion, CORD_RADIUS
-from linecheck import check_frames, compare_lines, enforce, validate_observations, weak_span
-from fingers import audit, closest_pairs, contacts, finger_report
-from dynamics import closest, length_gradient, predict
-from armcord import arm_gaps
-from ballcheck import audit_ball, clearance, inspect_surface
-from playback import sample
-from review import player_checks
+from copycat.analysis import calibration
+from copycat.analysis.analyze import analyze, discard_detours
+from copycat.physics.cord import track_contacts, fit_slack, fit_trace, phase_schedule
+from copycat.motion import ROOT, RIG, Motion, CORD_RADIUS
+from copycat.checks.linecheck import check_frames, compare_lines, enforce, validate_observations, weak_span
+from copycat.physics.fingers import audit, closest_pairs, contacts, finger_report
+from copycat.physics.dynamics import closest, length_gradient, predict
+from copycat.physics.armcord import arm_gaps
+from copycat.checks.ballcheck import audit_ball, clearance, inspect_surface
+from copycat.playback import sample
+from copycat.checks.review import player_checks
 
 
 def depth_bounds(frame, behind, radius):
@@ -178,7 +178,7 @@ class Tracking(unittest.TestCase):
         if marks is None:
             self.skipTest("No local calibration")
         with self.assertRaisesRegex(ValueError,"视频内容"):
-            calibration.lookup(ROOT/"motion.py","1A","R",marks)
+            calibration.lookup(ROOT/"copycat"/"motion.py","1A","R",marks)
 
 
 class RecordedMotion(unittest.TestCase):

@@ -2,7 +2,7 @@
 import numpy as np
 from pydantic import Field, field_validator
 
-from motion import CATALOG, Record
+from copycat.motion import CATALOG, Record
 
 
 class Direction(Record):

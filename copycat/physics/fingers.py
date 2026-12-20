@@ -2,10 +2,10 @@
 from collections import Counter
 
 import numpy as np
-from cord import anchor, arc
-from playback import intervals
-from dynamics import digits, FINGER_CLEARANCE
-from motion import CORD_RADIUS
+from copycat.physics.cord import anchor, arc
+from copycat.playback import intervals
+from copycat.physics.dynamics import digits, FINGER_CLEARANCE
+from copycat.motion import CORD_RADIUS
 
 NAMES = [side+digit for side in ("L","R")
          for digit in ("Thumb","Index","Middle","Ring","Little")]
@@ -428,7 +428,7 @@ def finger_directions(paths,annotations):
 
 def articulate(frames):
     """Solve digit rotations at source times against the player's swept cord."""
-    from motion import CATALOG
+    from copycat.motion import CATALOG
     profile = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
     guard = np.hypot(profile["diameter"],profile["width"])/2000+.013+.004
     rest = np.array([[f["L"][1:],f["R"][1:]] for f in frames]).reshape(len(frames),10,4,3)
@@ -664,8 +664,8 @@ def refine_supports(frames,neighbors,guard):
 
 def audit(frames,steps=8):
     """Sample the single-cord player. Separate handoffs from other near passes."""
-    from armcord import arm_gaps
-    arm_min = np.inf
+    from copycat.physics.armcord import body_gaps
+    arm_min = head_min = np.inf
     count,exceptions,drift = 0,[],0.
     other,transitions = [],[]
     for i,paths in intervals(frames,steps):
@@ -675,7 +675,9 @@ def audit(frames,steps=8):
         closest = {}
         for u,pose,xyz,pins,error in rows:
             count += 1
-            arm_min = min(arm_min,arm_gaps(pose["body"],xyz)[0].min())
+            body_gap = body_gaps(pose["body"],xyz)[0]
+            arm_min = min(arm_min,body_gap[:-1].min())
+            head_min = min(head_min,body_gap[-1].min())
             drift = max(drift,error)
             gaps,hits = clearance_by_digit(pose,xyz,pins,bound)
             worst = np.minimum(worst,gaps)
@@ -690,4 +692,5 @@ def audit(frames,steps=8):
             exceptions.append(dict(between=[i,i+1],nearMm=near))
     return dict(samples=count,maxLengthErrorMm=float(drift*1000),fingerReview=exceptions,
                 otherStrandReview=other,transitionReview=transitions,
-                minArmClearanceMm=round(float(arm_min)*1000,3))
+                minArmClearanceMm=round(float(arm_min)*1000,3),
+                minCordHeadClearanceMm=round(float(head_min)*1000,3))

@@ -10,8 +10,8 @@ if not (project / "yoyo.py").is_file():
 if not (project / "yoyo.py").is_file():
     raise SystemExit("请在含 yoyo.py 的 YoYo CopyCat 项目根目录运行")
 sys.path.insert(0, str(project))
-from diagnostics import diagnose
-from motion import MotionFile
+from copycat.checks.diagnostics import diagnose
+from copycat.motion import MotionFile
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
-"""Swept cord clearance against upper arms and forearms in camera space."""
+"""Swept cord clearance against the head and both arms in camera space."""
 import numpy as np
-from cord import anchor, arc
-from playback import sample
-from motion import CORD_RADIUS
+from copycat.physics.cord import anchor, arc
+from copycat.playback import sample
+from copycat.motion import CORD_RADIUS, RIG
 
 # Tapered capsules enclose the rendered shells and wrist bands.
 # Include the visible cord radius (scene.js), even on the outer bend.
@@ -49,7 +49,29 @@ def arm_gaps(body,p):
     return gaps[idx],u[idx],delta[idx]/np.maximum(norm[idx][:,:,None],1e-12)
 
 
-class ArmProjectionError(ValueError):
+def head_gaps(body,p):
+    """The ear-centred sphere encloses the rotated shell, chin and ear caps."""
+    x = p[:-1]-body[3:5].mean(0)
+    edge = np.diff(p,axis=0)
+    u = np.clip(-(x*edge).sum(1)/np.maximum((edge*edge).sum(1),1e-16),0,1)
+    delta = x+u[:,None]*edge
+    distance = np.linalg.norm(delta,axis=1)
+    normal = delta/np.maximum(distance[:,None],1e-12)
+    # A strand through the centre has no radial normal. Prefer the crown
+    # unless the strand is vertical, then move towards the camera.
+    for i in np.flatnonzero(distance<1e-10):
+        axis = edge[i]/max(1e-12,np.linalg.norm(edge[i]))
+        v = np.array([0.,1.,0.] if abs(axis[1])<.95 else [0.,0.,1.])
+        v -= axis*(axis@v)
+        normal[i] = v/np.linalg.norm(v)
+    return distance-RIG["headRadius"]-CORD_RADIUS,u,normal
+
+
+def body_gaps(body,p):
+    return tuple(np.concatenate((a,h[None])) for a,h in zip(arm_gaps(body,p),head_gaps(body,p)))
+
+
+class BodyProjectionError(ValueError):
     """No length-preserving clearance solution was found for these pins."""
 
 
@@ -58,14 +80,14 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
     path = frame["strings"][index]
     body = np.asarray(frame["body"])
     p = np.array([anchor(frame,k) for k in path],float)
-    gaps,u,_ = arm_gaps(body,p)
+    gaps,u,_ = body_gaps(body,p)
     if not corrections and gaps.min()>=padding:
         return
     target = arc(p)[-1]
     free = np.array([not isinstance(k,str) and j not in locked for j,k in enumerate(path)])
     if not free.any():
         if gaps.min()<0:
-            raise ArmProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿臂，请检查标定')
+            raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过头部或手臂，请检查标定')
         return
     eye = np.eye(len(p))
     bend = np.diff(eye,n=2,axis=0)[free[1:-1]]
@@ -78,21 +100,21 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
         h = (1-fraction)*eye[j]+fraction*eye[j+1]
         w = mobility@h
         if w@h<1e-12 or np.linalg.norm(delta)<1e-12:
-            raise ArmProjectionError(f'{frame["t"]:.3f} 秒碰撞处缺少可移动节点或避让方向')
+            raise BodyProjectionError(f'{frame["t"]:.3f} 秒碰撞处缺少可移动节点或避让方向')
         p[:] += np.outer(w,delta)/(w@h)
 
     # Deep intersections have two possible exits. Use the annotated side
     # of the limb to avoid switching sides between consecutive exposures.
-    if side is not None and gaps.min()<-.005:
-        arm,j = np.unravel_index(gaps.argmin(),gaps.shape)
-        push(j,u[arm,j],np.asarray(side)*(padding-gaps.min()+.012))
+    if side is not None and gaps[:-1].min()<-.005:
+        arm,j = np.unravel_index(gaps[:-1].argmin(),gaps[:-1].shape)
+        push(j,u[arm,j],np.asarray(side)*(padding-gaps[arm,j]+.012))
     for fraction,delta in corrections:
         s = arc(p)
         j = np.argmin(np.where(free,abs(s-s[-1]*fraction),np.inf))
         p += np.outer(mobility[:,j]/mobility[j,j],delta)
 
     for _ in range(150):
-        gaps,u,normal = arm_gaps(body,p)
+        gaps,u,normal = body_gaps(body,p)
         if gaps.min()<padding-.00001:
             arm,j = np.unravel_index(gaps.argmin(),gaps.shape)
             push(j,u[arm,j],normal[arm,j]*(padding-gaps[arm,j]))
@@ -108,7 +130,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
         gradient = stretch.T@unit
         w = mobility@gradient
         p += w*(error/max(1e-12,(gradient*w).sum()))
-    raise ArmProjectionError(f'{frame["t"]:.3f} 秒绳臂间距与绳长约束未收敛，请复核绕臂方向')
+    raise BodyProjectionError(f'{frame["t"]:.3f} 秒头部、手臂避让与绳长约束未收敛，请复核绳路')
 
 
 def swept_contacts(frames,active,steps=12):
@@ -124,7 +146,7 @@ def swept_contacts(frames,active,steps=12):
             u = result["u"]
             body = (1-u)*np.asarray(frames[i]["body"])+u*np.asarray(frames[i+1]["body"])
             p = np.asarray(result["path"])
-            gaps,a,normal = arm_gaps(body,p)
+            gaps,a,normal = body_gaps(body,p)
             arm,j = np.unravel_index(gaps.argmin(),gaps.shape)
             gap = gaps[arm,j]
             if gap>.001 or (i in worst and worst[i][0]<=gap):
@@ -135,7 +157,7 @@ def swept_contacts(frames,active,steps=12):
     return worst
 
 
-def clear_arms(frames,spec,locked):
+def clear_body(frames,spec,locked):
     sides = {}
     for first,last,direction,margin in spec.get("armSide",[]):
         if (not 0<=first<=last<len(frames) or len(direction)!=3 or
@@ -157,7 +179,7 @@ def clear_arms(frames,spec,locked):
         if not hits:
             return
         if iteration==max_passes:
-            raise ValueError(f"帧间绳臂间距未收敛，请复核帧 {sorted(hits)}")
+            raise ValueError(f"帧间头部或手臂避让未收敛，请复核帧 {sorted(hits)}")
         corrections = {}
         for i,(gap,u,fraction,normal) in hits.items():
             for j,w in ((i,1-u),(i+1,u)):

@@ -1,8 +1,8 @@
 """Fit a single articulated palm to each RTMW track, in metres."""
 import numpy as np
 
-from motion import RIG
-from skeleton import filtered, normalize
+from copycat.motion import RIG
+from copycat.rig.skeleton import filtered, normalize
 
 
 # Local axes run toward the index, along the metacarpals and into the palm.

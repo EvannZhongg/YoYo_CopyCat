@@ -1,7 +1,7 @@
 """Image-space checks for single-cord calibrations. All distances in pixels."""
 import numpy as np
 
-from cord import anchor
+from copycat.physics.cord import anchor
 
 
 def projection(frame, ball_xy, scale):

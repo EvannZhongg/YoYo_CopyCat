@@ -1,11 +1,11 @@
 """Original, slow teaching animation with explicit contact changes."""
 import numpy as np
-from motion import Motion
-from hand import REST, basis, forward_kinematics
-from skeleton import reconstruct_body, solve_arm
-from cord import anchor, arc as cord_arc
-from collision import separate
-from axle import fixed_axes
+from copycat.motion import Motion
+from copycat.rig.hand import REST, basis, forward_kinematics
+from copycat.rig.skeleton import reconstruct_body, solve_arm
+from copycat.physics.cord import anchor, arc as cord_arc
+from copycat.physics.collision import separate
+from copycat.physics.axle import fixed_axes
 
 def ramp(t,a,b):
     x = np.clip((t-a)/(b-a),0,1)

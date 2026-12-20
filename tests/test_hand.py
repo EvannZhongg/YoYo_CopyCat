@@ -2,10 +2,10 @@ import unittest
 
 import numpy as np
 
-from hand import BASE, LENGTHS, REST, basis, forward_kinematics, hand_pose, jacobian
-from reach import catch_volume, compress_guides
-from cord import arc, anchor
-from fingers import candidates
+from copycat.rig.hand import BASE, LENGTHS, REST, basis, forward_kinematics, hand_pose, jacobian
+from copycat.physics.reach import catch_volume, compress_guides
+from copycat.physics.cord import arc, anchor
+from copycat.physics.fingers import candidates
 
 
 class ArticulatedHand(unittest.TestCase):

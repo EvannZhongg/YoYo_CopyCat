@@ -1,13 +1,14 @@
 """Sample the actual viewer between exposures for a calibrated 1A recording."""
 import json
 import subprocess
-from pathlib import Path
 
 import numpy as np
 
+from copycat.motion import ROOT
+
 
 def sample(frames,queries,*,surface=False):
-    script = Path(__file__).parent/"skills/yoyo-analysis/scripts/sample.mjs"
+    script = ROOT/"skills/yoyo-analysis/scripts/sample.mjs"
     data = json.dumps(dict(frames=frames,queries=queries,surface=surface))
     try:
         result = subprocess.run(["node",str(script)],input=data,

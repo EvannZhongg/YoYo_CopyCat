@@ -4,9 +4,9 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from assets import digest as file_digest
+from copycat.assets import digest as file_digest
 
-from motion import CATALOG, MotionFile, motion_json, weights
+from copycat.motion import CATALOG, MotionFile, motion_json, weights
 
 
 def emit(value, output=None):
@@ -61,30 +61,30 @@ def run(args):
         print(weights(), "SHA-256 OK")
         return emit(CATALOG)
     if command == "demo":
-        from demo import demonstration
+        from copycat.demo import demonstration
         return emit(motion_json(demonstration()))
     if command == "calibration-schema":
-        from calibration_spec import CalibrationSpec
+        from copycat.analysis.calibration_spec import CalibrationSpec
         return emit(CalibrationSpec.model_json_schema())
     if command == "patch-schema":
-        from editing import Patch
+        from copycat.editing import Patch
         return emit(Patch.model_json_schema())
     if getattr(args, "output", None) and args.output.exists():
         raise ValueError(f"输出文件已存在，请使用新路径 {args.output}")
     if command == "analyze":
-        from analyze import analyze
+        from copycat.analysis.analyze import analyze
         clip = analyze(args.video, args.division, args.video.stem, throw=args.hand,
                        calibration=args.calibration, automatic=not args.raw)
         return emit(motion_json(clip), args.output)
 
-    import editing
+    from copycat import editing
     raw = args.file.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if command == "validate-calibration":
-        from calibration_spec import CalibrationPlan
+        from copycat.analysis.calibration_spec import CalibrationPlan
         plan = CalibrationPlan(json.loads(raw))
         if args.video:
-            from sampling import open_video
+            from copycat.analysis.sampling import open_video
             if plan["sha256"] != file_digest(args.video):
                 raise ValueError("标定与视频内容不匹配")
             with open_video(args.video) as (sampling, _):

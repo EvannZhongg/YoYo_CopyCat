@@ -1,12 +1,12 @@
 import unittest
 from unittest.mock import patch
 import numpy as np
-import calibration
+from copycat.analysis import calibration
 from pydantic import ValidationError
-from demo import demonstration
-from motion import Motion, ROOT, CATALOG, weights
-from analyze import analyze, lift, chapters
-from collision import clearance
+from copycat.demo import demonstration
+from copycat.motion import Motion, ROOT, CATALOG, weights
+from copycat.analysis.analyze import analyze, lift, chapters
+from copycat.physics.collision import clearance
 
 class Protocol(unittest.TestCase):
     @classmethod
@@ -74,7 +74,7 @@ class Protocol(unittest.TestCase):
         video = ROOT/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
         if not video.is_file():
             self.skipTest("Local sample absent")
-        with patch("analyze.lift",wraps=lift) as solve:
+        with patch("copycat.analysis.analyze.lift",wraps=lift) as solve:
             clip = analyze(video,automatic=False)
             points,_,_,spans = solve.call_args.args[:4]
         self.assertEqual(clip.source,"estimate")
