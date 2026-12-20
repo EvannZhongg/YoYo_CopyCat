@@ -1,4 +1,4 @@
-# YoYo Lab
+# YoYo CopyCat
 
 本地悠悠球招式练习台。Windows 版用 Python 3.12、ONNX Runtime DirectML、OpenCV、FastAPI 和 Three.js。数据保存在本机，不需要云端模型或 API 密钥。
 

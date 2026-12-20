@@ -18,7 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from demo import demonstration
 from motion import ROOT, Division, Motion, CATALOG
 
-app = FastAPI(title="YoYo Lab",version="1.0")
+app = FastAPI(title="YoYo CopyCat",version="1.0")
 app.add_middleware(GZipMiddleware,minimum_size=2048,compresslevel=3)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
 DATA = ROOT / "data"

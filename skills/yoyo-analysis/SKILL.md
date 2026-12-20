@@ -1,11 +1,11 @@
 ---
 name: yoyo-analysis
-description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Lab 的 yoyo/1 三维回放。先核对球心、球轴与可见绳芯，再按材料顺序重建十指接触、搭轴、深度与收放，复核实际播放器插值。
+description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/1 三维回放。先核对球心、球轴与可见绳芯，再按材料顺序重建十指接触、搭轴、深度与收放，复核实际播放器插值。
 ---
 
 # 悠悠球招式分析
 
-先读 [yoyo/1 协议](references/PROTOCOL.md)，按其中的坐标系、关节编号、分组规则和接口处理数据。项目内的 Skill 位于 `skills/yoyo-analysis/`，从上两级的项目根目录运行命令。若 Skill 单独安装，先定位含 `yoyo.py` 和 `models/manifest.json` 的 YoYo Lab 项目，或使用已运行的本地 API。
+先读 [yoyo/1 协议](references/PROTOCOL.md)，按其中的坐标系、关节编号、分组规则和接口处理数据。项目内的 Skill 位于 `skills/yoyo-analysis/`，从上两级的项目根目录运行命令。若 Skill 单独安装，先定位含 `yoyo.py` 和 `models/manifest.json` 的 YoYo CopyCat 项目，或使用已运行的本地 API。
 
 ## 选择入口
 

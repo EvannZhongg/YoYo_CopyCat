@@ -6,7 +6,7 @@ from pathlib import Path
 from motion import Motion, CATALOG, weights
 
 def main():
-    p = argparse.ArgumentParser(description="YoYo Lab · yoyo/1")
+    p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/1")
     sub = p.add_subparsers(dest="command",required=True)
     sub.add_parser("models")
     sub.add_parser("schema")
