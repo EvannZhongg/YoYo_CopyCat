@@ -1,0 +1,102 @@
+"""Conservative clearance checks for the 1A butterfly in metres."""
+import numpy as np
+
+from motion import CATALOG, CORD_RADIUS
+
+PROFILE = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
+R = PROFILE["diameter"]/2000
+W = PROFILE["width"]/2000
+GAP = PROFILE["gap"]/2000
+AXLE = .004
+# Meridional profile from web/scene.js. Fill the outer cup up to the
+# outermost trim ring so the test also protects the rim and hub covers.
+WALL = np.array([[.003,GAP],[R*.37,GAP],[R*.66,W*.32],[R*.91,W*.55],
+                 [R*.99,W*.7],[R,W*.89],[R,W+.0011],[.003,W+.0011]])
+STEP = .0002
+
+
+def clearance(points,center,axis):
+    """Lower bounds on clearance for the full tube, including segment interiors."""
+    p = np.asarray(points)-center
+    axis = np.asarray(axis)/np.linalg.norm(axis)
+    v = np.diff(p,axis=0)
+    a = p[:-1]
+    length2 = np.sum(v*v,axis=1)
+    closest = np.clip(-np.sum(a*v,axis=1)/np.maximum(length2,1e-20),0,1)
+    distance2 = np.sum((a+closest[:,None]*v)**2,axis=1)
+    # Sample just the local portion of each edge. The signed distance
+    # can fall by at most half a sample step between samples.
+    bound = np.hypot(R,W+.0011)+CORD_RADIUS+.002
+    keep = distance2<=bound**2
+    if not keep.any():
+        return .002,.002
+    a,v = a[keep],v[keep]
+    spread = np.sqrt((bound**2-distance2[keep])/np.maximum(length2[keep],1e-20))
+    lo = np.maximum(0,closest[keep]-spread)
+    hi = np.minimum(1,closest[keep]+spread)
+    count = np.maximum(1,np.ceil((hi-lo)*np.sqrt(length2[keep])/STEP).astype(int))
+    j = np.repeat(np.arange(len(count)),count+1)
+    u = (np.arange(len(j))-np.repeat(np.cumsum(count+1)-(count+1),count+1))/count[j]
+    q = a[j]+v[j]*(lo[j]+u*(hi[j]-lo[j]))[:,None]
+    z = abs(q@axis)
+    radius = np.sqrt(np.maximum(0,np.sum(q*q,axis=1)-z*z))
+    xy = np.column_stack((radius,z))
+    edge = np.roll(WALL,-1,axis=0)-WALL
+    delta = xy[:,None]-WALL
+    t = np.clip(np.einsum('ijk,jk->ij',delta,edge)/np.sum(edge*edge,axis=1),0,1)
+    gap = np.linalg.norm(delta-t[:,:,None]*edge,axis=2).min(1)
+    inner = np.interp(radius,WALL[:6,0],WALL[:6,1])
+    inside = (radius>=.003)&(radius<=R)&(z>=inner)&(z<=W+.0011)
+    shell = min(.002,np.where(inside,-gap,gap).min()-CORD_RADIUS-STEP/2)
+    # Project analytically onto the bearing's radial plane for the
+    # portion inside its axial range, including the terminal tangent.
+    az,vz = a@axis,v@axis
+    radial = a-az[:,None]*axis
+    slope = v-vz[:,None]*axis
+    inv = np.divide(1.,vz,out=np.zeros_like(vz),where=abs(vz)>1e-12)
+    left,right = (-W-CORD_RADIUS-az)*inv,(W+CORD_RADIUS-az)*inv
+    lower = np.where(inv==0,0,np.maximum(0,np.minimum(left,right)))
+    upper = np.where(inv==0,1,np.minimum(1,np.maximum(left,right)))
+    valid = (lower<=upper)&((inv!=0)|(abs(az)<=W+CORD_RADIUS))
+    t = np.clip(-np.sum(radial*slope,axis=1)/np.maximum(np.sum(slope*slope,axis=1),1e-20),lower,upper)
+    bearing = np.linalg.norm((radial+slope*t[:,None])[valid],axis=1).min(initial=.01)-AXLE-CORD_RADIUS
+    return float(shell),float(bearing)
+
+
+def inspect_surface(a,b,result):
+    u = result["u"]
+    def blend(key):
+        return (1-u)*np.array(a[key][0])+u*np.array(b[key][0])
+    return clearance(result["surface"],blend("balls"),blend("axes"))
+
+
+def audit_ball(frames):
+    """Check every recorded pose and seven interior samples per interval."""
+    from playback import sample
+    if not all(f.get("axes") for f in frames):
+        return None
+    minimum = np.full(2,np.inf)
+    failed = []
+    count = 0
+    for first in range(0,len(frames),64):
+        # Start before the active mount so a batch boundary cannot reset
+        # the signed turn accumulated around the bearing.
+        start = first
+        while start and frames[start]["strings"][0].count("Y0")==2:
+            start -= 1
+        block = frames[start:first+65]
+        queries = [(i,i+1,a["t"]+(b["t"]-a["t"])*h/8)
+                   for i in range(first-start,len(block)-1)
+                   for a,b in [block[i:i+2]] for h in range(8)]
+        if first+64>=len(frames):
+            queries.append((len(block)-1,len(block)-1,block[-1]["t"]))
+        for (i,j,t),result in zip(queries,sample(block,queries,surface=True),strict=True):
+            gaps = np.array(inspect_surface(block[i],block[j],result))
+            minimum = np.minimum(minimum,gaps)
+            if gaps.min() < -1e-9:
+                failed.append(round(t,6))
+            count += 1
+    return dict(samples=count,failedSeconds=failed,diameterMm=CORD_RADIUS*2000,
+                minShellClearanceMm=round(minimum[0]*1000,3),
+                minBearingClearanceMm=round(minimum[1]*1000,3))
+

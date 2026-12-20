@@ -1,0 +1,28 @@
+"""Sample the actual viewer between exposures for a calibrated 1A recording."""
+import json
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+
+def sample(frames,queries,*,surface=False):
+    script = Path(__file__).parent/"skills/yoyo-analysis/scripts/sample.mjs"
+    data = json.dumps(dict(frames=frames,queries=queries,surface=surface))
+    try:
+        result = subprocess.run(["node",str(script)],input=data,
+                                capture_output=True,check=True,text=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError("标定求解和帧间复核需要 Node，请检查 node 是否在 PATH 中") from exc
+    return json.loads(result.stdout)
+
+
+def intervals(frames):
+    for first in range(0,len(frames)-1,128):
+        block = frames[first:first+129]
+        steps = 8
+        queries = [(i,i+1,a["t"]+(b["t"]-a["t"])*j/steps)
+                   for i,(a,b) in enumerate(zip(block,block[1:])) for j in range(1,steps)]
+        paths = iter(sample(block,queries))
+        for j in range(len(block)-1):
+            yield first+j,[np.asarray(next(paths)["path"]) for _ in range(steps-1)]

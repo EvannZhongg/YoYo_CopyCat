@@ -43,22 +43,59 @@ def compare_lines(xy, strokes, occluded):
     return errors, float(distances(points,strokes).max())
 
 
+def validate_observations(spec, count):
+    rows = spec["observations"]
+    if len(rows)!=count:
+        raise ValueError("须逐帧标定，观测数量与时间轴不符")
+    for i,row in enumerate(rows):
+        state = row["status"]
+        if row["frame"]!=i or state not in ("visible","partial","uncertain","not_visible"):
+            raise ValueError(f"第 {i} 帧观测缺失或状态无效")
+        lines = row["lines"]
+        if (state=="not_visible" and lines) or (state in ("visible","partial") and not lines):
+            raise ValueError(f"第 {i} 帧可见状态和折线不符")
+        for line in lines:
+            points = np.asarray(line,float)
+            if (points.ndim!=2 or points.shape[1]!=2 or len(points)<2 or
+                    not np.isfinite(points).all() or np.any((points<0)|(points>1280))):
+                raise ValueError(f"第 {i} 帧中心线坐标无效")
+        if state=="visible":
+            if not 0<row["limit"] or not np.isfinite(row["limit"]):
+                raise ValueError("可见线段误差上限无效")
+            for x,y,r in row["masks"]:
+                if not np.isfinite([x,y,r]).all() or r<=0:
+                    raise ValueError("遮挡圆无效")
+    for a,b in spec.get("paired",[]):
+        if not 0<=a<b<count or any(row["status"]!="visible" for row in rows[a:b+1]):
+            raise ValueError("配对范围须逐帧可见")
+        def shape(row):
+            return [len(line) for line in row["lines"]],len(row["masks"])
+        if any(shape(row)!=shape(rows[a]) for row in rows[a+1:b+1]):
+            raise ValueError("配对线段或遮挡数量不一致")
+
+
 def check_frames(frames, spec):
     results = []
-    for i,limit,strokes,occluded in spec.get("visible",[]):
-        if not 0<=i<len(frames) or not 0<limit or not np.isfinite(limit):
-            raise ValueError("可见线段的帧号或误差上限无效")
+    for i,row in enumerate(spec["observations"]):
+        strokes = row["lines"]
+        item = dict(frame=i,t=frames[i]["t"],status=row["status"],passed=None)
+        results.append(item)
+        if not strokes:
+            continue
         xy = projection(frames[i],np.array(spec["ball"][i][:2]),spec["pixelsPerMeter"])
-        errors,extra = compare_lines(xy,strokes,occluded)
-        results.append(dict(frame=i,t=frames[i]["t"],limit=limit,
-                            edges=[round(e,3) for e in errors],extra=round(extra,3),
-                            passed=max(*errors,extra)<=limit))
+        if row["status"]=="visible":
+            errors,extra = compare_lines(xy,strokes,row["masks"])
+            item.update(limit=row["limit"],extra=round(extra,3),
+                        passed=max(*errors,extra)<=row["limit"])
+        else:
+            errors = [distances(samples(line),[xy]).max() for line in strokes]
+        item["edges"] = [round(float(e),3) for e in errors]
     return results
 
 
 def enforce(frames,spec):
     for row in check_frames(frames,spec):
-        if not row["passed"]:
+        if row["passed"] is False:
             worst = int(np.argmax(row["edges"]))
             raise ValueError(f'第 {row["frame"]} 帧线位超限，线段 {worst+1} 偏离 '
                              f'{row["edges"][worst]} px，回投多余线段偏离 {row["extra"]} px')

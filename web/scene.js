@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {axleRadius,bearingAngles,bearingAt,cordRadius,surfaceCord} from './groove.js'
 import {sampleCord} from './cord.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
@@ -145,7 +146,7 @@ function yoyo(spec,profile,index) {
   const r=spec.diameter/2000, w=spec.width/2000, gap=spec.gap/2000
   const color=index?material(0x7439dd,.42):blue
   const axle=mesh(obj,cylinder,rim)
-  axle.scale.set(.004,w*2,.004)
+  axle.scale.set(axleRadius,w*2,axleRadius)
   for(const side of [-1,1]){
     const half=new T.Group()
     obj.add(half);half.rotation.z=side<0?Math.PI:0
@@ -261,6 +262,7 @@ export function studio(container,models){
   new ResizeObserver(resize).observe(container)
   resize();view()
   const trailMats=Array.from({length:32},(_,i)=>new T.MeshBasicMaterial({color:0x2565ff,transparent:true,opacity:(32-i)*.031}))
+  let turns
   function sample(t){
     const frames=clip.frames
     let lo=0,hi=frames.length
@@ -272,7 +274,7 @@ export function studio(container,models){
     const a=frames[lo], b=frames[lo+1]||a
     const x=a===b?0:(t-a.t)/(b.t-a.t)
     const blend=(p,q)=>vec(p).lerp(vec(q||p),x)
-    const f={weight:a.weight&&blend(a.weight,b.weight)}
+    const f={weight:a.weight&&blend(a.weight,b.weight),turn:bearingAt(turns,lo,x)}
     for(const k of ['body','L','R','balls','axes']){
       if(a[k])f[k]=a[k].map((p,i)=>blend(p,b[k]?.[i]))
     }
@@ -306,11 +308,18 @@ export function studio(container,models){
     })
     let n=0
     cords.visible=settings.cord
-    for(const path of f.strings){
+    for(const route of f.strings){
+      // Retain protocol lengths for the HUD. Apply the bearing radius
+      // only to the display geometry after interpolation.
+      const path=clip.division==='1A' && f.axes
+        ? surfaceCord(route.map(p=>p.toArray()),f.balls[0].toArray(),f.axes[0].toArray(),
+            models.profiles[models.divisions[clip.division].profile],f.turn).map(vec)
+        : route
       for(let i=1;i<path.length;i++){
+        if(path[i].distanceToSquared(path[i-1])<1e-16)continue
         const part=cords.children[n++]||mesh(cords,cylinder,orange)
         part.visible=true
-        between(part,path[i-1],path[i],.0027)
+        between(part,path[i-1],path[i],cordRadius)
       }
     }
     for(;n<cords.children.length;n++)cords.children[n].visible=false
@@ -342,6 +351,7 @@ export function studio(container,models){
     },
     load(data,t){
       clip=data
+      turns=data.division==='1A' ? bearingAngles(data.frames) : []
       const {profile,count}=models.divisions[clip.division]
       balls.clear()
       balls.add(...pool[profile].slice(0,count))

@@ -1,14 +1,24 @@
 // Use the same interpolation as the viewer, including changes of contact.
 import { readFileSync } from 'node:fs'
 import { sampleCord } from '../../../web/cord.js'
+import { bearingAngles, bearingAt, surfaceCord } from '../../../web/groove.js'
+import manifest from '../../../models/manifest.json' with {type:'json'}
 
-const queries=JSON.parse(readFileSync(0,'utf8'))
-const results=queries.map(({a,b,t})=>{
+const {frames,queries,surface}=JSON.parse(readFileSync(0,'utf8'))
+const turns=surface ? bearingAngles(frames) : []
+const results=queries.map(([i,j,t])=>{
+  const a=frames[i], b=frames[j]
   const u=a.t===b.t ? 0 : (t-a.t)/(b.t-a.t)
   const path=sampleCord(a,b,0,u)
   const length=path.slice(1).reduce((sum,p,i)=>
     sum+Math.hypot(...p.map((v,d)=>v-path[i][d])),0)
-  return {path,length,u}
+  const result={path,length,u}
+  if(surface && a.axes && b.axes){
+    const blend=key=>a[key][0].map((v,k)=>v+(b[key][0][k]-v)*u)
+    result.surface=surfaceCord(path,blend('balls'),blend('axes'),manifest.profiles.butterfly,
+                               bearingAt(turns,i,u))
+  }
+  return result
 })
 process.stdout.write(JSON.stringify(results))
 

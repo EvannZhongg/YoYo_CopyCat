@@ -1,6 +1,6 @@
 // String contacts change at keyframes. Between them, move the free strand
 // up to (or away from) the contact without replacing the whole polyline.
-function position(frame, key) {
+export function position(frame, key) {
   if (typeof key !== 'string') return key
   if (key === 'CW') return frame.weight
   return (key[0] === 'Y' ? frame.balls : frame[key[0]])[Number(key.slice(1))]
@@ -130,7 +130,8 @@ export function sampleCord(from,to,index,x) {
   if(x>=1)return q
   const path=[mix(p[0],q[0],x)]
   const keys=contactKeys(a)
-  const contacts=spans(keys,contactKeys(b))
+  const nextKeys=contactKeys(b)
+  const contacts=spans(keys,nextKeys)
   const junctions=new Map()
   const pins=[0]
   for(let k=1;k<contacts.length;k++){
@@ -138,6 +139,13 @@ export function sampleCord(from,to,index,x) {
     if(endA-i===endB-j){
       // This also handles a measured guide becoming a named contact.
       for(let h=1;h<=endA-i;h++)path.push(mix(p[i+h],q[j+h],x))
+      // A pair of guides closing on a common branch beside the axle
+      // must approach from their own sides. Length compensation on the
+      // two independent chords can otherwise push them past one another.
+      if(endA-i>1 && keys[endA]==='Y0' &&
+         (String(nextKeys[endB-1]).startsWith('#') || String(keys[endA-1]).startsWith('#'))){
+        pins.push(path.length-2)
+      }
     }else{
       const u=p.slice(i,endA+1),v=q.slice(j,endB+1)
       const s=distances(u),t=distances(v)

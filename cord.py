@@ -72,7 +72,7 @@ def track_contacts(frames,index,budget):
             state = parents[i-1][state]
 
 
-def fit_trace(frame, index, route, budget, tolerance):
+def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None):
     """Project a measured polyline onto the inextensible cord constraint.
 
     Each named bend has one unknown XY even if visited twice. A crossing
@@ -88,6 +88,13 @@ def fit_trace(frame, index, route, budget, tolerance):
     nodes = [path[route.index(k)] for k in names]
     free = np.array([not isinstance(k, str) for k in nodes])
     points = np.array([anchor(frame,k) for k in nodes], float)
+    floating = free.copy()
+    for name,offset in (axial_offsets or {}).items():
+        if name not in names or not free[names.index(name)] or not np.isfinite(offset):
+            raise ValueError("球槽附近的深度标定应指定本帧自由导向点")
+        j = names.index(name)
+        points[j,2] = frame["balls"][index][2]+offset/1000
+        floating[j] = False
     observed = points[:,:2].copy()
     # Incidence matrix accumulates all visits to a junction in the same
     # column. Repeated passes through an axle remain distinct in the output.
@@ -95,8 +102,8 @@ def fit_trace(frame, index, route, budget, tolerance):
     for _ in range(16):
         widths = np.linalg.norm(edges @ points[:,:2], axis=1)
         lap = edges.T @ (edges / np.maximum(widths[:,None], 1e-8))
-        points[free,2] = np.linalg.solve(lap[free][:,free],
-                                         -lap[free][:,~free] @ points[~free,2])
+        points[floating,2] = np.linalg.solve(lap[floating][:,floating],
+                                    -lap[floating][:,~floating] @ points[~floating,2])
         segments = edges @ points
         lengths = np.linalg.norm(segments, axis=1)
         error = budget - lengths.sum()
@@ -111,6 +118,10 @@ def fit_trace(frame, index, route, budget, tolerance):
     raise ValueError(f'{frame["t"]:.3f} 秒的实测绳路无法在像素容差内满足绳长，请复核接触点')
 
 
+# Number of inserted nodes per edge during the forearm-to-axle transfer.
+TRANSFER_SAMPLES = np.array([11,2,5,6,1,1,6])
+
+
 def fit_slack(frame,index,budget,transfer=False,arm=False):
     """Keep Z on the observed segments. Only the image plane can absorb slack."""
     path = frame["strings"][index]
@@ -119,7 +130,7 @@ def fit_slack(frame,index,budget,transfer=False,arm=False):
     if s[-1]>budget+.00001:
         raise ValueError(f'{frame["t"]:.3f} 秒的接触路径长 {s[-1]:.3f} 米，超过可用绳长')
     if budget-s[-1]<.00001:
-        return
+        return set(range(len(path)))
     pinned = [j for j,k in enumerate(path) if j in (0,len(path)-1)
               or isinstance(k,(str,tuple)) or transfer or (arm and j==1)]
     samples = min(32,64-len(path))
@@ -130,8 +141,9 @@ def fit_slack(frame,index,budget,transfer=False,arm=False):
     extra = np.floor(share).astype(int)
     extra[np.argsort(extra-share)[:samples-extra.sum()]] += 1
     if transfer:
-        extra = np.array([11,2,5,6,1,1,6])
+        extra = TRANSFER_SAMPLES
     positions = [points[0]]
+    locked = {0}
     labels = [path[0]]
     offsets = [np.zeros(2)]
     for first,last in zip(pinned,pinned[1:]):
@@ -152,6 +164,8 @@ def fit_slack(frame,index,budget,transfer=False,arm=False):
                 t = k/(extra[j]+1)
                 p = points[j]+(points[j+1]-points[j])*t
                 positions.append(p)
+                if (transfer and j<3) or (k==extra[j]+1 and j+1 in pinned):
+                    locked.add(len(positions)-1)
                 labels.append(path[j+1] if k==extra[j]+1 else None)
                 u = (s[j]-s[first]+t*widths[j])/max(span,1e-12)
                 if observed:
@@ -176,6 +190,7 @@ def fit_slack(frame,index,budget,transfer=False,arm=False):
     positions[:,:2] += hi*offsets
     frame["strings"][index] = [k if isinstance(k,str) else p
                                for k,p in zip(labels,positions.round(6).tolist())]
+    return locked
 
 
 def phase_schedule(frames,index,budget,calibration):
@@ -251,14 +266,33 @@ def constrain(frames,division,calibration=None):
                     raise ValueError("无效的实测绳路范围或像素容差")
                 traced.update(dict.fromkeys(range(start,stop+1),pixels/calibration["pixelsPerMeter"]))
         route = []
+        offsets = dict(calibration.get("guideDepthMm",[])) if calibration else {}
+        if not offsets.keys()<=traced.keys():
+            raise ValueError("球槽导向点深度需在实测绳路范围内")
         for i,f in enumerate(frames):
             f["phase"].append(tags[i])
             f["wound"].append(round(float(wound[i]),6))
             if i in routes:
                 route = routes[i].split()
             if i in traced:
-                fit_trace(f,index,route,budget-wound[i],traced[i])
+                fit_trace(f,index,route,budget-wound[i],traced[i],offsets.get(i))
                 continue
             transfer = calibration and any(e["start"]<=i<=e["release"]
                                           for e in calibration.get("armTransfers",[]))
-            fit_slack(f,index,budget-wound[i],transfer,"arm" in route)
+            locked = fit_slack(f,index,budget-wound[i],transfer,"arm" in route)
+            if calibration:
+                from dynamics import simulate
+                marks = calibration["observations"][i]
+                ball = np.array(calibration["ball"][i][:2])
+                strokes = [np.asarray(line)-ball for line in marks["lines"]]
+                simulate(frames,i,strokes,calibration["pixelsPerMeter"],budget-wound[i],locked)
+        if calibration:
+            from armcord import clear_arms
+            # Preserve measured junctions and the outer tangent / wrist
+            # intercept from the lift until the outgoing strand is straight.
+            fixed = {i:range(len(frames[i]["strings"][index])) for i in traced}
+            outer,pickup = np.cumsum(TRANSFER_SAMPLES+1)[1:3]
+            for e in calibration.get("armTransfers",[]):
+                for i in range(e["lift"],e["release"]+1):
+                    fixed[i] = (outer,pickup)
+            clear_arms(frames,calibration,fixed)

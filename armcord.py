@@ -1,0 +1,160 @@
+"""Swept cord clearance against upper arms and forearms in camera space."""
+import numpy as np
+from cord import anchor, arc
+from playback import sample
+from motion import CORD_RADIUS
+
+# Tapered capsules enclose the rendered shells and wrist bands.
+# Include the visible cord radius (scene.js), even on the outer bend.
+RADII = np.array([[.066,.050],[.059,.035]]*2)+CORD_RADIUS
+LIMBS = ("LUpperArm","LForearm","RUpperArm","RForearm")
+
+
+def arm_gaps(body,p):
+    """Minimize point-to-segment distance minus radius along each bone.
+
+    The closest point on a strand is either an endpoint or an interior
+    projection. Test all three minima on the finite bone. Works for parallel
+    and degenerate edges, including several strands on one axle.
+    """
+    a = body[[5,7,6,8],None]
+    v = body[[7,9,8,10],None]-a
+    length = np.linalg.norm(v,axis=2)
+    axis = v/np.maximum(length[:,:,None],1e-12)
+    slope = (RADII[:,1:]-RADII[:,:1])/np.maximum(length,1e-12)
+    edge = np.diff(p,axis=0)
+    def dot(x,y):
+        return np.einsum("...i,...i->...",x,y)
+    denom = np.maximum(dot(edge,edge),1e-12)
+    def perpendicular(x):
+        return x-edge*(dot(x,edge)/denom)[:,:,None]
+    def minimum(x,direction):
+        speed2 = np.maximum(dot(direction,direction),1e-12)
+        t = dot(x,direction)/speed2
+        height = np.linalg.norm(x-direction*t[:,:,None],axis=2)
+        shift = slope*height/np.sqrt(speed2*np.maximum(1e-12,speed2-slope**2))
+        # For strands nearly parallel to the bone the radius decreases
+        # faster than distance can fall. The wide end is then closest.
+        return np.where(speed2<=slope**2,0,np.clip(t+shift,0,length))
+    x = p[:-1]-a
+    t = np.stack([minimum(x,axis),minimum(x+edge,axis),
+                  minimum(perpendicular(x),perpendicular(axis))])
+    diff = x-axis*t[:,:,:,None]
+    u = np.clip(-dot(diff,edge)/denom,0,1)
+    delta = diff+edge*u[:,:,:,None]
+    norm = np.linalg.norm(delta,axis=3)
+    gaps = norm-RADII[:,0,None]-t*slope
+    j,k = np.indices(gaps.shape[1:])
+    idx = (gaps.argmin(0),j,k)
+    return gaps[idx],u[idx],delta[idx]/np.maximum(norm[idx][:,:,None],1e-12)
+
+
+def project(frame, locked=(), side=None, padding=.003, corrections=()):
+    """Distribute a contact reaction across the bend, then restore total length."""
+    path = frame["strings"][0]
+    body = np.asarray(frame["body"])
+    p = np.array([anchor(frame,k) for k in path],float)
+    gaps,u,_ = arm_gaps(body,p)
+    if not corrections and gaps.min()>=padding:
+        return
+    target = arc(p)[-1]
+    free = np.array([not isinstance(k,str) and j not in locked for j,k in enumerate(path)])
+    if not free.any():
+        if gaps.min()<0:
+            raise ValueError(f'{frame["t"]:.3f} 秒固定绳段穿臂，请检查标定')
+        return
+    eye = np.eye(len(p))
+    bend = np.diff(eye,n=2,axis=0)[free[1:-1]]
+    stretch = np.diff(eye,axis=0)
+    smooth = eye+12*bend.T@bend+2*stretch.T@stretch
+    mobility = np.zeros_like(smooth)
+    mobility[np.ix_(free,free)] = np.linalg.inv(smooth[np.ix_(free,free)])
+
+    def push(j,fraction,delta):
+        h = (1-fraction)*eye[j]+fraction*eye[j+1]
+        w = mobility@h
+        if w@h<1e-12 or np.linalg.norm(delta)<1e-12:
+            raise ValueError(f'{frame["t"]:.3f} 秒碰撞处缺少可移动节点或避让方向')
+        p[:] += np.outer(w,delta)/(w@h)
+
+    # Deep intersections have two possible exits. Use the annotated side
+    # of the limb to avoid switching sides between consecutive exposures.
+    if side is not None and gaps.min()<-.005:
+        arm,j = np.unravel_index(gaps.argmin(),gaps.shape)
+        push(j,u[arm,j],np.asarray(side)*(padding-gaps.min()+.012))
+    for fraction,delta in corrections:
+        s = arc(p)
+        j = np.argmin(np.where(free,abs(s-s[-1]*fraction),np.inf))
+        p += np.outer(mobility[:,j]/mobility[j,j],delta)
+
+    for _ in range(150):
+        gaps,u,normal = arm_gaps(body,p)
+        if gaps.min()<padding-.00001:
+            arm,j = np.unravel_index(gaps.argmin(),gaps.shape)
+            push(j,u[arm,j],normal[arm,j]*(padding-gaps[arm,j]))
+            continue
+        edges = np.diff(p,axis=0)
+        lens = np.linalg.norm(edges,axis=1)
+        error = target-lens.sum()
+        if abs(error)<1e-7:
+            frame["strings"][0] = [v.round(7).tolist() if movable else k
+                                   for v,movable,k in zip(p,free,path)]
+            return
+        unit = edges/np.maximum(lens[:,None],1e-10)
+        gradient = stretch.T@unit
+        w = mobility@gradient
+        p += w*(error/max(1e-12,(gradient*w).sum()))
+    raise ValueError(f'{frame["t"]:.3f} 秒绳臂间距与绳长约束未收敛，请复核绕臂方向')
+
+
+def swept_contacts(frames,active,steps=12):
+    """Return each affected interval's worst hit in normalized material coordinates."""
+    worst = {}
+    for start in range(0,len(active),64):
+        ids = active[start:start+64]
+        block = [frames[j] for i in ids for j in (i,i+1)]
+        queries = [(2*k,2*k+1,frames[i]["t"]*(1-h/steps)+frames[i+1]["t"]*(h/steps))
+                   for k,i in enumerate(ids) for h in range(1,steps)]
+        for (k,_,_),result in zip(queries,sample(block,queries),strict=True):
+            i = ids[k//2]
+            u = result["u"]
+            body = (1-u)*np.asarray(frames[i]["body"])+u*np.asarray(frames[i+1]["body"])
+            p = np.asarray(result["path"])
+            gaps,a,normal = arm_gaps(body,p)
+            arm,j = np.unravel_index(gaps.argmin(),gaps.shape)
+            gap = gaps[arm,j]
+            if gap>.001 or (i in worst and worst[i][0]<=gap):
+                continue
+            s = arc(p)
+            fraction = (s[j]*(1-a[arm,j])+s[j+1]*a[arm,j])/s[-1]
+            worst[i] = gap,u,fraction,normal[arm,j]
+    return worst
+
+
+def clear_arms(frames,spec,locked):
+    sides = {}
+    for first,last,direction,margin in spec.get("armSide",[]):
+        if (not 0<=first<=last<len(frames) or len(direction)!=3 or
+                not np.isfinite(direction).all() or not 0<margin<.05):
+            raise ValueError("无效的绕臂方向或间距")
+        sides.update(dict.fromkeys(range(first,last+1),(direction,margin)))
+    for i,f in enumerate(frames):
+        direction,margin = sides.get(i,(None,.003))
+        project(f,locked.get(i,()),direction,margin)
+
+    # Different knot counts and length compensation make a straight
+    # interpolation of vertices unreliable. Re-sample the actual player.
+    active = list(range(len(frames)-1))
+    for iteration in range(9):
+        hits = swept_contacts(frames,active)
+        if not hits:
+            return
+        if iteration==8:
+            raise ValueError(f"帧间绳臂间距未收敛，请复核帧 {sorted(hits)}")
+        corrections = {}
+        for i,(gap,u,fraction,normal) in hits.items():
+            for j,w in ((i,1-u),(i+1,u)):
+                corrections.setdefault(j,[]).append((fraction,normal*(.002-gap)*w*2))
+        for i,rows in corrections.items():
+            project(frames[i],locked.get(i,()),corrections=rows)
+        active = sorted({j for i in corrections for j in (i-1,i) if 0<=j<len(frames)-1})

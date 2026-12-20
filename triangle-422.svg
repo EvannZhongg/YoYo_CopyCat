@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 790" width="1120" height="790"><rect width="1120" height="790" rx="18" fill="#f4f7fb"/><g font-family="Microsoft YaHei, sans-serif">
+<text x="36" y="49" fill="#172d49" text-anchor="start" font-size="28" font-weight="700">入三角  /  松圈如何收成短边</text>
+<text x="36" y="82" fill="#536982" text-anchor="start" font-size="16" font-weight="400">修正后正面投影。蓝点为球心，深色点为右手系绳处和左食指。绳径在图中放大，方便分辨。</text>
+<rect x="36" y="106" width="250" height="277" rx="13" fill="white" stroke="#dee6ef"/>
+<text x="161" y="138" fill="#172d49" text-anchor="middle" font-size="18" font-weight="700">4.220 秒</text>
+<polyline points="102.80,314.11 110.71,302.63 111.31,279.81 132.99,257.98 159.06,283.27 168.28,288.05 170.52,303.62 171.57,313.56 185.43,311.98 215.67,237.62 219.20,190.64 210.99,167.89 196.62,180.26 144.40,244.31 132.99,257.98" stroke="#d5661c" fill="none" stroke-width="2.65" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="132.9926766536891" cy="257.98105401836017" r="10" fill="#4278d9"/>
+<circle cx="132.9926766536891" cy="257.98105401836017" r="3" fill="white"/>
+<circle cx="102.79590992334984" cy="314.1090741559535" r="4.8" fill="#172d49"/>
+<circle cx="210.9937819913545" cy="167.89092584404645" r="4.8" fill="#172d49"/>
+<text x="161" y="364" fill="#087762" text-anchor="middle" font-size="16" font-weight="700">松圈仍然张开</text>
+<rect x="302" y="106" width="250" height="277" rx="13" fill="white" stroke="#dee6ef"/>
+<text x="427" y="138" fill="#172d49" text-anchor="middle" font-size="18" font-weight="700">4.267 秒</text>
+<polyline points="348.16,302.93 367.19,295.29 400.87,276.44 416.59,281.09 463.18,299.00 484.80,305.34 494.46,304.65 503.15,296.22 504.00,292.36 505.84,284.13 501.87,242.02 498.11,201.20 497.45,194.19 496.43,176.66 479.48,186.64 407.42,272.61 416.59,281.09" stroke="#d5661c" fill="none" stroke-width="2.65" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="416.5877124170283" cy="281.08989681582034" r="10" fill="#4278d9"/>
+<circle cx="416.5877124170283" cy="281.08989681582034" r="3" fill="white"/>
+<circle cx="348.16274564752024" cy="302.92598086902836" r="4.8" fill="#172d49"/>
+<circle cx="496.4277319944199" cy="176.65875518521977" r="4.8" fill="#172d49"/>
+<text x="427" y="364" fill="#087762" text-anchor="middle" font-size="16" font-weight="700">两股绳靠近</text>
+<rect x="568" y="106" width="250" height="277" rx="13" fill="white" stroke="#dee6ef"/>
+<text x="693" y="138" fill="#172d49" text-anchor="middle" font-size="18" font-weight="700">4.285 秒</text>
+<polyline points="612.80,296.67 634.24,292.36 675.53,282.59 698.30,300.03 735.33,299.75 752.29,298.57 759.52,295.82 765.21,287.10 765.38,283.40 767.94,276.52 770.57,240.21 773.20,205.03 772.35,198.43 770.73,181.97 749.42,187.43 678.51,280.85 698.30,300.03" stroke="#d5661c" fill="none" stroke-width="2.65" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="698.298339718504" cy="300.0310635342274" r="10" fill="#4278d9"/>
+<circle cx="698.298339718504" cy="300.0310635342274" r="3" fill="white"/>
+<circle cx="612.8029097323639" cy="296.6651180311401" r="4.8" fill="#172d49"/>
+<circle cx="770.7329742900456" cy="181.96893646577257" r="4.8" fill="#172d49"/>
+<text x="693" y="364" fill="#087762" text-anchor="middle" font-size="16" font-weight="700">右手继续回拉</text>
+<rect x="834" y="106" width="250" height="277" rx="13" fill="white" stroke="#dee6ef"/>
+<text x="959" y="138" fill="#172d49" text-anchor="middle" font-size="18" font-weight="700">4.300 秒</text>
+<polyline points="876.01,281.34 899.34,279.43 947.08,277.60 975.73,305.71 994.70,240.51 1035.26,191.87 1041.99,176.29 1023.31,185.65 947.08,277.60 975.73,305.71" stroke="#d5661c" fill="none" stroke-width="2.65" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="975.7286678" cy="305.71064079999996" r="10" fill="#4278d9"/>
+<circle cx="975.7286678" cy="305.71064079999996" r="3" fill="white"/>
+<circle cx="876.0078518" cy="281.343004" r="4.8" fill="#172d49"/>
+<circle cx="1041.9921482" cy="176.28935920000004" r="4.8" fill="#172d49"/>
+<text x="959" y="364" fill="#087762" text-anchor="middle" font-size="16" font-weight="700">短边拉紧</text>
+<text x="36" y="433" fill="#172d49" text-anchor="start" font-size="22" font-weight="700">相差 1 毫秒的轴承绕行路线</text>
+<text x="36" y="463" fill="#536982" text-anchor="start" font-size="16" font-weight="400">沿球轴看向球槽，只显示搭轴的绳股和轴承。旧版突然翻到上方，修正后保持在下方。</text>
+<rect x="36" y="489" width="250" height="231" rx="13" fill="white" stroke="#dee6ef"/>
+<text x="161" y="521" fill="#bd432e" text-anchor="middle" font-size="16" font-weight="700">修正前   4.264 秒</text>
+<circle cx="161" cy="611" r="48" fill="#b9c9dc"/>
+<circle cx="161" cy="611" r="29" fill="#eff4fa"/>
+<circle cx="161" cy="611" r="14" fill="#879cb6"/>
+<polyline points="98.80,585.65 107.38,589.15 104.89,596.62 103.43,604.37 103.04,612.24 103.72,620.10 105.46,627.80 108.23,635.19 111.98,642.14 116.64,648.52 122.12,654.21 128.33,659.11 135.15,663.12 142.46,666.17 150.11,668.20 157.97,669.17 165.90,669.07 173.74,667.89 181.35,665.66 188.59,662.41 195.33,658.21 201.43,653.14 206.80,647.28 211.32,640.74 214.91,633.64 227.85,639.08" stroke="#bd432e" fill="none" stroke-width="13.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="161" y="700" fill="#172d49" text-anchor="middle" font-size="16" font-weight="700">绕行角   +179.4°</text>
+<rect x="302" y="489" width="250" height="231" rx="13" fill="white" stroke="#dee6ef"/>
+<text x="427" y="521" fill="#bd432e" text-anchor="middle" font-size="16" font-weight="700">修正前   4.265 秒</text>
+<circle cx="427" cy="611" r="48" fill="#b9c9dc"/>
+<circle cx="427" cy="611" r="29" fill="#eff4fa"/>
+<circle cx="427" cy="611" r="14" fill="#879cb6"/>
+<polyline points="353.19,575.20 374.28,585.43 378.35,578.36 383.36,571.92 389.22,566.24 395.81,561.43 403.00,557.58 410.66,554.77 418.63,553.05 426.76,552.45 434.90,553.00 442.88,554.66 450.55,557.42 457.77,561.22 464.38,565.98 470.27,571.62 475.32,578.01 479.43,585.05 482.52,592.59 484.53,600.48 485.43,608.58 485.19,616.72 483.83,624.75 481.36,632.51 494.41,637.67" stroke="#bd432e" fill="none" stroke-width="13.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="427" y="700" fill="#172d49" text-anchor="middle" font-size="16" font-weight="700">绕行角   -175.7°</text>
+<rect x="568" y="489" width="250" height="231" rx="13" fill="white" stroke="#dee6ef"/>
+<text x="693" y="521" fill="#087762" text-anchor="middle" font-size="16" font-weight="700">修正后   4.264 秒</text>
+<circle cx="693" cy="611" r="48" fill="#b9c9dc"/>
+<circle cx="693" cy="611" r="29" fill="#eff4fa"/>
+<circle cx="693" cy="611" r="14" fill="#879cb6"/>
+<polyline points="598.27,595.42 636.26,601.67 635.52,609.53 635.85,617.42 637.27,625.18 639.74,632.68 643.21,639.78 647.62,646.33 652.88,652.21 658.91,657.32 665.57,661.55 672.76,664.84 680.32,667.10 688.13,668.31 696.02,668.44 703.86,667.49 711.50,665.47 718.79,662.42 725.59,658.41 731.77,653.50 737.23,647.78 741.85,641.38 745.56,634.40 780.70,650.05" stroke="#087762" fill="none" stroke-width="13.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="693" y="700" fill="#172d49" text-anchor="middle" font-size="16" font-weight="700">绕行角   +165.3°</text>
+<rect x="834" y="489" width="250" height="231" rx="13" fill="white" stroke="#dee6ef"/>
+<text x="959" y="521" fill="#087762" text-anchor="middle" font-size="16" font-weight="700">修正后   4.265 秒</text>
+<circle cx="959" cy="611" r="48" fill="#b9c9dc"/>
+<circle cx="959" cy="611" r="29" fill="#eff4fa"/>
+<circle cx="959" cy="611" r="14" fill="#879cb6"/>
+<polyline points="865.04,591.33 902.71,599.22 901.64,606.84 901.60,614.54 902.58,622.18 904.58,629.61 907.56,636.71 911.45,643.36 916.20,649.42 921.71,654.79 927.90,659.38 934.64,663.10 941.81,665.89 949.30,667.70 956.96,668.49 964.66,668.24 972.25,666.98 979.61,664.71 986.60,661.47 993.10,657.33 998.98,652.36 1004.15,646.65 1008.51,640.30 1011.98,633.43 1047.40,648.43" stroke="#087762" fill="none" stroke-width="13.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="959" y="700" fill="#172d49" text-anchor="middle" font-size="16" font-weight="700">绕行角   +168.9°</text>
+<text x="36" y="758" fill="#536982" text-anchor="start" font-size="15" font-weight="400">对照基于播放器的三维绳路。原片第 126、127 帧画面重复，槽内绕向和两股绳的前后关系为推断。</text>
+</g></svg>

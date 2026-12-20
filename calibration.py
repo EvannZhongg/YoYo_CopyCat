@@ -7,7 +7,7 @@ import numpy as np
 
 from motion import ROOT, RIG
 from cord import anchor, constrain
-from linecheck import enforce
+from linecheck import enforce, validate_observations
 
 
 def lookup(file, division, throw, override=None):
@@ -25,6 +25,7 @@ def lookup(file, division, throw, override=None):
         if override:
             raise ValueError("标定与组别或出球手不匹配")
         return None
+    validate_observations(spec,len(spec["ball"]))
     return spec
 
 
@@ -46,7 +47,7 @@ def normalize(v):
     return v / np.maximum(1e-8, np.linalg.norm(v, axis=-1, keepdims=True))
 
 
-def solve_arm(body, hand, index, target, side):
+def solve_arm(body, hand, index, target, side, elbow_marks=None):
     """Meet the fingertip target with a rigid hand and a two-link arm.
 
     The elbow lies on a circle. Minimize projection error and frame-to-frame
@@ -69,6 +70,9 @@ def solve_arm(body, hand, index, target, side):
         np.cos(theta)*v[:,None]+np.sin(theta)*w[:,None])
     diff = circle[:,:,:2]-body[:,None,el,:2]
     cost = (diff**2).sum(2)+.12*(circle[:,:,2]-.145)**2
+    if elbow_marks is not None:
+        xy,weight = elbow_marks
+        cost += weight*((circle[:,:,:2]-xy[:,None])**2).sum(2)
     # Keep forearms outside the torso in its tilted local frame.
     down = normalize(body[:,11]+body[:,12])
     across = normalize(body[:,5]-body[:,6])
@@ -122,7 +126,7 @@ def arm_transfer(frames, hand, *, start, lift, contact, release):
         slide = np.clip((i-lift)/(release-lift-1),0.,1.)*(wrist-elbow)
         # Near and outer tangents of the tapered forearm, in metres.
         near = elbow+.23*slide+[.010*sign,-.015,.069]
-        outer = elbow+.26*slide+[.085*sign,.026,.047]
+        outer = elbow+.24*slide+[.067*sign,.026,.046]
         if i<contact:
             arm = anchor(f,path[1])
             span = anchor(f,finger)-arm
@@ -137,7 +141,7 @@ def arm_transfer(frames, hand, *, start, lift, contact, release):
         else:
             root = anchor(f,middle)
             span = anchor(f,"Y0")-root
-            u = ((i-contact)/(release-contact))**5
+            u = ((i-contact)/(release-contact))**6
             near = (1-u)*near+u*(root+.58*span)
             outer = (1-u)*outer+u*(root+.74*span)
             pickup = "Y0"
@@ -211,8 +215,38 @@ def projected_depth(f,route):
             path[j][2] = round(float((1-u)*p[0,2]+u*p[-1,2]),6)
 
 
+def axle_planes(frames, prior, smooth=.18, weight=.035):
+    """Fit the axle normal to all incoming and outgoing strands jointly.
+
+    Penalize axial components of each unit tangent, with a temporal penalty
+    and a front-facing prior. Eliminate the block tridiagonal system in
+    linear time so a repeated axle visit does not override earlier contacts.
+    """
+    eye = np.eye(3)
+    rhs = weight*prior
+    inverse = []
+    for i,f in enumerate(frames):
+        path = f["strings"][0]
+        radial = [anchor(f,path[j+d])-f["balls"][0]
+                  for j,k in enumerate(path) if k=="Y0"
+                  for d in (-1,1) if 0<=j+d<len(path)]
+        tangent = normalize(np.array(radial))
+        neighbors = int(i>0)+int(i+1<len(frames))
+        block = tangent.T@tangent+(weight+smooth*neighbors)*eye
+        if i:
+            block -= smooth**2*inverse[-1]
+            rhs[i] += smooth*inverse[-1]@rhs[i-1]
+        inverse.append(np.linalg.inv(block))
+    for i in reversed(range(len(frames))):
+        if i+1<len(frames):
+            rhs[i] += smooth*rhs[i+1]
+        rhs[i] = inverse[i]@rhs[i]
+    return normalize(rhs)
+
+
 def reconstructed(points, scores, times, spec, hand_pose):
     from collision import resolve_depth
+    from fingers import articulate
 
     indices = np.arange(len(times))
     if len(spec["ball"]) != len(times) or not np.allclose(times,indices/spec["fps"],atol=1e-6):
@@ -242,8 +276,17 @@ def reconstructed(points, scores, times, spec, hand_pose):
         local = filtered(relative,2)
         confidence = filtered(np.asarray(scores)[:,base:base+21].mean(1),2)
         hand = hand_pose(local,side,np.maximum(.23,confidence))
+        if key in spec.get("handYaw",{}):
+            theta = np.radians(interpolate(spec["handYaw"][key],indices))
+            x,zlocal = hand[:,:,0].copy(),hand[:,:,2].copy()
+            hand[:,:,0] = x*np.cos(theta)+zlocal*np.sin(theta)
+            hand[:,:,2] = zlocal*np.cos(theta)-x*np.sin(theta)
         target = np.c_[.8*project(pixels)+.2*filtered(project(pixels)),z]
-        hands[key] = solve_arm(body,hand,index,target,key)
+        elbow_marks = None
+        if key in spec.get("elbows",{}):
+            marks = interpolate(spec["elbows"][key],indices)
+            elbow_marks = project(marks[:,:2]),marks[:,2:]
+        hands[key] = solve_arm(body,hand,index,target,key,elbow_marks)
     observations = np.array(spec["ball"])
     balls = np.c_[project(observations[:,:2]),bz]
     guides = {}
@@ -253,10 +296,13 @@ def reconstructed(points, scores, times, spec, hand_pose):
     # Outer surface of the non-throwing upper arm.
     sh,el,sign = (5,7,1) if spec["hand"]=="R" else (6,8,-1)
     # Observed support may slide between the sleeve and the elbow.
-    ratio = interpolate(spec.get("armContact",[[0,.1]]),indices)
-    if np.any((ratio<0)|(ratio>1)):
-        raise ValueError("臂上接触点必须位于肘和肩之间")
-    guides["arm"] = ratio*body[:,sh]+(1-ratio)*body[:,el]+[.027*sign,0,.062]
+    if "armContact" in spec:
+        ratio,angle = np.split(interpolate(spec["armContact"],indices),2,axis=1)
+        if np.any((ratio<0)|(ratio>1)):
+            raise ValueError("臂上接触点必须位于肘和肩之间")
+        theta = np.radians(angle)
+        offset = np.column_stack([.027*sign*np.cos(theta),.062*np.sin(theta),.062*np.cos(theta)])
+        guides["arm"] = ratio*body[:,sh]+(1-ratio)*body[:,el]+offset
     behind = [set() for _ in times]
     for start,stop,key in spec.get("behind",[]):
         for row in behind[start:stop+1]:
@@ -282,6 +328,7 @@ def reconstructed(points, scores, times, spec, hand_pose):
     for event in spec.get("armTransfers",[]):
         arm_transfer(frames,spec["hand"],**event)
     constrain(frames,spec["division"],spec)
+    articulate(frames)
     enforce(frames,spec)
     axes = []
     for f in frames:
@@ -290,7 +337,7 @@ def reconstructed(points, scores, times, spec, hand_pose):
         p = anchor(f,f["strings"][0][-2])
         strand = normalize(p-f["balls"][0])
         axes.append(normalize([0.,0.,1.]-strand*strand[2]*.52))
-    axes = normalize(filtered(np.array(axes),6))
+    axes = axle_planes(frames,normalize(filtered(np.array(axes),6)))
     for f,axis in zip(frames,axes):
         f["axes"] = [rounded(axis)]
     steps = [dict(t=times[i],title=title,note=note) for i,title,note in spec["steps"]]

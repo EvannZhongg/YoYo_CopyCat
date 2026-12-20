@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent
 MODELS = ROOT / "models"
 CATALOG = json.loads((MODELS / "manifest.json").read_text("utf8"))
 RIG = CATALOG["rig"]
+CORD_RADIUS = CATALOG["cordDiameterMm"]/2000
 
 
 def weights():

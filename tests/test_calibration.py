@@ -6,8 +6,13 @@ import numpy as np
 import calibration
 from analyze import analyze, discard_detours
 from cord import track_contacts, fit_slack, fit_trace, phase_schedule
-from motion import ROOT, RIG, Motion
-from linecheck import compare_lines, enforce, weak_span
+from motion import ROOT, RIG, Motion, CORD_RADIUS
+from linecheck import check_frames, compare_lines, enforce, validate_observations, weak_span
+from fingers import audit, closest_pairs, contacts, finger_report
+from dynamics import closest, length_gradient, predict
+from armcord import arm_gaps
+from ballcheck import audit_ball, clearance, inspect_surface
+from playback import sample
 from review import player_checks
 
 
@@ -40,6 +45,69 @@ def depth_bounds(frame, behind, radius):
 
 
 class Tracking(unittest.TestCase):
+    def test_butterfly_shell_and_bearing(self):
+        self.assertAlmostEqual(CORD_RADIUS,.00055)
+        for z,collision in [(0,False),(.004,True),(-.004,True)]:
+            shell,axle = clearance([[.032,0,z],[.006,0,z]],[0,0,0],[0,0,1])
+            self.assertEqual(shell<0,collision)
+            self.assertGreater(axle,0)
+        _,axle = clearance([[-.03,0,0],[.03,0,0]],[0,0,0],[0,0,1])
+        self.assertLess(axle,0)
+    def test_arm_clearance_uses_whole_segments(self):
+        body = np.zeros((17,3))
+        body[9] = [0,0,.265]
+        # Both cord vertices are outside but the edge crosses the forearm.
+        path = np.array([[-.2,0,.12],[.2,0,.12]])
+        gaps,u,_ = arm_gaps(body,path)
+        radius_at_crossing = .059 + (.035 - .059) * .12 / .265
+        self.assertAlmostEqual(gaps[1,0],-radius_at_crossing-CORD_RADIUS)
+        self.assertAlmostEqual(u[1,0],.5)
+        parallel = np.array([[.08,0,0],[.08,0,.265],[.08,0,.265]])
+        gaps,_,_ = arm_gaps(body,parallel)
+        self.assertAlmostEqual(gaps[1,0],.08-.059-CORD_RADIUS)
+        self.assertTrue(np.isfinite(gaps).all())
+
+    def test_observation_coverage_and_occlusion(self):
+        line = [[0,0],[40,0]]
+        marks = [dict(frame=0,status="partial",lines=[line]),
+                 dict(frame=1,status="not_visible",lines=[])]
+        spec = dict(ball=[[0,0,1]]*2,pixelsPerMeter=1,observations=marks)
+        f = dict(t=0,strings=[[[20,0,0],[0,0,0]]])
+        validate_observations(spec,2)
+        rows = check_frames([f,f],spec)
+        self.assertEqual(rows[0]["edges"],[20])
+        self.assertIsNone(rows[0]["passed"])
+        self.assertNotIn("extra",rows[0])
+        self.assertNotIn("edges",rows[1])
+        with self.assertRaises(ValueError):
+            validate_observations(spec,3)
+        for edit in [dict(frame=0),dict(lines=[line]),dict(status="pending"),
+                     dict(status="partial"),dict(status="visible",lines=[])]:
+            with self.assertRaises(ValueError):
+                validate_observations(dict(observations=[marks[0],marks[1]|edit]),2)
+        with self.assertRaises(ValueError):
+            validate_observations(spec|dict(paired=[[0,1]]),2)
+
+    def test_segment_interior_parallel_and_zero(self):
+        a = np.array([[0.,0,0],[0.,0,2],[0.,0,3]])
+        b = a+[1,0,0]
+        c = np.array([[.5,-1.,0],[.25,.2,2],[.5,0,3.01]])
+        d = np.array([[.5,1.,0],[.75,.2,2],[.5,0,3.01]])
+        p,q = closest_pairs(a,b,c,d)
+        np.testing.assert_allclose(np.linalg.norm(p-q,axis=1),[0,.2,.01],atol=1e-10)
+        self.assertEqual(contacts(["R10","Y0","L7","L11","Y0"]),{7,1,2})
+
+    def test_material_prediction_and_arc_gradient(self):
+        f = dict(t=0,strings=[[[0,0,0],[1,0,0]]])
+        g = dict(t=.1,strings=[[[.1,0,0],[.3,0,0],[1.1,0,0]]])
+        xy = predict([f,g],np.array([.5]),.1)
+        self.assertGreater(xy[0,0],.6)
+        self.assertAlmostEqual(xy[0,1],-.0981)
+        p = np.array([[0.,0,0],[.3,.1,.2],[.6,.2,.1]])
+        length,grad = length_gradient(p)
+        p[1,0] += 1e-7
+        self.assertAlmostEqual((length_gradient(p)[0]-length)*1e7,grad[1,0],places=5)
+
     def test_short_missing_side_and_unobserved_sag(self):
         a,b,c = [0,0],[100,0],[100,12]
         errors,extra = compare_lines(np.array([b,a,c]),[[a,b],[a,c],[b,c]],[])
@@ -50,7 +118,8 @@ class Tracking(unittest.TestCase):
         self.assertAlmostEqual(extra,19)
         f = dict(t=0,strings=[[a+[0],b+[0],[50,-19,0],a+[0]]])
         with self.assertRaisesRegex(ValueError,"线位超限"):
-            enforce([f],dict(ball=[[0,0,1]],pixelsPerMeter=1,visible=[[0,3,[[a,b]],[]]]))
+            enforce([f],dict(ball=[[0,0,1]],pixelsPerMeter=1,observations=[
+                dict(frame=0,status="visible",limit=3,lines=[[a,b]],masks=[])]))
 
     def test_review_queue_tracks_missing_contrast(self):
         image = np.zeros((60,120),np.uint8)
@@ -143,6 +212,47 @@ class RecordedMotion(unittest.TestCase):
         for i in (69,120):
             self.assertGreater(ball[i,2],self.poses[i]["R"][10,2])
 
+    def test_all_observations_and_finger_clearance(self):
+        frames = self.clip.model_dump()["frames"]
+        rows = check_frames(frames,self.spec)
+        self.assertEqual(len(rows),180)
+        self.assertEqual(sum(r["passed"] is True for r in rows),34)
+        self.assertFalse(any(r["passed"] is False for r in rows))
+        self.assertLess(np.mean([max(r["edges"]) for r in rows]),6)
+        for i,f in enumerate(frames):
+            self.assertFalse(finger_report(f)["nearMm"],i)
+            for side in ("L","R"):
+                bones = np.diff(np.array(f[side][1:]).reshape(5,4,3),axis=1)
+                np.testing.assert_allclose(np.linalg.norm(bones,axis=2),RIG["fingers"],atol=.00004)
+        report = audit(frames)
+        self.assertEqual(report["samples"],179*7)
+        self.assertGreater(report["minArmClearanceMm"],0)
+        self.assertLess(report["maxLengthErrorMm"],.001)
+        self.assertLessEqual(len(report["fingerReview"]),5)
+
+    def test_forearm_pass_at_1040_ms(self):
+        frames = self.clip.model_dump()["frames"]
+        # Include the exact reported time and both boundaries. Use a
+        # separate dense sphere sweep against every player edge.
+        stamps = [f["t"] for f in frames]
+        queries = []
+        for ms in range(900,1201):
+            i = np.searchsorted(stamps,ms/1000,side="right").item()-1
+            queries.append((i,i+1,ms/1000))
+        for (i,j,t),result in zip(queries,sample(frames,queries),strict=True):
+            u = result["u"]
+            body = self.poses[i]["body"]*(1-u)+self.poses[j]["body"]*u
+            xyz = np.asarray(result["path"])
+            forearm = np.linspace(body[7],body[9],101)
+            _,_,near = closest(forearm,xyz[:-1],xyz[1:])
+            gap = np.linalg.norm(forearm-near,axis=1)-np.linspace(.059,.035,101)-CORD_RADIUS
+            self.assertGreater(gap.min(),0,(t,gap.min()))
+            self.assertAlmostEqual(result["length"],1.16,delta=.00001)
+            if t==1.04:
+                self.assertEqual((i,j),(31,32))
+                self.assertGreater(gap.min(),.005)
+                self.assertGreater(arm_gaps(body,xyz)[0].min(),0)
+
     def test_tower_projection(self):
         # Pixel observations in the 592 x 1280 source (not the preview).
         for i,high,low in [(90,[254,609],[250,631]),(91,[254,609],[250,631]),
@@ -164,6 +274,76 @@ class RecordedMotion(unittest.TestCase):
             self.assertTrue(0<u<1 and 0<v<1)
             self.assertGreater(abs((a+u*(b-a)-c-v*(d-c))[2]),.001)
         self.assertNotIn("L7",self.clip.frames[99].strings[0])
+
+    def test_groove_entry_at_2950_ms(self):
+        frames = self.clip.model_dump()["frames"]
+        self.assertEqual(frames[88]["strings"][0].count("Y0"),1)
+        self.assertEqual(frames[89]["strings"][0].count("Y0"),2)
+        stamps = [f["t"] for f in frames]
+        queries = []
+        for ms in range(2850,3201):
+            i = np.searchsorted(stamps,ms/1000,side="right").item()-1
+            queries.append((i,i+1,ms/1000))
+        for (i,j,t),result in zip(queries,sample(frames,queries,surface=True),strict=True):
+            a,b = frames[i],frames[j]
+            u = result["u"]
+            def blend(key):
+                return (1-u)*np.array(a[key][0])+u*np.array(b[key][0])
+            # The measured trajectory itself must clear both halves,
+            # even before mapping centre references to the bearing surface.
+            shell,_ = clearance(result["path"],blend("balls"),blend("axes"))
+            self.assertGreater(shell,0,t)
+            shell,bearing = inspect_surface(a,b,result)
+            self.assertGreater(shell,0,t)
+            self.assertGreaterEqual(bearing,-1e-9,t)
+            self.assertAlmostEqual(result["length"],1.16,delta=.00001)
+            if t==2.95:
+                self.assertEqual((i,j),(88,89))
+                self.assertAlmostEqual(u,.5)
+                self.assertGreater(shell,.001)
+        report = audit_ball(frames)
+        self.assertEqual(report["samples"],1433)
+        self.assertFalse(report["failedSeconds"])
+
+    def test_triangle_entry_at_4220_ms(self):
+        frames = self.clip.model_dump()["frames"]
+        row, = player_checks(frames,self.spec,[4.22])
+        self.assertEqual(row["between"],[126,127])
+        self.assertAlmostEqual(row["fraction"],.6,places=4)
+        self.assertTrue(row["passed"])
+        stamps = [f["t"] for f in frames]
+        queries = []
+        for ms in range(4100,4361):
+            i = int(np.searchsorted(stamps,ms/1000,side="right"))-1
+            queries.append((i,i+1,ms/1000))
+        turns = []
+        for (i,j,t),item in zip(queries,sample(frames,queries,surface=True),strict=True):
+            def blend(key):
+                return (1-item["u"])*np.array(frames[i][key][0])+item["u"]*np.array(frames[j][key][0])
+            center,axis = blend("balls"),blend("axes")
+            self.assertGreater(clearance(item["path"],center,axis)[0],0,t)
+            shell,bearing = inspect_surface(frames[i],frames[j],item)
+            self.assertGreater(shell,0,t)
+            self.assertGreaterEqual(bearing,-1e-9,t)
+            self.assertAlmostEqual(item["length"],1.16,delta=.00001)
+            if t<4.2:
+                continue
+            # Check the actual arc geometry, including on opposite sides
+            # of the angle cut. The terminal tangent is a separate visit.
+            axis /= np.linalg.norm(axis)
+            p = np.array(item["surface"])-center
+            radial = p-np.outer(p@axis,axis)
+            near = np.flatnonzero(np.linalg.norm(radial,axis=1)<.0051)
+            mounted,tail = np.split(near,np.flatnonzero(np.diff(near)>1)+1)
+            a,b = radial[mounted[:-1]],radial[mounted[1:]]
+            turns.append(np.arctan2(np.cross(a,b)@axis,(a*b).sum(1)).sum())
+            # The approaching doubled side must fit two cord diameters.
+            a,b = closest_pairs(p[mounted[0]-1:mounted[-1]],p[mounted[0]:mounted[-1]+1],
+                                p[tail[0]-1:-1],p[tail[0]:])
+            self.assertGreaterEqual(np.linalg.norm(a-b,axis=1).min(),2*CORD_RADIUS,t)
+        self.assertLess(max(abs(np.diff(turns))),np.deg2rad(15))
+        self.assertLess(turns[0],np.pi)
+        self.assertGreater(turns[-1],np.pi)
 
     def test_triangle_and_tower_interpolation(self):
         import shutil
@@ -250,5 +430,5 @@ class RecordedMotion(unittest.TestCase):
                 arm = np.linspace(body[7],body[9],61)
                 points = np.linspace(p[:hit],p[1:hit+1],12).reshape(-1,3)
                 distances = np.linalg.norm(arm[:,None]-points,axis=2)
-                self.assertGreater((distances.min(1)-np.linspace(.055,.033,61)).min(),.0027)
+                self.assertGreater((distances.min(1)-np.linspace(.055,.033,61)).min(),CORD_RADIUS)
 
