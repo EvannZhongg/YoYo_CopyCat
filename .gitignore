@@ -8,4 +8,8 @@ __pycache__/
 models/end2end.onnx
 models/rtmw.zip
 YoYo-Lab-Windows.zip
+clearance-*.svg
+triangle-*.svg
+red-motion.json
+red-review.json
 *.log

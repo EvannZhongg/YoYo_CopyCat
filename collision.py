@@ -1,28 +1,12 @@
 """Contact guards for the parametric rig. Shoulder midpoint is the origin."""
 import numpy as np
-from motion import RIG, CATALOG
+from motion import CATALOG
 
-def arm(body, xy, sh, el, wr):
-    # Fix the shoulder to the shell. Leave enough room in front of the
-    # abdomen even for a foreshortened elbow crossing the waist.
-    sign = 1 if sh==5 else -1
-    center = (body[11,:2]+body[12,:2])/2
-    slope = np.clip(center[0]/max(.28,-center[1]),-.55,.55)
-    across = np.array([1.,slope])/np.hypot(1,slope)
-    body[sh,:2] = across*(sign*RIG["shoulders"]/2)
-    desired = xy[el].copy()
-    lateral = sign*desired@across
-    desired += sign*across*max(0,.225-lateral)
-    # Orthographic reconstruction has two depth solutions. For front-view
-    # practice use the forward solution, limiting projected length first.
-    for a,b,target,length,min_depth in (
-        (sh,el,desired,RIG["upperArm"],.142),
-        (el,wr,xy[wr],RIG["forearm"],.105),
-    ):
-        diff = target-body[a,:2]
-        reach = np.sqrt(length**2-min_depth**2)
-        diff *= min(1,reach/max(1e-8,np.linalg.norm(diff)))
-        body[b] = body[a]+np.r_[diff,np.sqrt(length**2-diff@diff)]
+
+def finger_midpoints(hand):
+    # Each group starts a new digit. Never connect a tip to the next MCP.
+    fingers = hand[...,1:,:].reshape(*hand.shape[:-2],5,4,3)
+    return ((fingers[...,1:,:]+fingers[...,:-1,:])*.5).reshape(*hand.shape[:-2],15,3)
 
 
 def clearance(frame, radius, index):
@@ -35,8 +19,8 @@ def clearance(frame, radius, index):
         # Sample cylinders as overlapping spheres, padding for sample spacing.
         palm = np.linspace(hand[0],hand[9],6)
         arm_pts = np.linspace(body[el],body[wr],16)
-        pts = np.vstack([hand, palm, arm_pts, (hand[1:]+hand[:-1])*.5])
-        buffer = np.r_[np.full(21,.013),np.full(6,.042),np.linspace(.056,.035,16),np.full(20,.013)]
+        pts = np.vstack([hand, finger_midpoints(hand), palm, arm_pts])
+        buffer = np.r_[np.full(36,.013),np.full(6,.042),np.linspace(.056,.035,16)]
         inside = (radius+buffer+.003)**2-((pts[:,:2]-ball[:2])**2).sum(axis=1)
         mask = inside>0
         if mask.any():
@@ -70,8 +54,7 @@ def capsule_bounds(poses, behind, radius):
     body = poses["body"]
     for side,el,wr in (("L",7,9),("R",8,10)):
         hand = poses[side]
-        fingers = hand[:,1:].reshape(n,5,4,3)
-        mid = ((fingers[:,:,1:]+fingers[:,:,:-1])*.5).reshape(n,15,3)
+        mid = finger_midpoints(hand)
         # The capsule samples move linearly with the joints. Form them once
         # and interpolate relative to the measured ball in the image.
         pts = np.concatenate([hand,mid,np.linspace(hand[:,0],hand[:,9],7,axis=1),
@@ -112,4 +95,4 @@ def resolve_depth(frames, behind):
         z = np.clip((target+6*(padded[:-2]+padded[2:]))/13,lower,upper)
     for f,value in zip(frames,z):
         f["balls"][0][2] = round(float(value),5)
-
+    return lower,upper

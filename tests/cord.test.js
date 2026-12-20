@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync,readFileSync} from 'node:fs'
-import {sampleCord} from '../web/cord.js'
+import {sampleCord,fingerContacts} from '../web/cord.js'
+
+test('grip labels follow the material order and only name explicit finger joints',()=>{
+  const {pins,text}=fingerContacts([['R10','L0','L1','L7',[0,0,0],'Y0','L7','L12','L16','L20','Y0']])
+  assert.equal(text,'右中指系绳 · 左拇指托绳 · 左食指托绳 · 左食指托绳 · 左中指托绳 · 左无名指托绳 · 左小指托绳')
+  assert.deepEqual([...pins],['R10','L1','L7','L12','L16','L20'])
+  assert.equal(fingerContacts([['CW','R9','Y0']]).text,'右中指托绳')
+  assert.equal(fingerContacts([['CW','Y0']]).text,'')
+})
 
 const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]))
 const length=p=>p.slice(1).reduce((total,v,i)=>total+distance(v,p[i]),0)
@@ -97,6 +105,63 @@ test('rotation correction leaves a planar strand in its measured plane',()=>{
     const p=sampleCord(a,b,0,.5)
     assert.ok(p.every(v=>v[2]===.42))
     assert.ok(Math.abs(length(p)-(1+len)/2)<1e-5)
+  }
+})
+
+test('a rotating loop retains its material without pulling on a neighbouring span',()=>{
+  const frame=(angle,split=false)=>{
+    const c=Math.cos(angle),s=Math.sin(angle)
+    const loop=[[.08,.04],[.18,0],[.08,-.04]]
+    if(split)loop.unshift([.04,.02])
+    const guides=loop.map(([x,y])=>[c*x-s*y,s*x+c*y,.5])
+    return {phase:['normal'],strings:[['R10',[.13,.12,.5],'L7',...guides,'L7','Y0']],
+      L:{7:[0,0,.5]},R:{10:[.3,.1,.5]},balls:[[-.2,-.1,.5]]}
+  }
+  const turn=Math.PI*.95
+  const a=frame(0),b=frame(turn,true),source=structuredClone([a,b])
+  const target=length(sampleCord(a,b,0,0))
+  for(const u of [.5,.99,.01,.75,.25,.5]){
+    const path=sampleCord(a,b,0,u)
+    const expected=[.18*Math.cos(turn*u),.18*Math.sin(turn*u),.5]
+    assert.ok(path.some(p=>distance(p,expected)<1e-7))
+    assert.deepEqual(path[1],a.strings[0][1])
+    assert.deepEqual(path[2],a.L[7])
+    assert.deepEqual(path.at(-2),a.L[7])
+    assert.ok(path.every((p,i)=>!i||distance(p,path[i-1])>1e-8))
+    assert.ok(Math.abs(length(path)-target)<1e-7)
+    const reverse=sampleCord(b,a,0,1-u)
+    assert.ok(path.every((p,i)=>distance(p,reverse[i])<1e-7))
+  }
+  assert.deepEqual([a,b],source)
+})
+
+test('a rotating straight chord forms a smooth sag even as its ends coincide',()=>{
+  const pose=x=>({phase:['normal'],strings:[[[0,0,.4],[x,0,.4]]]})
+  const sample=u=>sampleCord(pose(-1),pose(1),0,u)
+  const middle=sample(.5)
+  assert.ok(middle.length>4)
+  for(const u of [.25,.5-1e-8,.5,.5+1e-8,.75]){
+    const path=sample(u)
+    assert.ok(Math.abs(length(path)-1)<1e-7)
+    assert.ok(path.every(p=>p[2]===.4 && p[1]<=0))
+    if(Math.abs(.5-u)<1e-6)assert.ok(path.every((p,i)=>distance(p,middle[i])<1e-6))
+    for(let i=1;i<path.length-1;i++){
+      const a=path[i-1],b=path[i],c=path[i+1]
+      assert.ok((b[0]-a[0])*(c[0]-b[0])+(b[1]-a[1])*(c[1]-b[1])>0)
+    }
+  }
+})
+
+test('coincident material ends remain fixed through an exact half-turn',()=>{
+  const pose=x=>({phase:['normal'],strings:[[[0,0,0],[x,0,0],[0,0,0]]]})
+  const a=pose(-.4),b=pose(.4)
+  for(const u of [.1,.25,.5,.75,.9]){
+    const path=sampleCord(a,b,0,u),reverse=sampleCord(b,a,0,1-u)
+    assert.ok(path.every((p,i)=>distance(p,reverse[i])<1e-7))
+    assert.deepEqual(path[0],[0,0,0])
+    assert.deepEqual(path.at(-1),path[0])
+    assert.ok(path[1][1]<0)
+    assert.ok(Math.abs(length(path)-.8)<1e-7)
   }
 })
 

@@ -34,6 +34,8 @@ h1{font-size:clamp(21px,1.65vw,29px);letter-spacing:.01em;overflow:hidden;white-
 .heading span{font-weight:500;font-size:15px;display:block;color:#73839f;margin-top:4px}
 #cordState{font-size:13px;color:#42639c;font-variant-numeric:tabular-nums}
 #cordState:empty{display:none}
+#fingerState{font-size:13px;color:#984213;line-height:1.5}
+#fingerState:empty{display:none}
 .views,.tools{padding:4px;background:#ffffffeb;border-radius:11px;display:flex;pointer-events:auto;border:1px solid #e0e6ef;box-shadow:0 3px 9px #2a436508}
 .views button{color:#5f6c82;border-radius:7px;width:54px;height:30px;font-size:13px}
 .views button:hover,.views .selected,.tools button:hover{background:#eaf0ff;color:var(--blue);font-weight:600}

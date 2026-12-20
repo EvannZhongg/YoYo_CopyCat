@@ -200,6 +200,7 @@ class RecordedMotion(unittest.TestCase):
     def test_projection_and_timing(self):
         m = self.clip
         self.assertEqual((m.source,m.duration,m.fps,len(m.frames)),("agent",6,30,180))
+        self.assertTrue(all(f.axes==[(0.,0.,1.)] for f in m.frames))
         np.testing.assert_allclose([f.t for f in m.frames],np.arange(180)/30,atol=1e-6)
         ball = np.array([f.balls[0] for f in m.frames])
         xy = self.origin+ball[:,:2]*[1,-1]*self.spec["pixelsPerMeter"]
@@ -217,6 +218,7 @@ class RecordedMotion(unittest.TestCase):
         rows = check_frames(frames,self.spec)
         self.assertEqual(len(rows),180)
         self.assertEqual(sum(r["passed"] is True for r in rows),34)
+        self.assertTrue(all(len(rows[i]["edges"])==3 for i in range(143,150)))
         self.assertFalse(any(r["passed"] is False for r in rows))
         self.assertLess(np.mean([max(r["edges"]) for r in rows]),6)
         for i,f in enumerate(frames):

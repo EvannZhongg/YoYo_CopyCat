@@ -1,0 +1,267 @@
+"""Metric reconstruction in the shoulder-centred coordinate system."""
+import numpy as np
+
+from motion import RIG
+
+# Dimensions of the mannequin in web/scene.js, in metres.
+TORSO, HIPS = .493, .212
+THIGH, SHIN = .45, .44
+ANKLE_Y = -1.405 + .053
+
+
+def filtered(a, passes=1):
+    a = np.pad(a, [(passes,passes)]+[(0,0)]*(a.ndim-1), mode="edge")
+    for _ in range(passes):
+        a = .5*a[1:-1] + .25*(a[:-2]+a[2:])
+    return a
+
+
+def normalize(v):
+    return v / np.maximum(1e-8, np.linalg.norm(v, axis=-1, keepdims=True))
+
+
+def _track(xy, valid, rest):
+    """Fill gaps in a joint observation before filtering it."""
+    indices = np.flatnonzero(valid)
+    if not len(indices):
+        return np.broadcast_to(rest, xy.shape)
+    return np.column_stack([np.interp(np.arange(len(xy)), indices, v[indices])
+                            for v in xy.T])
+
+
+def _face(body, xy, scores):
+    # A rigid head. Use the ears for roll and the observed offset of the
+    # nose in the ear frame to infer bounded yaw and pitch.
+    ears = xy[:,3]-xy[:,4]
+    ok = (scores[:,3:5].min(1)>.32) & (ears[:,0]>.055)
+    axis = normalize(filtered(_track(ears,ok,[1.,0.]),3))
+    up = np.column_stack((-axis[:,1],axis[:,0]))
+    center = filtered(_track(xy[:,3:5].mean(1),ok,[0.,.17]),3)
+    center = np.clip(center,[-.1,.13],[.1,.21])
+    offset = filtered(_track(xy[:,0]-xy[:,3:5].mean(1),ok & (scores[:,0]>.32),
+                             [0.,-.028]),3)
+    yaw = np.arcsin(np.clip((axis*offset).sum(1)/.105,-.92,.92))
+    pitch = np.clip(-((offset*up).sum(1)+.028)/.105,-.48,.9)
+    x = np.c_[axis*np.cos(yaw[:,None]),-np.sin(yaw)]
+    upright = np.c_[up,np.zeros(len(xy))]
+    z = np.cross(x,upright)
+    y = upright*np.cos(pitch[:,None])+z*np.sin(pitch[:,None])
+    z = np.cross(x,y)
+    head = np.c_[center,.025+.04*np.sin(pitch)]
+    body[:,0] = head-.028*y+.105*z
+    body[:,1] = head+.006*y+.078*z+.032*x
+    body[:,2] = head+.006*y+.078*z-.032*x
+    body[:,3] = head+.088*x
+    body[:,4] = head-.088*x
+
+
+def _legs(body, xy, scores, yaw):
+    # Recordings often end at the knees. High detector confidence alone
+    # cannot distinguish an ankle from the lower edge of the crop.
+    hips = xy[:,11:13].mean(1)
+    valid = (scores[:,11:13].min(1)>.32) & (hips[:,1]<-.25)
+    hips = filtered(_track(hips,valid,[0.,-TORSO]))
+    center = np.c_[normalize(hips)*TORSO,np.zeros(len(xy))]
+    half = np.c_[np.cos(.5*yaw),np.zeros(len(xy)),-np.sin(.5*yaw)]*(HIPS/2)
+    for i,sign in enumerate((1,-1)):
+        h,k,a = 11+i,13+i,15+i
+        hip = center+sign*half
+        body[:,h] = hip
+        # Estimate the stance from the knee when the shin is truncated.
+        knee = xy[:,k]-xy[:,h]
+        shin = xy[:,a]-xy[:,k]
+        visible = (valid & (scores[:,k]>.35) & (knee[:,1]<-.22))
+        shift = _track(knee,visible,[.045*sign,-THIGH])[:,0]
+        stance = np.clip(1.65*shift,-.15,.15)
+        visibility = np.clip((-shin[:,1]-.22)/.15,0.,1.)
+        visibility *= visible & (scores[:,a]>.35)
+        observed = np.clip(xy[:,a,0]-xy[:,h,0],-.26,.26)
+        dx = filtered(hip[:,0]+stance+visibility*(observed-stance),24)-hip[:,0]
+        # Prevent crossed shins when one foot is lost during a torso turn.
+        dx = sign*np.maximum(sign*dx,-.035)
+        # The standing pose fixes the ground height. If the inferred
+        # stride is unreachable, reduce its width before solving the knee.
+        # Extreme torso lean can put the ground beyond the leg's reach.
+        reach = THIGH+SHIN-.002
+        dy = np.maximum(ANKLE_Y-hip[:,1],-reach)
+        limit = np.sqrt(np.maximum(0.,reach**2-dy*dy))
+        dx = np.clip(dx,-limit,limit)
+        delta = np.c_[dx,dy,np.zeros(len(xy))]
+        d = np.linalg.norm(delta,axis=1,keepdims=True)
+        along = (d*d+THIGH**2-SHIN**2)/(2*d)
+        knee = hip+along*delta/d
+        knee[:,2] += np.sqrt(np.maximum(0.,THIGH**2-along[:,0]**2))
+        body[:,k] = knee
+        body[:,a] = hip+delta
+
+
+def arm_scale(xy, scores, yaw):
+    """One shoulder and arm scale for the take, never a per-frame stretch.
+
+    A calibrated ball can have a different image scale from the torso.
+    Require both short projected upper arms and a narrow shoulder girdle
+    before reducing the nominal reach. Keep a margin for foreshortening.
+    """
+    valid = (scores[:,5:9].min(1)>.45) & (abs(yaw)<np.pi/3)
+    if valid.sum()<12:
+        return 1.
+    upper = np.linalg.norm(xy[valid,5:7]-xy[valid,7:9],axis=2)
+    width = np.linalg.norm(xy[valid,5]-xy[valid,6],axis=1)/np.cos(yaw[valid])
+    evidence = max(np.percentile(upper,99)/RIG["upperArm"],
+                   np.percentile(width,90)/RIG["shoulders"])
+    return float(np.clip(evidence/.95,.90,1.))
+
+
+def reconstruct_body(xy, scores, *, yaw=None, scale=1.):
+    """Lift shoulder-relative metric image points to the viewer's rig.
+
+    With a calibrated yaw, solve_arm receives fingertip constraints later.
+    Otherwise estimate each wrist's depth from the projected limb lengths
+    and solve both arms against the same torso and temporal constraints.
+    """
+    xy = np.asarray(xy)[:,:17]
+    scores = np.asarray(scores)
+    calibrated = yaw is not None
+    if not calibrated:
+        yaw = np.zeros(len(xy))
+    body = np.zeros((len(xy),17,3))
+    shoulders = xy[:,5]-xy[:,6]
+    valid = (scores[:,5:7].min(1)>.32) & (shoulders[:,0]>.055)
+    axis = normalize(filtered(_track(shoulders,valid,[1.,0.])))
+    half = np.c_[axis*np.cos(yaw[:,None]),-np.sin(yaw)]*RIG['shoulders']*scale/2
+    body[:,5],body[:,6] = half,-half
+    _face(body,xy,scores)
+    _legs(body,xy,scores,yaw)
+    for i,side in enumerate(('L','R')):
+        el,wr = 7+i,9+i
+        sign = 1-2*i
+        elbow = _track(xy[:,el],scores[:,el]>.32,[sign*.26,-.23])
+        body[:,el,:2] = filtered(elbow)
+        if calibrated:
+            continue
+        wrist = _track(xy[:,wr],scores[:,wr]>.32,[sign*.16,-.17])
+        upper = np.sum((elbow-half[:,:2]*sign)**2,axis=1)
+        lower = np.sum((wrist-elbow)**2,axis=1)
+        depth = (np.sqrt(np.maximum(.095**2,RIG['upperArm']**2-upper))+
+                 np.sqrt(np.maximum(.085**2,RIG['forearm']**2-lower)))
+        target = np.c_[wrist,filtered(np.clip(depth,.235,.46),4)]
+        solve_arm(body,np.zeros((len(xy),1,3)),0,target,side,scale=scale)
+    return body
+
+
+def _limit_cosine(direction, axis, lower, upper):
+    """Closest unit direction inside a spherical band about an axis."""
+    cosine = np.sum(direction*axis,axis=1,keepdims=True)
+    new = np.clip(np.clip(cosine,lower,upper),-1.,1.)
+    radial = direction-axis*cosine
+    degenerate = np.linalg.norm(radial,axis=1)<1e-7
+    v = axis[degenerate]
+    radial[degenerate] = np.cross(v,np.eye(3)[np.argmin(abs(v),axis=1)])
+    adjusted = axis*new+normalize(radial)*np.sqrt(np.maximum(0.,1.-new*new))
+    return np.where(abs(cosine-new)>1e-8,adjusted,direction)
+
+
+def _fit_palm(hand, index, target, shoulder, across, forward, near, far):
+    """Pivot rigidly at the measured grip before giving up its position.
+
+    The wrist lies on a sphere around that point. Project onto the tangent
+    plane of the expanded torso, then the annulus reachable by the arm.
+    This also handles a fully outstretched arm without stretching a digit.
+    """
+    grip = hand[:,index]
+    radius = np.linalg.norm(grip,axis=1,keepdims=True)
+    direction = normalize(grip)
+    wrist = target-grip
+    x = (wrist*across).sum(1,keepdims=True)
+    z = (wrist*forward).sum(1,keepdims=True)
+    normal = normalize(across*x/.264**2+forward*np.maximum(.01,z)/.19**2)
+    support = np.hypot(.264*(normal*across).sum(1,keepdims=True),
+                       .19*(normal*forward).sum(1,keepdims=True))
+    bound = ((target*normal).sum(1,keepdims=True)-support)/np.maximum(radius,1e-8)
+    fitted = _limit_cosine(direction,normal,-1.,bound)
+
+    # Law of cosines for the shoulder-wrist-grip triangle.
+    arm = target-shoulder
+    d = np.linalg.norm(arm,axis=1,keepdims=True)
+    base = d*d+radius*radius
+    denom = np.maximum(1e-8,2*d*radius)
+    fitted = _limit_cosine(fitted,normalize(arm),(base-far**2)/denom,
+                           (base-near**2)/denom)
+
+    # Shortest rotation of the entire palm, including unpinned fingers.
+    sine_axis = np.cross(direction,fitted)
+    cosine = np.sum(direction*fitted,axis=1,keepdims=True)
+    axis = normalize(sine_axis)
+    flipped = (cosine[:,0]<0) & (np.linalg.norm(axis,axis=1)<1e-6)
+    v = direction[flipped]
+    axis[flipped] = normalize(np.cross(v,np.eye(3)[np.argmin(abs(v),axis=1)]))
+    normal = np.cross(axis[:,None],hand)
+    return (hand + np.cross(sine_axis[:,None],hand) +
+            (1-cosine[:,None])*np.cross(axis[:,None],normal))
+
+
+def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
+    """Meet the fingertip target with a rigid hand and a two-link arm.
+
+    The elbow lies on a circle. Minimize projection error and frame-to-frame
+    motion jointly, avoiding flips between the two monocular solutions.
+    """
+    sh,el,wr = (5,7,9) if side=="L" else (6,8,10)
+    shoulder = body[:,sh]
+    a,b = RIG["upperArm"]*scale,RIG["forearm"]*scale
+    near,far = max(.14,abs(a-b)+.001),a+b-.001
+    down = normalize(body[:,11]+body[:,12])
+    across = normalize(body[:,5]-body[:,6])
+    forward = normalize(np.cross(down,across))
+    if index:
+        hand = _fit_palm(hand,index,target,shoulder,across,forward,near,far)
+    delta = target-hand[:,index]-shoulder
+    u = normalize(delta)
+    u[np.linalg.norm(delta,axis=1)<1e-8] = [0.,0.,1.]
+    d = np.clip(np.linalg.norm(delta,axis=1,keepdims=True),near,far)
+    wrist = shoulder+u*d
+    h = (d*d+a*a-b*b)/(2*d)
+    center = shoulder+h*u
+    reference = np.where(abs(u[:,1:2])<.98,[0.,1.,0.],[1.,0.,0.])
+    v = normalize(np.cross(u,reference))
+    w = np.cross(u,v)
+    theta = np.arange(96)[None,:,None]*(2*np.pi/96)
+    circle = center[:,None]+np.sqrt(np.maximum(0,a*a-h*h))[:,None]*(
+        np.cos(theta)*v[:,None]+np.sin(theta)*w[:,None])
+    diff = circle[:,:,:2]-body[:,None,el,:2]
+    cost = (diff**2).sum(2)+.12*(circle[:,:,2]-.145)**2
+    if elbow_marks is not None:
+        xy,weight = elbow_marks
+        cost += weight*((circle[:,:,:2]-xy[:,None])**2).sum(2)
+    # Test both the shoulder girdle and the taper down to the pelvis.
+    # A shrug tilts the shoulder axis independently of the waist.
+    lateral = np.cross(forward,down)
+    for alpha in (0,.25,.5,.75):
+        p = circle*(1-alpha)+wrist[:,None]*alpha
+        x = (p*across[:,None]).sum(2)
+        z = (p*forward[:,None]).sum(2)
+        cost += 4*np.maximum(0,1-(x/.264)**2-(z/.19)**2)**2
+        cost += 2*np.minimum(0,z+.015)**2
+        height = (p*down[:,None]).sum(2)
+        waist = np.interp(height,[.085,.154,.22,.29,.35,.405,.493],
+                          [.193,.181,.158,.146,.143,.138,.164])
+        radius = .065-.024*alpha
+        x = (p*lateral[:,None]).sum(2)
+        cost += 4*np.maximum(0,1-(x/(waist+radius))**2-(z/(waist*.595+radius))**2)**2
+    parents = []
+    merit = cost[0]
+    for i in range(1,len(body)):
+        distance = circle[i,:,None]-circle[i-1,None,:]
+        transitions = merit[None,:]+4*(distance**2).sum(2)
+        parents.append(transitions.argmin(1))
+        merit = cost[i]+transitions.min(1)
+    best = [merit.argmin()]
+    for row in reversed(parents):
+        best.append(row[best[-1]])
+    preferred = filtered(circle[np.arange(len(body)),best[::-1]],2)-center
+    radial = preferred-u*(u*preferred).sum(1,keepdims=True)
+    direction = np.where(np.linalg.norm(radial,axis=1,keepdims=True)>1e-8,
+                         normalize(radial),v)
+    body[:,el] = center+direction*np.sqrt(np.maximum(0,a*a-h*h))
+    body[:,wr] = wrist
+    return hand+wrist[:,None]

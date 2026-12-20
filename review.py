@@ -11,10 +11,12 @@ from calibration import lookup
 from cord import anchor
 from linecheck import projection, weak_span, check_frames, compare_lines
 from motion import Motion
-from fingers import finger_report, audit
+from fingers import finger_report, contact_timeline, audit
+from axle import AxlePlan, audit_axes
 from armcord import arm_gaps, LIMBS
 from ballcheck import inspect_surface, audit_ball
 from playback import sample
+from quality import rig_metrics, rope_metrics
 
 
 def panel(image, title, color, lines, corner, zoom):
@@ -69,7 +71,9 @@ def player_checks(frames,spec,times):
     return results
 
 
-def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None):
+def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None, substeps=8):
+    if not 2<=substeps<=128:
+        raise ValueError("帧间等分数须在 2 到 128 之间")
     clip = Motion.model_validate_json(motion.read_bytes())
     side = clip.frames[0].strings[0][0][0]
     spec = lookup(video,clip.division,side)
@@ -143,8 +147,12 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None)
         failed = [r["frame"] for r in checked if r["passed"] is False]
         errors = [max(r["edges"]) for r in checked if "edges" in r]
         result = dict(frames=len(frames),checked=len(checked_ids),failed=failed,
+                      rig=rig_metrics(frames),rope=rope_metrics(frames),
+                      axle=audit_axes(frames,AxlePlan.model_validate(spec["axle"])),
+                      fingerTimeline=contact_timeline(frames),
                       fingerReview=[r["frame"] for r in checked if r["fingers"]["nearMm"]],
-                      subframes=audit(frames),ballSurface=audit_ball(frames),
+                      otherStrandReview=[r["frame"] for r in checked if r["fingers"]["otherStrandNear"]],
+                      substeps=substeps,subframes=audit(frames,substeps),ballSurface=audit_ball(frames,substeps),
                       observations=checked,player=player,reviewQueue=hints,
                       meanWorstEdgePx=round(float(np.mean(errors)),3) if errors else None)
         report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf8")
@@ -167,6 +175,7 @@ if __name__=="__main__":
     parser.add_argument("video",type=Path)
     parser.add_argument("motion",type=Path)
     parser.add_argument("--report",type=Path,help="逐帧线位检查和复核优先级 JSON")
+    parser.add_argument("--substeps",type=int,default=8,help="每个帧间隔的等分数，默认 8，密集复核可用 32")
     parser.add_argument("--at",type=float,nargs="+",help="用播放器插值抽检指定秒数，需 Node")
     parser.add_argument("--crop",type=int,nargs=4,metavar=("X","Y","W","H"))
     parser.add_argument("--zoom",type=int,choices=(1,2,3,4),default=1)

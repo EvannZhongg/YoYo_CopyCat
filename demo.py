@@ -1,31 +1,27 @@
 """Original, slow teaching animation with explicit contact changes."""
 import numpy as np
-from motion import Motion, RIG
+from motion import Motion
+from hand import REST, basis, forward_kinematics
+from skeleton import reconstruct_body, solve_arm
 from cord import anchor, arc as cord_arc
 from collision import separate
+from axle import fixed_axes
 
 def ramp(t,a,b):
     x = np.clip((t-a)/(b-a),0,1)
     return x*x*(3-2*x)
 
 def hand(wrist, side, grip):
-    result = [wrist]
-    f = np.array([side*.78, .08, .62])
-    for i,lens in enumerate(RIG["fingers"]):
-        pos = wrist + f*(.036 if not i else .082) + np.array([0,(2.4-i)*.022, -.016 if not i else .002])
-        result.append(pos)
-        for j,length in enumerate(lens):
-            angle = -.25-(grip*1.3+.3)*(j+1)*.58
-            direction = np.array([side*np.cos(angle), np.sin(angle), .4+j*.33])
-            if i==0:
-                direction = np.array([side*.9,.45-.42*j,-.34])
-            if i==1 and side==-1:
-                direction = np.array([-.35+.16*j,.08,.92])
-            if i==2 and side==1:
-                direction = np.array([1,-.35-grip,.43])
-            pos = pos+length*direction/np.linalg.norm(direction)
-            result.append(pos)
-    return np.array(result)
+    palm = basis(np.array([[0.,1.,0.]]),np.array([[side*.72,.06,.69]]),side)
+    angles = REST.copy()
+    angles[1:,1:] += grip*np.deg2rad([[12,18],[17,21],[33,42],[30,40]])
+    if side==-1:
+        angles[1] = np.deg2rad([10,0,5])
+    else:
+        angles[2] = np.deg2rad([-7,6,18+grip*20])
+    digits = forward_kinematics(palm,angles[None])[0]
+    return np.vstack([wrist,digits.reshape(20,3)+wrist])
+
 
 def demonstration():
     frames = []
@@ -69,13 +65,23 @@ def demonstration():
             phase = ramp(t,5.28,6)
             ball = a + ((np.linalg.norm(b-a)+radius)*(1-phase)+.028*phase)*arc(angle-2.35*phase)
         frames.append(dict(t=round(t,5),body=body.tolist(),L=left.tolist(),R=right.tolist(),
-                           balls=[ball.tolist()],strings=[path],axes=[[.25,.09,1]]))
+                           balls=[ball.tolist()],strings=[path],axes=fixed_axes("1A")))
     steps = [
         (0,"侧向出球","右手向身体外侧抛球，让球沿身体前方的竖直平面摆动。"),
         (1.1,"引球过身","顺着球的摆势展开双臂，左手食指伸向绳子。"),
         (2.2,"食指截绳","用左手食指挡住靠近球的绳段，让球绕过指尖。"),
         (3.1,"落球搭绳","让球槽对准双手间的绳段，轻轻收拢双手，接住落球。"),
         (4.6,"脱绳回收","双手轻拉使球弹起，反向绕过食指，回到右手。")]
+    xy = np.array([f["body"] for f in frames])[:,:,:2]
+    body = reconstruct_body(xy,np.ones(xy.shape[:2]),yaw=np.zeros(len(frames)))
+    for key,wr in (("L",9),("R",10)):
+        target = np.array([f[key][0] for f in frames])
+        solve_arm(body,np.zeros((len(body),1,3)),0,target,key)
+        for i,f in enumerate(frames):
+            local = np.array(f[key])-target[i]
+            f[key] = (local+body[i,wr]).tolist()
+    for f,pose in zip(frames,body):
+        f["body"] = pose.tolist()
     separate(frames,"1A")
     # Hold the deployed length through the mount. As the strand doubles
     # back, its swing radius must decrease, not its distance to the camera.

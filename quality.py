@@ -1,0 +1,77 @@
+"""Diagnostics at the original exposure times. Coordinates are in metres."""
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+
+from cord import anchor, arc
+from motion import Motion, RIG
+
+
+def rope_metrics(frames, index=0, samples=129):
+    """Compare equally timed clips on the exposed material common to each triplet."""
+    paths = [f["strings"][index] for f in frames]
+    contacts = [tuple(k for k in path if isinstance(k,str)) for path in paths]
+    positions_3d = [np.array([anchor(f,k) for k in path]) for f,path in zip(frames,paths)]
+    distances = [arc(p) for p in positions_3d]
+    turns = []
+    for path,p,s in zip(paths,positions_3d,distances):
+        lengths = np.diff(s)
+        directions = np.diff(p,axis=0)/np.maximum(lengths[:,None],1e-10)
+        cosine = (directions[1:]*directions[:-1]).sum(1)
+        visible = (lengths[1:]>1e-9)&(lengths[:-1]>1e-9)
+        free = np.array([not isinstance(k,str) for k in path[1:-1]],bool)
+        turns.extend(np.degrees(np.arccos(np.clip(cosine[visible&free],-1,1))))
+    all_steps,stable = [],[]
+    for i in range(len(frames)-2):
+        extent = min(s[-1] for s in distances[i:i+3])
+        common = np.linspace(0,extent,samples)
+        a,b,c = (np.stack([np.interp(common,distances[j],v)
+                           for v in positions_3d[j].T],axis=1) for j in range(i,i+3))
+        delta = float(np.linalg.norm(a-2*b+c,axis=1).mean()*1000)
+        all_steps.append(delta)
+        if contacts[i]==contacts[i+1]==contacts[i+2]:
+            stable.append(delta)
+    return dict(secondDifferenceMm=float(np.mean(all_steps)) if all_steps else None,
+                stableSecondDifferenceMm=float(np.mean(stable)) if stable else None,
+                stableTriplets=len(stable),
+                turnsOver90=int(np.count_nonzero(np.array(turns)>90)),
+                turnsOver140=int(np.count_nonzero(np.array(turns)>140)))
+
+
+def rig_metrics(frames):
+    body = np.array([f["body"] for f in frames])
+    def statistics(mm):
+        return {label:round(float(v),3) for label,v in
+                zip(("min","median","p95","max"),np.percentile(mm,[0,50,95,100]))}
+
+    def lengths(delta):
+        return np.linalg.norm(delta,axis=-1)*1000
+
+    result = dict(shinMm=statistics(lengths(body[:,13:15]-body[:,15:17])))
+    for side in ("L","R"):
+        h = np.array([f[side] for f in frames])
+        bones = np.diff(h[:,1:].reshape(-1,5,4,3),axis=2)
+        tips = h[:,4::4]-h[:,:1]
+        result[side] = dict(
+            knuckleSpacingMm=statistics(lengths(np.diff(h[:,5::4],axis=1))),
+            fingerLengthErrorMm=statistics(abs(lengths(bones)-np.array(RIG["fingers"])*1000)),
+            tipStepMm=statistics(lengths(np.diff(tips,axis=0))),
+            tipSecondDifferenceMm=statistics(lengths(np.diff(tips,n=2,axis=0))) if len(tips)>2 else None)
+    return result
+
+
+def metrics(clip):
+    frames = clip.model_dump()["frames"]
+    return dict(name=clip.name,frames=len(frames),fps=clip.fps,rig=rig_metrics(frames),
+                ropes=[rope_metrics(frames,i) for i in range(len(frames[0]["strings"]))])
+
+
+if __name__=="__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("clips",type=Path,nargs="+")
+    args = parser.parse_args()
+    for file in args.clips:
+        print(json.dumps(metrics(Motion.model_validate_json(file.read_bytes())),
+                         ensure_ascii=False,indent=2,allow_nan=False))

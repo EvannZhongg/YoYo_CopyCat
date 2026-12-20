@@ -70,33 +70,38 @@ def inspect_surface(a,b,result):
     return clearance(result["surface"],blend("balls"),blend("axes"))
 
 
-def audit_ball(frames):
-    """Check every recorded pose and seven interior samples per interval."""
+def audit_ball(frames,steps=8):
+    """Check every recorded pose and the interior samples of each interval."""
     from playback import sample
-    if not all(f.get("axes") for f in frames):
-        return None
     minimum = np.full(2,np.inf)
     failed = []
+    differences = []
     count = 0
-    for first in range(0,len(frames),64):
+    span = max(1,512//steps)
+    for first in range(0,len(frames),span):
         # Start before the active mount so a batch boundary cannot reset
         # the signed turn accumulated around the bearing.
         start = first
         while start and frames[start]["strings"][0].count("Y0")==2:
             start -= 1
-        block = frames[start:first+65]
-        queries = [(i,i+1,a["t"]+(b["t"]-a["t"])*h/8)
+        block = frames[start:first+span+1]
+        queries = [(i,i+1,a["t"]+(b["t"]-a["t"])*h/steps)
                    for i in range(first-start,len(block)-1)
-                   for a,b in [block[i:i+2]] for h in range(8)]
-        if first+64>=len(frames):
+                   for a,b in [block[i:i+2]] for h in range(steps)]
+        if first+span>=len(frames):
             queries.append((len(block)-1,len(block)-1,block[-1]["t"]))
         for (i,j,t),result in zip(queries,sample(block,queries,surface=True),strict=True):
             gaps = np.array(inspect_surface(block[i],block[j],result))
+            drawn = np.linalg.norm(np.diff(np.asarray(result["surface"]).reshape(-1,3),axis=0),axis=1).sum()
+            differences.append((float(drawn-result["length"])*1000,t))
             minimum = np.minimum(minimum,gaps)
             if gaps.min() < -1e-9:
                 failed.append(round(t,6))
             count += 1
+    worst,when = max(differences,key=lambda row:abs(row[0]))
     return dict(samples=count,failedSeconds=failed,diameterMm=CORD_RADIUS*2000,
+                maxAbsDrawnLengthDeltaMm=round(abs(worst),3),worstDeltaAt=round(when,6),
+                medianAbsDrawnLengthDeltaMm=round(float(np.median(np.abs([d for d,_ in differences]))),3),
                 minShellClearanceMm=round(minimum[0]*1000,3),
                 minBearingClearanceMm=round(minimum[1]*1000,3))
 

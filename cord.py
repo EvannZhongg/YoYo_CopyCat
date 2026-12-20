@@ -1,5 +1,33 @@
 """One ordered material path per physical cord. Lengths are in metres."""
 import numpy as np
+from motion import CATALOG, CORD_RADIUS
+
+
+# Clearance cone at the throat of the butterfly. Leave 0.4 mm beyond
+# the cord radius, as in the bearing path renderer.
+BUTTERFLY = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
+RIM = BUTTERFLY["diameter"]/2000 + CORD_RADIUS + .001
+THROAT = BUTTERFLY["diameter"]*.37/2000 + .0004
+_SLOT = BUTTERFLY["gap"]/2000 - CORD_RADIUS - .0004
+_SLOPE = _SLOT/THROAT
+
+
+def throat_depth(points, center, normal):
+    """Closest camera Z in the entry cone, at measured X,Y.
+
+    |n.v| <= slope * |v - n(n.v)|. At grazing camera angles a change in
+    depth alone cannot guarantee entry. Leave those cases to surfaceCord.
+    """
+    n = np.asarray(normal)
+    v = points-center
+    c = _SLOPE**2/(1+_SLOPE**2)
+    a = n[2]**2-c
+    if a <= 1e-8:
+        return points[:,2]
+    b = v[:,:2] @ n[:2]
+    half = np.sqrt(c*(b*b+a*(v[:,:2]**2).sum(1)))/a
+    mid = center[2]-n[2]*b/a
+    return np.clip(points[:,2],mid-half,mid+half)
 
 
 def anchor(frame,key):
@@ -72,7 +100,60 @@ def track_contacts(frames,index,budget):
             state = parents[i-1][state]
 
 
-def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None):
+def separate_crossings(points, order, route, floating, junctions, center, axis, previous):
+    """Separate two distinct strands at an interior image crossing.
+
+    Project the signed depth difference on the free guides. Repeated
+    landmarks share a single variable, and explicit depth pins never move.
+    Keep the previous over/under order while both edges remain visible.
+    """
+    edges = points[order, :2]
+    starts = edges[:-1]
+    directions = np.diff(edges,axis=0)
+    rows = []
+    for i,j in zip(*np.triu_indices(len(starts),2)):
+        a,b = directions[i],directions[j]
+        det = a[0]*b[1]-a[1]*b[0]
+        if abs(det)<1e-10:
+            continue
+        x,y = starts[j]-starts[i]
+        u,v = (x*b[1]-y*b[0])/det,(x*a[1]-y*a[0])/det
+        if not (1e-5<u<1-1e-5 and 1e-5<v<1-1e-5):
+            continue
+        ids = [i,i+1,j,j+1]
+        key = tuple(route[k] for k in ids)
+        if len(set(key))<4:
+            continue
+        row = np.zeros(len(points))
+        row[order[ids]] = [1-u,u,v-1,-v]
+        sign = previous.get(key,1 if row@points[:,2]>=0 else -1)
+        rows.append((key,sign,sign*row))
+    for _ in range(6):
+        changed = False
+        for _,_,row in rows:
+            g = row*floating
+            for _ in range(len(junctions)+1):
+                amount = 2*CORD_RADIUS+.0002-row@points[:,2]
+                if amount<=1e-7 or g@g<1e-8:
+                    break
+                points[:,2] += g*(amount/(g@g))
+                changed = True
+                if not junctions:
+                    break
+                z = throat_depth(points[junctions],center,axis)
+                # Only free depth variables can provide the remainder
+                # after an incoming guide hits the bearing cone.
+                blocked = np.asarray(junctions)[z!=points[junctions,2]]
+                points[junctions,2] = z
+                if not len(blocked):
+                    break
+                g[blocked] = 0
+        if not changed:
+            break
+    return {key:sign for key,sign,_ in rows}
+
+
+def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previous=None):
     """Project a measured polyline onto the inextensible cord constraint.
 
     Each named bend has one unknown XY even if visited twice. A crossing
@@ -99,11 +180,29 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None):
     # Incidence matrix accumulates all visits to a junction in the same
     # column. Repeated passes through an axle remain distinct in the output.
     edges = np.diff(np.eye(len(names))[order], axis=0)
-    for _ in range(16):
+    # A shared junction leading directly into the bearing must satisfy
+    # both visits at once. Do not move measured depth pins or named hands.
+    adjacent = {j for i,k in enumerate(route) if k==f"Y{index}"
+                for j in (i-1,i+1) if 0<=j<len(route)}
+    junctions = sorted({int(order[j]) for j in adjacent
+                        if floating[order[j]] and route.count(route[j])>1})
+    for _ in range(24):
         widths = np.linalg.norm(edges @ points[:,:2], axis=1)
         lap = edges.T @ (edges / np.maximum(widths[:,None], 1e-8))
         points[floating,2] = np.linalg.solve(lap[floating][:,floating],
                                     -lap[floating][:,~floating] @ points[~floating,2])
+        if junctions:
+            incoming = points[junctions]
+            z = throat_depth(incoming,frame["balls"][index],frame["axes"][index])
+            active = np.asarray(junctions)[z != incoming[:,2]]
+            if len(active):
+                points[junctions,2] = z
+                rest = floating.copy()
+                rest[active] = False
+                points[rest,2] = np.linalg.solve(lap[rest][:,rest], -lap[rest][:,~rest] @ points[~rest,2])
+        crossings = separate_crossings(points,order,route,floating,junctions,
+                                       frame["balls"][index],frame["axes"][index] if junctions else None,
+                                       previous or {})
         segments = edges @ points
         lengths = np.linalg.norm(segments, axis=1)
         error = budget - lengths.sum()
@@ -111,7 +210,7 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None):
             if np.linalg.norm(points[:,:2]-observed,axis=1).max() <= tolerance:
                 frame["strings"][index] = [
                     points[j].round(7).tolist() if free[j] else nodes[j] for j in order]
-                return
+                return crossings
             break
         gradient = edges[:,free].T @ (segments[:,:2] / np.maximum(lengths[:,None],1e-8))
         points[free,:2] += gradient * (error / max(1e-12, (gradient**2).sum()))
@@ -122,18 +221,75 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None):
 TRANSFER_SAMPLES = np.array([11,2,5,6,1,1,6])
 
 
-def fit_slack(frame,index,budget,transfer=False,arm=False):
+def finger_return(frame, index, side):
+    """Resolve a marked axle -> finger -> axle turn in the groove plane.
+
+    The two visits to the axle are material endpoints of this span. Keep
+    the measured finger (or its release guide) between them, with separate
+    exits on either side of the pad. An unconstrained guide between equal
+    endpoints would otherwise be solved twice along the very same line.
+    """
+    axle, tip, end = frame["strings"][index][-3:]
+    if axle != f"Y{index}" or end != axle or side not in (-1, 1):
+        raise ValueError("绕指回股应从同一球轴出发并返回，方向为 ±1")
+    center = anchor(frame, axle)
+    axis = np.asarray(frame["axes"][index])
+    point = anchor(frame, tip)
+    span = point-center
+    depth = span@axis
+    radial = span-depth*axis
+    reach = np.linalg.norm(radial)
+    if reach <= RIM:
+        raise ValueError(f'{frame["t"]:.3f} 秒绕指点位于杯缘投影内，请复核指位或单独描线')
+    along = radial/reach
+    across = side*np.cross(axis, along)
+    # Leave an axial lane available for the other visit at the throat.
+    flare = min(.55, (BUTTERFLY["width"]*.32-BUTTERFLY["gap"])/(BUTTERFLY["diameter"]*.29))
+    inner = np.clip(depth*THROAT/reach, -_SLOT/2, _SLOT/2)
+    limit = _SLOT + flare*(RIM-THROAT)
+    outer = np.clip(depth*RIM/reach, -limit, limit)
+    pad = min(.008, (reach-RIM)/2)
+
+    def guide(radius, height, offset):
+        return (center + radius*along + height*axis + offset*across).round(7).tolist()
+
+    def leg(sign):
+        tangent = point - pad*span/np.linalg.norm(span) + sign*pad*across
+        return [guide(THROAT, inner, sign*THROAT*.15),
+                guide(RIM, outer, sign*RIM*.15), tangent.round(7).tolist()]
+
+    return [axle, *leg(1), tip, *reversed(leg(-1)), end]
+
+
+def fit_return(frame, index, budget, side):
+    """Reserve the full return length before distributing the remaining slack."""
+    tail = finger_return(frame, index, side)
+    used = arc(np.array([anchor(frame, k) for k in tail]))[-1]
+    prefix = frame["strings"][index][:-2]
+    if len(prefix)+len(tail)-1 > 64:
+        raise ValueError("绕指后绳路超过 64 个节点")
+    # Fit only the prefix, but keep the complete chain for the subsequent
+    # dynamics pass so it can match the preceding frame by material length.
+    head = dict(frame, strings=[prefix])
+    locked = fit_slack(head, 0, budget-used, reserve=len(tail)-1)
+    start = len(head["strings"][0])-1
+    frame["strings"][index] = head["strings"][0] + tail[1:]
+    locked.update(range(start, start+len(tail)))
+    return locked
+
+
+def fit_slack(frame,index,budget,transfer=False,arm=False,reserve=0,*,free_swing=False):
     """Keep Z on the observed segments. Only the image plane can absorb slack."""
     path = frame["strings"][index]
     points = np.array([anchor(frame,k) for k in path])
     s = arc(points)
-    if s[-1]>budget+.00001:
+    if s[-1]>budget+.000001:
         raise ValueError(f'{frame["t"]:.3f} 秒的接触路径长 {s[-1]:.3f} 米，超过可用绳长')
-    if budget-s[-1]<.00001:
+    if budget-s[-1]<1e-7:
         return set(range(len(path)))
     pinned = [j for j,k in enumerate(path) if j in (0,len(path)-1)
               or isinstance(k,(str,tuple)) or transfer or (arm and j==1)]
-    samples = min(32,64-len(path))
+    samples = min(32,64-len(path)-reserve)
     if samples<1 or s[-1]<1e-8:
         raise ValueError("缺少可用的自由绳段，请复核标定")
     widths = np.diff(s)
@@ -157,6 +313,10 @@ def fit_slack(frame,index,budget,transfer=False,arm=False):
         # A vertical taut strand barely sags. Distribute free length mostly
         # over horizontal spans, keeping the sliding forearm contact clear.
         weight = .08*span+.92*abs(chord[0])
+        # A purely vertical parabola retraces itself when both ends lie
+        # on the same vertical line. Seed a small, continuous lateral
+        # swing for unobserved spans so the fold has two distinct legs.
+        swing = .18*max(0.,1-2*abs(chord[0])/max(span,1e-12))**2 if free_swing else 0.
         if transfer and first<3:
             weight = 0.
         for j in range(first,last):
@@ -171,7 +331,7 @@ def fit_slack(frame,index,budget,transfer=False,arm=False):
                 if observed:
                     offsets.append(2*(p[:2]-points[first,:2]-u*chord))
                 else:
-                    offsets.append(np.array([0.,-weight*4*u*(1-u)]))
+                    offsets.append(weight*np.array([swing*np.sin(2*np.pi*u),-4*u*(1-u)]))
     positions,offsets = np.array(positions),np.array(offsets)
     base = np.diff(positions,axis=0)
     delta = np.diff(offsets,axis=0)
@@ -189,7 +349,7 @@ def fit_slack(frame,index,budget,transfer=False,arm=False):
             hi = mid
     positions[:,:2] += hi*offsets
     frame["strings"][index] = [k if isinstance(k,str) else p
-                               for k,p in zip(labels,positions.round(6).tolist())]
+                               for k,p in zip(labels,positions.round(7).tolist())]
     return locked
 
 
@@ -269,30 +429,67 @@ def constrain(frames,division,calibration=None):
         offsets = dict(calibration.get("guideDepthMm",[])) if calibration else {}
         if not offsets.keys()<=traced.keys():
             raise ValueError("球槽导向点深度需在实测绳路范围内")
+        returns = {}
+        for event in (calibration or {}).get("fingerReturns", []):
+            start, end = event["start"], event["end"]
+            joint = event["joint"]
+            if (division != "1A" or not 0 <= start <= end < len(frames)
+                    or joint not in {f"{hand}{j}" for hand in "LR" for j in range(1,21)}
+                    or not event["evidence"].strip()):
+                raise ValueError("请指定有效的绕指回股区间、关节和画面依据")
+            for i in range(start, end+1):
+                if i in traced or i in returns:
+                    raise ValueError("绕指回股不能覆盖实测绳路或其他回股区间")
+                returns[i] = joint, event["side"]
+        fixed = {}
+        crossings = {}
+        locked_by_frame = {}
         for i,f in enumerate(frames):
             f["phase"].append(tags[i])
             f["wound"].append(round(float(wound[i]),6))
             if i in routes:
                 route = routes[i].split()
             if i in traced:
-                fit_trace(f,index,route,budget-wound[i],traced[i],offsets.get(i))
+                crossings = fit_trace(f,index,route,budget-wound[i],traced[i],offsets.get(i),
+                                      crossings)
+                fixed[i] = range(len(f["strings"][index]))
                 continue
+            crossings = {}
             transfer = calibration and any(e["start"]<=i<=e["release"]
                                           for e in calibration.get("armTransfers",[]))
-            locked = fit_slack(f,index,budget-wound[i],transfer,"arm" in route)
-            if calibration:
-                from dynamics import simulate
-                marks = calibration["observations"][i]
-                ball = np.array(calibration["ball"][i][:2])
-                strokes = [np.asarray(line)-ball for line in marks["lines"]]
-                simulate(frames,i,strokes,calibration["pixelsPerMeter"],budget-wound[i],locked)
+            if i in returns:
+                joint, side = returns[i]
+                if (transfer or "arm" in route or len(route)<4 or route[-2] not in (joint,"~"+joint)
+                        or route[-3]!="Y0" or route[-1]!="Y0"):
+                    raise ValueError(f"第 {i} 帧的绳路与绕指回股标定不符")
+                locked = fit_return(f,index,budget-wound[i],side)
+                # The arm pass must retain the same throat and finger guides.
+                fixed[i] = locked
+            else:
+                locked = fit_slack(f,index,budget-wound[i],transfer,"arm" in route,
+                                   free_swing=calibration is None)
+            locked_by_frame[i] = locked
+        from dynamics import settle
+        from fingers import deflect_strands
+        from armcord import ArmProjectionError, clear_arms, project
+        settle(frames, index, budget-wound, locked_by_frame, calibration)
         if calibration:
-            from armcord import clear_arms
-            # Preserve measured junctions and the outer tangent / wrist
-            # intercept from the lift until the outgoing strand is straight.
-            fixed = {i:range(len(frames[i]["strings"][index])) for i in traced}
+            # Preserve the measured wrist intercept. The outer tangent
+            # may slide on the sleeve while the strand is moving, but must
+            # lie on the outgoing chord at release.
             outer,pickup = np.cumsum(TRANSFER_SAMPLES+1)[1:3]
             for e in calibration.get("armTransfers",[]):
                 for i in range(e["lift"],e["release"]+1):
-                    fixed[i] = (outer,pickup)
+                    fixed[i] = (outer,pickup) if i==e["release"] else (pickup,)
+            deflect_strands(frames,fixed)
             clear_arms(frames,calibration,fixed)
+        else:
+            deflect_strands(frames,locked_by_frame,index)
+            for i,f in enumerate(frames):
+                try:
+                    project(f,locked_by_frame[i],index=index)
+                except ArmProjectionError:
+                    # With no annotated wrap side a noisy pose can put a
+                    # fixed contact inside an arm. Keep the last solution
+                    # at the observed ball and hand locations in that case.
+                    continue

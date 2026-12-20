@@ -49,9 +49,13 @@ def arm_gaps(body,p):
     return gaps[idx],u[idx],delta[idx]/np.maximum(norm[idx][:,:,None],1e-12)
 
 
-def project(frame, locked=(), side=None, padding=.003, corrections=()):
+class ArmProjectionError(ValueError):
+    """No length-preserving clearance solution was found for these pins."""
+
+
+def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=0):
     """Distribute a contact reaction across the bend, then restore total length."""
-    path = frame["strings"][0]
+    path = frame["strings"][index]
     body = np.asarray(frame["body"])
     p = np.array([anchor(frame,k) for k in path],float)
     gaps,u,_ = arm_gaps(body,p)
@@ -61,7 +65,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=()):
     free = np.array([not isinstance(k,str) and j not in locked for j,k in enumerate(path)])
     if not free.any():
         if gaps.min()<0:
-            raise ValueError(f'{frame["t"]:.3f} 秒固定绳段穿臂，请检查标定')
+            raise ArmProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿臂，请检查标定')
         return
     eye = np.eye(len(p))
     bend = np.diff(eye,n=2,axis=0)[free[1:-1]]
@@ -74,7 +78,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=()):
         h = (1-fraction)*eye[j]+fraction*eye[j+1]
         w = mobility@h
         if w@h<1e-12 or np.linalg.norm(delta)<1e-12:
-            raise ValueError(f'{frame["t"]:.3f} 秒碰撞处缺少可移动节点或避让方向')
+            raise ArmProjectionError(f'{frame["t"]:.3f} 秒碰撞处缺少可移动节点或避让方向')
         p[:] += np.outer(w,delta)/(w@h)
 
     # Deep intersections have two possible exits. Use the annotated side
@@ -97,14 +101,14 @@ def project(frame, locked=(), side=None, padding=.003, corrections=()):
         lens = np.linalg.norm(edges,axis=1)
         error = target-lens.sum()
         if abs(error)<1e-7:
-            frame["strings"][0] = [v.round(7).tolist() if movable else k
-                                   for v,movable,k in zip(p,free,path)]
+            frame["strings"][index] = [v.round(7).tolist() if movable else k
+                                       for v,movable,k in zip(p,free,path)]
             return
         unit = edges/np.maximum(lens[:,None],1e-10)
         gradient = stretch.T@unit
         w = mobility@gradient
         p += w*(error/max(1e-12,(gradient*w).sum()))
-    raise ValueError(f'{frame["t"]:.3f} 秒绳臂间距与绳长约束未收敛，请复核绕臂方向')
+    raise ArmProjectionError(f'{frame["t"]:.3f} 秒绳臂间距与绳长约束未收敛，请复核绕臂方向')
 
 
 def swept_contacts(frames,active,steps=12):
@@ -145,11 +149,14 @@ def clear_arms(frames,spec,locked):
     # Different knot counts and length compensation make a straight
     # interpolation of vertices unreliable. Re-sample the actual player.
     active = list(range(len(frames)-1))
-    for iteration in range(9):
+    # Deep wrap transfers may need several alternating pushes on opposite
+    # sides of the same fold. Recheck only intervals changed by a push.
+    max_passes = 20
+    for iteration in range(max_passes+1):
         hits = swept_contacts(frames,active)
         if not hits:
             return
-        if iteration==8:
+        if iteration==max_passes:
             raise ValueError(f"帧间绳臂间距未收敛，请复核帧 {sorted(hits)}")
         corrections = {}
         for i,(gap,u,fraction,normal) in hits.items():

@@ -12,7 +12,7 @@ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 const time=t=>[Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')
 const precise=t=>time(t)+'.'+String(Math.floor(t*100+.0001)%100).padStart(2,'0')
 const modal=$('#modal'),content=$('#content'),video=$('#original'),seek=$('#seek')
-let clip,id,models,viewer,now=0,active=-1,playing=false,loop='none',last=0,request,notice
+let clip,id,models,viewer,now=0,active=-1,playing=false,loop='none',last=0,request,notice,slowFrames=0
 paint()
 
 function toast(msg){
@@ -40,28 +40,35 @@ function highlight(){
   const offset=item.getBoundingClientRect().top-parent.getBoundingClientRect().top
   if(offset<0||offset+item.offsetHeight>parent.clientHeight)parent.scrollTop+=offset-8
 }
-function sync(){
+function sync(seekVideo=false){
   if(video.hidden)return
   // Frame timestamps are rounded to microseconds. Seek just inside the
   // selected frame to avoid displaying the previous one when stepping.
-  const target=playing?now:Math.min(clip.duration,now+1e-5)
-  if(!playing||Math.abs(video.currentTime-now)>1.25/clip.fps)video.currentTime=target
-  video.playbackRate=Number($('#rate').value)
-  if(playing&&video.paused)video.play().catch(()=>{})
+  if(seekVideo||!playing)video.currentTime=Math.min(clip.duration,now+1e-5)
+  const rate=Number($('#rate').value)
+  if(video.playbackRate!==rate)video.playbackRate=rate
+  if(playing&&video.paused&&!video.error)video.play().catch(()=>{})
   if(!playing)video.pause()
 }
 function render(t){
+  const wrapped=t<now
   now=Math.min(clip.duration,Math.max(t,0))
   seek.value=now
   $('#elapsed').textContent=precise(now)
   $('#fill').style.width=100*now/clip.duration+'%'
   highlight()
   viewer.show(now)
-  sync()
+  sync(wrapped)
 }
 function animate(stamp){
   if(!playing)return
-  let t=now+Math.min((stamp-last)/1000,.15)*Number($('#rate').value)
+  slowFrames=stamp-last>60 ? slowFrames+1 : 0
+  if(slowFrames===3)viewer.reduceLoad(true)
+  // The preview owns the playback clock. Repeatedly seeking it towards a
+  // capped animation delta can leave the two panels many frames apart.
+  const comparing=!video.hidden&&!video.error&&(!video.paused||video.ended)
+  let t=comparing ? (video.ended?clip.duration:Math.max(now,video.currentTime))
+    : now+Math.max(0,stamp-last)/1000*Number($('#rate').value)
   last=stamp
   if(loop==='step'&&t>=(clip.steps[active+1]?.t??clip.duration))t=clip.steps[active].t
   if(t>=clip.duration){
@@ -75,13 +82,17 @@ function toggle(){
   if(playing)return pause()
   if(now>=clip.duration)render(loop==='step'?clip.steps[active].t:0)
   playing=true
+  sync(true)
   $('#play').innerHTML='<i data-lucide="pause"></i>';paint()
   last=performance.now()
   request=requestAnimationFrame(animate)
 }
 function pause(){
   if(!playing)return
-  playing=false;cancelAnimationFrame(request);video.pause()
+  playing=false;cancelAnimationFrame(request)
+  slowFrames=0
+  viewer.reduceLoad(false)
+  sync(true)
   $('#play').innerHTML='<i data-lucide="play"></i>';paint()
 }
 function repeat(mode){
@@ -207,13 +218,13 @@ click('desk',()=>{modal.close();viewer.view();selectView('home')})
 click('help',()=>dialog('使用指南',`
   <p><b>观察动作</b><br>拖动旋转，右键拖动平移，滚轮缩放。触屏可双指缩放和平移。点击取景框聚焦双手，点击回转箭头复位。</p>
   <p><b>慢放练习</b><br>点击步骤跳转，按空格播放或暂停，方向键逐帧查看。开启步骤循环可反复练习一个动作。</p>
-  <p><b>阅读结果</b><br>橙色为球绳，蓝色虚线为球的历史轨迹。单目深度、手指遮挡、绳路与配重为近似，建议打开原片核对。示范为手工编排。</p>
+  <p><b>阅读结果</b><br>橙色绳线和指节标出当前帧的系绳与托绳位置，左上角按绳序列出接触手指。蓝色虚线是球的历史轨迹。遮挡处的指位、深度、球轴与绕法为估计，可打开原片核对。</p>
   <p><b>接入 Agent</b><br>在「我的招式」导出动作 JSON，在上传窗口导入修订版。协议版本为 yoyo/1。</p>
   <footer><a href="/api/schema" download="yoyo.schema.json">下载 JSON Schema</a><a href="/docs" target="_blank">本地 API 文档</a></footer>`))
 click('upload',upload);click('library',library);click('close',()=>modal.close())
 click('prev',()=>step(-1));click('next',()=>step(1));click('play',toggle)
 click('loop',()=>repeat('all'));click('segment',()=>repeat('step'))
-click('compare',()=>{video.hidden=!video.hidden;$('#compare').classList.toggle('on',!video.hidden);if(video.hidden)video.pause();else sync()})
+click('compare',()=>{video.hidden=!video.hidden;$('#compare').classList.toggle('on',!video.hidden);if(video.hidden)video.pause();else sync(true)})
 click('expand',async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await $('#player').requestFullscreen()})
 seek.oninput=()=>{pause();render(Number(seek.value))}
 all('[data-view]').forEach(el=>el.onclick=()=>{selectView(el.dataset.view);viewer.view(el.dataset.view)})

@@ -17,10 +17,10 @@ def sample(frames,queries,*,surface=False):
     return json.loads(result.stdout)
 
 
-def intervals(frames):
-    for first in range(0,len(frames)-1,128):
-        block = frames[first:first+129]
-        steps = 8
+def intervals(frames,steps=8):
+    span = max(1,1024//steps)
+    for first in range(0,len(frames)-1,span):
+        block = frames[first:first+span+1]
         queries = [(i,i+1,a["t"]+(b["t"]-a["t"])*j/steps)
                    for i,(a,b) in enumerate(zip(block,block[1:])) for j in range(1,steps)]
         paths = iter(sample(block,queries))

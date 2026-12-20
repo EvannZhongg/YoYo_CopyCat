@@ -70,13 +70,15 @@ class Protocol(unittest.TestCase):
                 Motion.model_validate(obj)
 
     def test_opening(self):
-        video = next((ROOT/"video_test").glob("*.mp4"),None)
-        if not video:
+        # The raw tracker and opening pose assertions use this recording.
+        video = ROOT/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
+        if not video.is_file():
             self.skipTest("Local sample absent")
         with patch("analyze.lift",wraps=lift) as solve:
             clip = analyze(video,automatic=False)
             points,_,_,spans = solve.call_args.args[:4]
         self.assertEqual(clip.source,"estimate")
+        self.assertTrue(all(f.axes==[(0.,0.,1.)] for f in clip.frames))
         marks = calibration.lookup(video,"1A","R")
         if marks:
             targets = np.array(marks["ball"])

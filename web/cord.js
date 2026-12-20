@@ -1,9 +1,30 @@
+import manifest from '../models/manifest.json' with {type:'json'}
+import {avoidDigits} from './contact.js'
+
 // String contacts change at keyframes. Between them, move the free strand
 // up to (or away from) the contact without replacing the whole polyline.
 export function position(frame, key) {
   if (typeof key !== 'string') return key
   if (key === 'CW') return frame.weight
   return (key[0] === 'Y' ? frame.balls : frame[key[0]])[Number(key.slice(1))]
+}
+
+// Highlight only explicit joint references. The closest digit to a rendered
+// strand can change during interpolation without any change of support.
+export function fingerContacts(strings) {
+  const digits=['拇指','食指','中指','无名指','小指']
+  const pins=new Set()
+  const lines=strings.map(path=>{
+    const labels=[]
+    path.forEach((key,node)=>{
+      if(typeof key!=='string'||!(/^[LR]([1-9]|1[0-9]|20)$/).test(key))return
+      const name=(key[0]==='L'?'左':'右')+digits[Math.floor((Number(key.slice(1))-1)/4)]
+      labels.push(name+(node===0?'系绳':'托绳'))
+      pins.add(key)
+    })
+    return labels.join(' · ')
+  })
+  return {pins,text:lines.filter(Boolean).join(' / ')}
 }
 
 function arc(points) {
@@ -36,7 +57,9 @@ function at(points,s,t) {
 function contactKeys(path) {
   const visits=new Map(),keys=path.slice()
   path.forEach((p,i)=>{
-    if(typeof p==='string')return
+    // Both material ends are already fixed, even if their coordinates
+    // coincide. They cannot also act as a mobile interior junction.
+    if(typeof p==='string'||i===0||i===path.length-1)return
     const key=p.join(',')
     if(!visits.has(key))visits.set(key,[])
     visits.get(key).push(i)
@@ -48,6 +71,84 @@ function contactKeys(path) {
     id++
   }
   return keys
+}
+
+const diameter=manifest.cordDiameterMm/1000
+
+// A free loop from an axle back to itself can collapse to a single ray
+// in the monocular solver. Compare both legs at equal material distances,
+// even when the number and spacing of their guide points differ.
+function openBight(points) {
+  const [x,y,z]=points[0]
+  if(points.some(p=>p[2]!==z))return null
+  const length=arc(points).at(-1),half=length/2
+  if(half<10*diameter)return null
+  const s=distances(points)
+  const limit=Math.min(8*diameter,.05*half)
+  for(let i=1;i<points.length-1;i++){
+    const q=at(points,s,1-s[i])
+    if(Math.hypot(q[0]-points[i][0],q[1]-points[i][1])>limit)return null
+  }
+  const tip=at(points,s,.5)
+  if(Math.hypot(tip[0]-x,tip[1]-y)<.94*half)return null
+
+  // Follow the mean of the two measured legs. Use a consistent winding
+  // rather than the sign of sub-millimetre tracking noise. Fixed sampling
+  // keeps both legs and the rounded end paired across source frames.
+  const radius=Math.min(5*diameter,.06*half)
+  const count=6,cap=12
+  const spine=[points[0]]
+  for(let i=1;i<=count;i++){
+    const u=(half-radius)*i/(length*count)
+    spine.push(mix(at(points,s,u),at(points,s,1-u),.5))
+  }
+  const out=[],back=[]
+  for(let i=1;i<=count;i++){
+    const a=spine[i-1],b=spine[Math.min(count,i+1)]
+    const dx=b[0]-a[0],dy=b[1]-a[1],d=Math.hypot(dx,dy)
+    if(d<1e-9)return null
+    const [cx,cy]=spine[i]
+    const w=radius*Math.sin(Math.PI*Math.min(.5,i/count))
+    out.push([cx+w*dy/d,cy-w*dx/d,z])
+    back.push([cx-w*dy/d,cy+w*dx/d,z])
+    if(i===count)for(let j=1;j<cap;j++){
+      const theta=Math.PI*j/cap
+      const u=radius*Math.cos(theta)/d,v=radius*Math.sin(theta)/d
+      out.push([cx+u*dy+v*dx,cy-u*dx+v*dy,z])
+    }
+  }
+  // Pay for the rounded end locally, without moving either axle visit
+  // or borrowing length from a span that bears on a finger.
+  const loop=out.concat(back.reverse())
+  const scale=length/arc([points[0],...loop,points[0]]).at(-1)
+  return loop.map(p=>[x+(p[0]-x)*scale,y+(p[1]-y)*scale,z])
+}
+
+// Prepare each immutable source route once, including when playback lands
+// exactly on the keyframe. The protocol data and its contact list stay intact.
+const prepared=new WeakMap()
+function sourceCord(frame,index) {
+  const route=frame.strings[index]
+  const cached=prepared.get(route)
+  if(cached?.frame===frame)return cached
+  const keys=contactKeys(route),points=route.map(k=>position(frame,k))
+  let next=-1
+  for(let i=keys.length-1;i>=0;i--){
+    if(typeof keys[i]!=='string')continue
+    // Any intervening reference, including a repeated guide (#), breaks
+    // the free span. A finger-supported return must keep its exact shape.
+    if(next>i+1 && keys[i]==='Y'+index && keys[next]===keys[i]){
+      const loop=openBight(points.slice(i,next+1))
+      if(loop){
+        points.splice(i+1,next-i-1,...loop)
+        keys.splice(i+1,next-i-1,...loop)
+      }
+    }
+    next=i
+  }
+  const source={frame,keys,points,length:arc(points).at(-1)}
+  prepared.set(route,source)
+  return source
 }
 
 // Match common contacts in cord order, reserving both ends so that a new
@@ -70,8 +171,9 @@ function spans(a,b) {
   return result
 }
 
-// The endpoints alone determine depth. Correct foreshortening only in XY.
-function conserve(path,pins,target,junctions) {
+// Sliding at supports shares the remaining length change due to the
+// motion of the hands and axle. Repeated junctions must move together.
+function conserveNetwork(path,pins,target,junctions) {
   const len=arc(path)
   if(target-len.at(-1)<1e-7)return path
   const bend=path.map(()=>[0,0,0])
@@ -88,80 +190,175 @@ function conserve(path,pins,target,junctions) {
     const [i,j]=pair
     bend[i]=bend[j]=mix(bend[i],bend[j],.5)
   }
-  const lengthAt=gain=>{
-    let length=0
-    for(let i=1;i<path.length;i++){
-      let d2=0
-      for(let d=0;d<3;d++){
-        const delta=path[i][d]-path[i-1][d]+gain*(bend[i][d]-bend[i-1][d])
-        d2+=delta*delta
-      }
-      length+=Math.sqrt(d2)
-    }
-    return length
-  }
-  if(lengthAt(1)-len.at(-1)<1e-7){
-    // Straight spans have no bend to amplify.
+  if(lengthAt(path,bend,1)-len.at(-1)<1e-7){
+    // With no observed bend use the small-sag approximation of a hanging
+    // string. Subdivide a bare chord so it cannot buckle into a single V.
     for(let k=pins.length-1;k>0;k--){
       const i=pins[k-1],j=pins[k]
+      const a=path[i],b=path[j]
+      const width=Math.max(Math.hypot(...a.map((v,d)=>v-b[d])),target/(pins.length-1))
       if(j===i+1){
-        path.splice(j,0,mix(path[i],path[j],.5))
-        bend.splice(j,0,[0,-1,0])
-      }else for(let h=i+1;h<j;h++){
-        const w=Math.sin(Math.PI*(h-i)/(j-i))
-        bend[h]=[0,-w,0]
+        for(let h=1;h<12;h++){
+          path.splice(i+h,0,mix(a,b,h/12))
+          bend.splice(i+h,0,[0,0,0])
+        }
+        for(let h=k;h<pins.length;h++)pins[h]+=11
+        for(const pair of junctions.values()){
+          for(let h=0;h<pair.length;h++)if(pair[h]>=j)pair[h]+=11
+        }
+      }
+      const n=j===i+1?12:j-i
+      // A nearly vertical chord can fold back on itself. Separate the
+      // two legs smoothly where gravity acts parallel to the chord.
+      const lateral=1-Math.min(1,Math.abs(a[0]-b[0])/(.3*width))
+      for(let h=1;h<n;h++){
+        const u=h/n,w=4*u*(1-u)*width
+        bend[i+h]=[lateral*(2*u-1)*w,-w,0]
       }
     }
   }
+  return projectLength(path,bend,target)
+}
+
+function lengthAt(path,bend,gain) {
+  let length=0
+  for(let i=1;i<path.length;i++){
+    let d2=0
+    for(let d=0;d<3;d++){
+      const delta=path[i][d]-path[i-1][d]+gain*(bend[i][d]-bend[i-1][d])
+      d2+=delta*delta
+    }
+    length+=Math.sqrt(d2)
+  }
+  return length
+}
+
+// The endpoints and guide measurements determine depth. Correct
+// foreshortening only in XY, along a known bend mode with fixed ends.
+function projectLength(path,bend,target) {
   let low=0,high=1
-  while(high<1024&&lengthAt(high)<target)high*=2
-  for(let i=0;i<22;i++){
+  while(high<1e9&&lengthAt(path,bend,high)<target)high*=2
+  for(let i=0;i<27;i++){
     const mid=(low+high)/2
-    if(lengthAt(mid)<target)low=mid
+    if(lengthAt(path,bend,mid)<target)low=mid
     else high=mid
   }
   return path.map((p,i)=>p.map((v,d)=>v+high*bend[i][d]))
 }
 
+// Remove the projected chord in proportion to each edge's XY travel.
+// The resulting baseline is never longer than the original, even when
+// the edges change depth and the full chord is foreshortened.
+function shape(points) {
+  const s=[0]
+  for(let i=1;i<points.length;i++){
+    const [x,y]=points[i],p=points[i-1]
+    s.push(s.at(-1)+Math.hypot(x-p[0],y-p[1]))
+  }
+  return points.map(([x,y],i)=>{
+    if(!i||i===points.length-1)return [0,0]
+    const q=mix(points[0],points.at(-1),s[i]/(s.at(-1)||1))
+    return [x-q[0],y-q[1]]
+  })
+}
+
+// Transport a free loop in its rotating frame. Direct XYZ interpolation
+// collapses a loop on a fast half-turn, leaving a large deficit that can
+// pull material across an unrelated finger or axle in just one subframe.
+function transport(a,b,x) {
+  const path=a.map((p,i)=>mix(p,b[i],x))
+  if(path.length===2)return path
+  const chord=p=>Math.hypot(...p[0].map((v,i)=>v-p.at(-1)[i]))
+  const s=arc(a),t=arc(b)
+  const slackA=s.at(-1)-chord(a),slackB=t.at(-1)-chord(b)
+  // Choose the strength once for the whole interval. Small losses
+  // (<2% of the span) can slide, above 10% preserve the local slack.
+  // Using the current time here would switch modes while scrubbing.
+  const total=s.at(-1)+t.at(-1)
+  if(!total)return path
+  const mid=a.map((p,i)=>mix(p,b[i],.5))
+  const loss=(slackA+slackB-2*(arc(mid).at(-1)-chord(mid)))/total
+  if(loss<=.02)return path
+  const local=Math.min(1,(loss-.02)/.08)
+  const p=shape(a),q=shape(b)
+  let dot=0,cross=0,energy=0
+  for(let i=1;i<a.length-1;i++){
+    // Weighted planar Procrustes fit. Close knots from a remesh must
+    // not count as many independent votes for the direction of a turn.
+    const w=s[i+1]-s[i-1]+t[i+1]-t[i-1]
+    dot+=w*(p[i][0]*q[i][0]+p[i][1]*q[i][1])
+    cross+=w*(p[i][0]*q[i][1]-p[i][1]*q[i][0])
+    energy+=w*(Math.hypot(...p[i])**2+Math.hypot(...q[i])**2)
+  }
+  if(energy<1e-9*total)return path
+  const target=(1-x)*slackA+x*slackB+chord(path)
+  const current=arc(path).at(-1)
+  let rotation=Math.atan2(cross,dot)
+  if(dot<0 && Math.abs(cross)<1e-10*energy){
+    // An exact half turn has two equally good directions. Prefer the
+    // lower arc and make the tie break antisymmetric under time reversal.
+    const i=p.findIndex(([u,v],k)=>u!==q[k][0]||v!==q[k][1])
+    rotation=Math.sign(q[i][0]-p[i][0]||q[i][1]-p[i][1])*Math.PI
+  }
+  const angle=rotation*local
+  const ca=(1-x)*Math.cos(x*angle),sa=(1-x)*Math.sin(x*angle)
+  const cb=x*Math.cos((x-1)*angle),sb=x*Math.sin((x-1)*angle)
+  const bend=p.map(([u,v],i)=>{
+    const [r,h]=q[i]
+    path[i][0]-=u*(1-x)+r*x
+    path[i][1]-=v*(1-x)+h*x
+    return [ca*u-sa*v+cb*r-sb*h,sa*u+ca*v+sb*r+cb*h,0]
+  })
+  return projectLength(path,bend,current+Math.max(0,target-current)*local)
+}
+
+// A measured guide may become a named contact. Otherwise, when the
+// mesh changes, take the union of normalized arc coordinates so neither
+// end of the time interval loses even a short corner or loop.
+function correspond(a,b) {
+  if(a.length===b.length)return [a,b]
+  const s=distances(a),t=distances(b)
+  const knots=[0]
+  // Avoid zero-length edges when the same corner differs by roundoff.
+  for(const r of [...s,...t].sort((a,b)=>a-b)){
+    if(r-knots.at(-1)>1e-10 && r<1-1e-10)knots.push(r)
+  }
+  knots.push(1)
+  return [knots.map(r=>at(a,s,r)),knots.map(r=>at(b,t,r))]
+}
+
 export function sampleCord(from,to,index,x) {
-  const a=from.strings[index], b=to.strings[index]
-  const p=a.map(k=>position(from,k)), q=b.map(k=>position(to,k))
-  if(x<=0)return p
-  if(x>=1)return q
+  const {points:p,keys,length:before}=sourceCord(from,index)
+  if(x<=0)return p.slice()
+  const {points:q,keys:nextKeys,length:after}=sourceCord(to,index)
+  if(x>=1)return q.slice()
   const path=[mix(p[0],q[0],x)]
-  const keys=contactKeys(a)
-  const nextKeys=contactKeys(b)
   const contacts=spans(keys,nextKeys)
   const junctions=new Map()
   const pins=[0]
+  const constrained=to.phase?.[index] || Math.abs(before-after)<.0001
+  const branch=k=>typeof k==='string'&&k.startsWith('#')
+  const network=keys.some(branch)||nextKeys.some(branch)
   for(let k=1;k<contacts.length;k++){
     const [i,j]=contacts[k-1], [endA,endB]=contacts[k]
-    if(endA-i===endB-j){
-      // This also handles a measured guide becoming a named contact.
-      for(let h=1;h<=endA-i;h++)path.push(mix(p[i+h],q[j+h],x))
-      // A pair of guides closing on a common branch beside the axle
-      // must approach from their own sides. Length compensation on the
-      // two independent chords can otherwise push them past one another.
-      if(endA-i>1 && keys[endA]==='Y0' &&
-         (String(nextKeys[endB-1]).startsWith('#') || String(keys[endA-1]).startsWith('#'))){
-        pins.push(path.length-2)
-      }
-    }else{
-      const u=p.slice(i,endA+1),v=q.slice(j,endB+1)
-      const s=distances(u),t=distances(v)
-      // Keep every corner at both ends of the time interval, including
-      // small loops. A uniform sampling grid would cut off sharp bends.
-      const knots=[...new Set([...s,...t,1])].sort((a,b)=>a-b)
-      for(const r of knots)if(r>0)path.push(mix(at(u,s,r),at(v,t,r),x))
+    const [a,b]=correspond(p.slice(i,endA+1),q.slice(j,endB+1))
+    const span=constrained&&!network ? transport(a,b,x) : a.map((p,h)=>mix(p,b[h],x))
+    path.push(...span.slice(1))
+    // The two guides closing on a shared branch beside the axle must
+    // approach from their own sides, without independent corrections.
+    if(endA-i===endB-j && endA-i>1 && keys[endA]==='Y0' &&
+       (branch(nextKeys[endB-1]) || branch(keys[endA-1]))){
+      pins.push(path.length-2)
     }
     const key=keys[endA]
-    if(typeof key==='string' && key.startsWith('#')){
+    if(branch(key)){
       if(!junctions.has(key))junctions.set(key,[])
       junctions.get(key).push(path.length-1)
     }else pins.push(path.length-1)
   }
-  const before=arc(p).at(-1),after=arc(q).at(-1)
-  const phase=to.phase?.[index]
-  return phase || Math.abs(before-after)<.0001 ? conserve(path,pins,before+(after-before)*x,junctions) : path
+  if(!constrained)return path
+  const curve=conserveNetwork(path,pins,before+(after-before)*x,junctions)
+  for(const pair of junctions.values())pins.push(...pair)
+  return avoidDigits(curve,pins,from,to,index,x,p,q)
 }
 

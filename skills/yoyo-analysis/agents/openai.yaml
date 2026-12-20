@@ -1,3 +1,3 @@
 interface:
   display_name: "悠悠球招式分析"
-  short_description: "拆解悠悠球视频，复核手指与绳路并生成可回放的 yoyo/1 动作数据"
+  short_description: "逐帧分析悠悠球视频，固定球轴、复核十指绳路并生成 yoyo/1 三维回放"

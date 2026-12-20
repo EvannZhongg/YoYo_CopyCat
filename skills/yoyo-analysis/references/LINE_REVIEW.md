@@ -22,7 +22,9 @@
 - `observations` 必须与 `ball` 和采样帧数一致，每项有从零连续递增的 `frame`、`status` 和 `lines`。每条线为至少两个 `[x,y]` 点，断线分开记录。空白模板中的 `pending` 必须逐帧处理完。模板仅提供观测部分，完整标定还需要组别、出球手、尺度、逐帧球心、手位、深度、绳长、路线与步骤，见项目 README 和样片标定。
 - `visible` 表示可按全部可见边进行双向验收，附加正数 `limit` 和 `masks`。遮挡圆为 `[x,y,半径]`，只在检查回放多余线段时排除已观察到的遮挡。按画面清晰度确定误差并固定。球心用于对齐，球心本身另行核对。
 - `partial` 只记录能看清的部分，至少一条折线。`uncertain` 用于分支归属存疑或模糊的片段，仍可记录能辨认的部分。`not_visible` 用于确定不可见的帧，清空折线。仅对有折线的帧计算画面偏差，未完整标注时不判定通过。
+- `fingerPoses` 可指定未挂绳手指的局部姿态。每项记录 `digit`（如 LThumb）、`evidence` 和 `keys`。每行用帧号及相对腕点的四个三维坐标表示指根至指尖，单位毫米。先看手指在相邻曝光的屈伸，再复核骨长、球手间距和绳指间距。不能用它移动已挂绳的关节。
 - `routes` 按同一根绳的材料顺序描述。每个实际支撑引用或导向点出现几次就写几次。实测折点在 `guides` 中填写 `[帧号,x,y]`。重复使用同一名称会让两次经过共享一个三维点。仅在画面交叉处不要共用名称。
+- 1A 末段从轴到指再回轴时，可用 `fingerReturns` 记录起止帧 `start`、`end`（含端点）、关节 `joint`、出槽侧 `side`（沿轴向与径向叉积取 1，反向取 −1）和画面依据 `evidence`。绳路以 `Y0 R8 Y0` 等实际支点收尾，接近和离开时用 `~R8` 过渡。先为两股预留绳长，复核槽口至指侧的分离和指尖折返。不可与实测描线或绕臂区间重叠。缺少指位证据时保留自由绳圈。
 - `traced` 每项为 `[起帧,止帧,导向点最大位移像素]`。这段按实测折线拟合，端点固定，按投影距离插值深度。不要混入自动曲线、绕臂自动导向或释放标记。标定越界先复查测量与漏边。视角、实际绳长和绕轴关系都可能有误差。
 - `paired` 每项为 `[起帧,止帧]`。范围内各帧须有相同顺序和方向的可见折线、相同采样点数和对应的遮挡圆。换层或遮挡突变时中断配对。
 
@@ -36,14 +38,14 @@
 $python = ".\.venv\Scripts\python.exe"
 & $python yoyo.py analyze $video -d 1A --hand R -o motion.json
 & $python yoyo.py validate motion.json
-& $python review.py $video motion.json --report line-review.json --at 1.04 2.95 3.05 4.22 4.27 4.3 4.36 -o projection.mp4
+& $python review.py $video motion.json --substeps 32 --report line-review.json --at 1.04 2.95 3.05 4.22 4.27 4.3 4.36 -o projection.mp4
 ```
 
 1. `reviewQueue` 按回投路径上连续缺乏亮线支持的像素长度降序排列。深色绳、运动模糊、反光、背景文字、手和前臂遮挡会影响结果。逐段看图确认，不能直接推断接触或自动删线。
 2. `observations[].edges` 给出每条原片折线到回投的最大距离，`extra` 给出遮挡外回投到可见线的最大距离。按不超过 1 像素步距采样。`meanWorstEdgePx` 为有标线的帧各自取最大单向偏差后再平均。检查 `failed` 为空及 `checked` 的双向检查范围。单独校验协议无法发现漏边。
 3. `player` 使用播放器的 sampleCord 获取真实帧间曲线。配对观测之间的参考线为线性插值。未配对处 `passed` 为 null，需对照相邻原片。检查指定时刻、事件前后和过渡中点。涉及程序改动时运行 npm test。
-4. `fingerReview` 列出原帧上未挂绳指骨与绳段距离小于 8 毫米的帧。每个帧间隔另查 7 个等分内点，`subframes.fingerReview` 记录帧号对及各指最近距离（毫米）。排除任一端明确挂绳的手指，交接指由 Agent 核对接触顺序。该阈值用于简化碰撞体，不代表渲染线宽或真实指围。
+4. 先看 `fingerTimeline.digits`（每指的起止帧均含端点）及 `events`（拾取和释放）。`observations[].fingers.contacts` 逐次记录关节、绳序、节点和材料弧长。按 8 毫米阈值把未挂指近距列入 `fingerReview`，把挂绳指与其余绳段的近距列入 `otherStrandReview`。仅对自身挂点略过局部入线、出线。帧间同名字段位于 `subframes`，按相邻帧记录，接触增减另列 `subframes.transitionReview`。阈值针对简化碰撞体，近距不能证明真实接触。默认每个间隔查 7 个内点，`--substeps 32` 查 31 个，标出仍有穿插风险的位置。
 5. 绕臂时核对从系绳手到肘部再到接绳手的整条路径。对照前后帧确认应走的臂侧，必要时用 `armSide` 记录，避免相邻帧从肢体两侧离开。查看 `observations[].armClearanceMm`、`subframes.minArmClearanceMm` 和指定秒数的 `player[].armClearanceMm`。负值表示绳段穿过手臂碰撞体，不能仅检查折点或球心。高速换层与用户指定时刻另做密集采样，区分模型净间距和原片可辨认的线位证据。
 6. 标定版 1A 在搭轴前后分别追踪入槽绳股和球后松绳。遮挡时结合相邻帧，用 `guideDepthMm` 记录引导点相对球心的相机 Z 偏移（毫米），注明推断。按 `models/manifest.json` 中 `cordDiameterMm` 的一半计算绳半径。`Y0` 是轴心引用，检查实际绘制的 `surfaceCord`，包括折点之间的整段。核对 `ballSurface.failedSeconds`、指定时刻的 `player[].shellClearanceMm` 和 `bearingClearanceMm`。球壳按保守包络留余量，轴承允许相切。出现负间距时逐毫秒复查邻近插值，并回看原片确认接触顺序。
 7. 以入三角为例，逐帧追踪系绳手引线、外翻松圈、另一只手的两处出线和球侧短边。第 126、127 帧是重复画面，按同一轮廓配对。第 128 帧保留两个独立引导点，第 129 帧才共享折点。逐毫秒检查绳股间距和绕轴方向，保留本次搭轴的起始帧，避免分段抽检丢失转角。仅看球壳间距无法识别从轴承一侧瞬移到另一侧的错误。
-8. 最终分别报告协议、画面投影、物理约束及遮挡推断。投影误差只衡量对已有标注的拟合，不能作为独立测试精度。
+8. 检查 `axle.plan` 与实际帧方向的差异。固定轴应满足 `fixed=true`、`maxStepDegrees=0`，`mismatchedFrames` 为空。允许转向的片段逐项核对起止帧和依据。看 `ballSurface.maxAbsDrawnLengthDeltaMm` 及 `worstDeltaAt` 定位绕壳后实际绘制长度与协议中心线差别最大的时刻。最终分别报告协议、画面投影、物理约束及遮挡推断。投影误差只衡量对已有标注的拟合，不能作为独立测试精度。

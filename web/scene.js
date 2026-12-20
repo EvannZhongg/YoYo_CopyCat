@@ -1,16 +1,17 @@
 import * as T from 'three'
 import {axleRadius,bearingAngles,bearingAt,cordRadius,surfaceCord} from './groove.js'
-import {sampleCord} from './cord.js'
+import {sampleCord,fingerContacts} from './cord.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
 
 const vec = p => new T.Vector3(...p)
 const up = vec([0,1,0])
+const lateral = vec([1,0,0])
 const white = material(0xc5d0e1), joint = material(0x455268,.43), rim = material(0x9aaec9,.54)
 const blue = material(0x1753f6,.52,.23), black = material(0x202c42,.3)
 const porcelain = material(0xe6ebf3,.09,.45)
 const orange = new T.MeshBasicMaterial({color:0xff6415})
-const sphere = new T.SphereGeometry(1,32,20), cylinder = new T.CylinderGeometry(1,1,1,14)
+const sphere = new T.SphereGeometry(1,24,16), cylinder = new T.CylinderGeometry(1,1,1,14)
 function material(color,metalness=.13,roughness=.38) {
   return new T.MeshStandardMaterial({color,metalness,roughness})
 }
@@ -25,8 +26,8 @@ function oval(group,mat,scale,pos=[0,0,0]) {
   m.scale.set(...scale); m.position.set(...pos)
   return m
 }
-function turn(points) {
-  return new T.LatheGeometry(points.map(p=>new T.Vector2(...p)),64)
+function turn(points,segments=48) {
+  return new T.LatheGeometry(points.map(p=>new T.Vector2(...p)),segments)
 }
 function between(m,a,b,r) {
   const d=b.clone().sub(a)
@@ -41,6 +42,91 @@ function ring(group,radius,tube,y,mat) {
   return m
 }
 
+// A single palm spans the metacarpals. The thumb saddle sits on its
+// radial edge, and the visible phalanges taper from knuckle to fingertip.
+const palmShell=turn([[0,-.014],[.021,-.011],[.031,.001],[.037,.024],
+  [.043,.052],[.044,.068],[.041,.077],[.033,.084],[.013,.09],[0,.092]])
+const phalanx=turn([[0,-.46],[.78,-.46],[.98,-.39],[1,-.29],[.95,.08],
+  [.91,.34],[.79,.44],[0,.45]],16)
+function makeHand(root,i) {
+  const wrist=oval(root,joint,[.03,.029,.029])
+  const palm=mesh(root,palmShell,white)
+  const thumb=oval(root,white,[.019,.032,.015])
+  const bands=[mesh(root,cylinder,rim),mesh(root,cylinder,blue)]
+  const digits=[]
+  for(let j=1;j<21;j++){
+    const base=j%4===1, tip=j%4===0
+    const radius=(j<5?.011:j>16?.008:.0095)*(tip?.90:1)
+    const metal=tip||base?porcelain:rim
+    const knuckle=oval(root,metal,[radius,radius,radius])
+    const ref=(i?'R':'L')+j
+    const bone=base?null:mesh(root,phalanx,porcelain)
+    digits.push((h,pins)=>{
+      knuckle.material=pins?.has(ref)?orange:metal
+      knuckle.position.copy(h[j])
+      if(bone)between(bone,h[j-1],h[j],radius)
+    })
+  }
+  return (h,body,pins)=>{
+    wrist.position.copy(h[0])
+    const forward=h[9].clone().lerp(h[13],.5).sub(h[0]).normalize()
+    const spread=h[5].clone().sub(h[17])
+    const normal=spread.clone().cross(forward).normalize()
+    if(normal.lengthSq()>0){
+      palm.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(
+        forward.clone().cross(normal),forward,normal))
+    }
+    palm.position.copy(h[0])
+    palm.scale.set(T.MathUtils.clamp(spread.length()/.064,.94,1.15),1,.46)
+    const pad=h[1].clone().lerp(h[2],.32)
+    between(thumb,h[0],pad,.018)
+    thumb.scale.y*=.65
+    const a=body[7+i].clone().lerp(h[0],.84),b=a.clone().lerp(h[0],.36)
+    between(bands[0],a,b,.032)
+    between(bands[1],a,a.clone().lerp(b,.4),.033)
+    digits.forEach(update=>update(h,pins))
+  }
+}
+
+// Render a chain of capsules at the solver's exact nodes. Round joins
+// close gaps at sharp bends without cutting a corner through a finger.
+function makeCord(group) {
+  const cap=new T.SphereGeometry(cordRadius,12,8)
+  const transform=new T.Object3D(),center=new T.Matrix4()
+  let links,joints,capacity=0
+  return paths=>{
+    const count=paths.reduce((sum,p)=>sum+p.length,0)
+    if(count>capacity){
+      for(const old of group.children.slice()){
+        group.remove(old)
+        old.dispose()
+      }
+      capacity=Math.max(count*2,128)
+      links=new T.InstancedMesh(cylinder,orange,capacity)
+      joints=new T.InstancedMesh(cap,orange,capacity)
+      for(const mesh of [links,joints]){
+        mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        mesh.frustumCulled=false
+        mesh.castShadow=true
+        group.add(mesh)
+      }
+    }
+    let n=0,m=0
+    for(const path of paths){
+      for(let i=1;i<path.length;i++){
+        if(path[i].distanceToSquared(path[i-1])<1e-16)continue
+        between(transform,path[i-1],path[i],cordRadius)
+        transform.updateMatrix()
+        links.setMatrixAt(n++,transform.matrix)
+        if(i+1<path.length)joints.setMatrixAt(m++,center.makeTranslation(path[i]))
+      }
+    }
+    links.count=n
+    joints.count=m
+    links.instanceMatrix.needsUpdate=joints.instanceMatrix.needsUpdate=true
+  }
+}
+
 function figure(scene) {
   const root=new T.Group(), chest=new T.Group(), head=new T.Group()
   root.add(chest,head); scene.add(root)
@@ -49,8 +135,8 @@ function figure(scene) {
     [.139,.035],[.082,.058],[.065,.059],[0,.053]]),white)
   shell.scale.z=.595
   oval(chest,joint,[.138,.084,.089],[0,-.408,0])
-  oval(chest,white,[.164,.119,.107],[0,-.493,0])
-  oval(chest,joint,[.072,.107,.063],[0,.079,0])
+  const pelvis=oval(root,white,[.164,.119,.107])
+  const neck=mesh(root,sphere,joint)
   ring(chest,.076,.004,.055,rim).scale.y=.84
   mesh(head,turn([[0,-.117],[.037,-.113],[.06,-.094],[.076,-.056],[.087,-.011],
     [.088,.024],[.085,.052],[.077,.075],[.064,.092],[.046,.104],[.025,.111],[0,.114]]),porcelain).scale.z=1.15
@@ -82,62 +168,65 @@ function figure(scene) {
   }
   const hands=[]
   for(let i=0;i<2;i++) {
-    const shoulder=oval(root,porcelain,[.079,.079,.079])
-    const cap=oval(root,rim,[.012,.043,.043])
-    const inset=oval(root,white,[.012,.035,.035])
-    segments.push(body=>{
+    const sign=i?-1:1
+    const shoulder=new T.Group()
+    root.add(shoulder)
+    oval(shoulder,porcelain,[.079,.079,.079])
+    oval(shoulder,rim,[.012,.043,.043],[sign*.07,0,0])
+    oval(shoulder,white,[.012,.035,.035],[sign*.074,0,0])
+    const clavicle=mesh(root,sphere,white)
+    segments.push((body,across)=>{
       shoulder.position.copy(body[5+i])
-      cap.position.copy(shoulder.position); cap.position.x+=i?-.07:.07
-      inset.position.copy(cap.position); inset.position.x+=i?-.004:.004
+      shoulder.quaternion.setFromUnitVectors(lateral,across)
+      const collar=vec([sign*.052,.019,0]).applyQuaternion(chest.quaternion).add(chest.position)
+      between(clavicle,collar,shoulder.position,.043)
+      clavicle.scale.y*=.63
     })
     limb(5+i,7+i,.061,.045)
     limb(7+i,9+i,.052,.031,porcelain)
     limb(11+i,13+i,.082,.057)
     limb(13+i,15+i,.06,.039)
     const shoe=oval(root,joint,[.056,.053,.125])
-    segments.push(body=>{shoe.position.copy(body[15+i]);shoe.position.z+=.054})
-    const wrist=oval(root,joint,[.031,.031,.031])
-    const palm=oval(root,white,[.041,.061,.023])
-    const bands=[mesh(root,cylinder,rim),mesh(root,cylinder,blue)]
-    const digits=[]
-    for(let j=1;j<21;j++){
-      const base=j%4===1
-      const radius=base?.012:(j<5?.011:j>16?.008:.0095)
-      const knuckle=oval(root,j%4===0?porcelain:rim,[radius*.98,radius*.98,radius*.98])
-      const bone=mesh(root,cylinder,porcelain)
-      digits.push(h=>{
-        knuckle.position.copy(h[j])
-        const a=h[base?0:j-1],b=h[j]
-        between(bone,a,b,radius)
-        bone.scale.y*=base?1:.88
-      })
-    }
-    hands.push((h,body)=>{
-      wrist.position.copy(h[0])
-      const forward=h[9].clone().sub(h[0]).normalize()
-      const z=h[5].clone().sub(h[17]).cross(forward).normalize()
-      palm.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(forward.clone().cross(z),forward,z))
-      palm.position.lerpVectors(h[0],h[9],.52)
-      const a=body[7+i].clone().lerp(h[0],.84),b=a.clone().lerp(h[0],.36)
-      between(bands[0],a,b,.032);between(bands[1],a,a.clone().lerp(b,.4),.033)
-      digits.forEach(update=>update(h))
+    segments.push(body=>{
+      shoe.quaternion.copy(pelvis.quaternion)
+      shoe.rotateY(sign*.12)
+      shoe.position.set(0,0,.054).applyQuaternion(shoe.quaternion).add(body[15+i])
     })
+    hands.push(makeHand(root,i))
   }
-  return {root,pose({body,L,R,balls}){
+  return {root,pose({body,L,R},pins){
     chest.position.lerpVectors(body[5],body[6],.5)
     const across=body[5].clone().sub(body[6]).normalize()
-    const torsoUp=chest.position.clone().sub(body[11].clone().lerp(body[12],.5))
+    pelvis.position.lerpVectors(body[11],body[12],.5)
+    pelvis.quaternion.setFromUnitVectors(lateral,body[11].clone().sub(body[12]).normalize())
+    // Independent shoulder elevation should not rotate the pelvis off the legs.
+    const torsoUp=chest.position.clone().sub(pelvis.position).normalize()
     const front=across.clone().cross(torsoUp).normalize()
     if(front.lengthSq()>0){
       chest.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(
-        across,front.clone().cross(across),front))
+        torsoUp.clone().cross(front),torsoUp,front))
     }
-    head.position.copy(chest.position).add(vec([0,.173,.025]).applyQuaternion(chest.quaternion))
-    const tilt=body[0].clone().sub(chest.position)
-    head.rotation.set(.27+T.MathUtils.clamp(-tilt.y+.12,-.1,.21),
-      T.MathUtils.clamp(tilt.x*3+balls[0].x*.32,-.8,.8),chest.rotation.z*.5)
-    segments.forEach(update=>update(body))
-    hands[0](L,body);hands[1](R,body)
+    head.position.lerpVectors(body[3],body[4],.5)
+    const headX=body[3].clone().sub(body[4]).normalize()
+    // The fitted eyes are 6 mm above the ears, the nose 28 mm below.
+    // Their weighted mean gives the head's forward axis without ball tracking.
+    const gaze=body[1].clone().lerp(body[2],.5).lerp(body[0],6/34).sub(head.position)
+    const headUp=gaze.clone().cross(headX)
+    if(headUp.lengthSq()>.001){
+      headUp.normalize()
+      head.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(
+        headX,headUp,headX.clone().cross(headUp)))
+    }else{
+      // The teaching demo has no tracked facial landmarks.
+      head.position.copy(chest.position).add(vec([0,.173,.025]).applyQuaternion(chest.quaternion))
+      head.quaternion.copy(chest.quaternion)
+      head.rotateX(.27)
+    }
+    between(neck,chest.position,head.position,.069)
+    neck.scale.y*=.64
+    neck.scale.z*=.9
+    segments.forEach(update=>update(body,across))
+    hands[0](L,body,pins);hands[1](R,body,pins)
   }}
 }
 
@@ -167,7 +256,8 @@ export function studio(container,models){
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(32,1,.01,32)
   const renderer=new T.WebGLRenderer({antialias:true,alpha:true})
   container.prepend(renderer.domElement)
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2))
+  const pixelRatio=Math.min(window.devicePixelRatio,2)
+  renderer.setPixelRatio(pixelRatio)
   renderer.shadowMap.enabled=true
   renderer.shadowMap.type=T.PCFShadowMap
   const env=new RoomEnvironment(), gen=new T.PMREMGenerator(renderer)
@@ -176,7 +266,7 @@ export function studio(container,models){
   env.dispose();gen.dispose()
   const key=new T.DirectionalLight(0xfffaff,1.62)
   key.position.set(1.8,3,1.55)
-  key.castShadow=true;key.shadow.mapSize.set(2048,2048)
+  key.castShadow=true;key.shadow.mapSize.set(1024,1024)
   Object.assign(key.shadow.camera,{left:-1,right:1,bottom:-1.1,top:1.1,near:.1,far:8})
   key.shadow.normalBias=.0015;key.shadow.bias=-.00015;key.shadow.radius=3
   const back=new T.DirectionalLight(0xcce4ff,1.62)
@@ -193,6 +283,7 @@ export function studio(container,models){
   rig.root.visible=false
   const balls=new T.Group(), cords=new T.Group(), trails=new T.Group()
   scene.add(balls,cords,trails)
+  const drawCord=makeCord(cords)
   const weight=oval(scene,blue,[.016,.016,.016])
   weight.visible=false
   const pool={}
@@ -262,7 +353,8 @@ export function studio(container,models){
   new ResizeObserver(resize).observe(container)
   resize();view()
   const trailMats=Array.from({length:32},(_,i)=>new T.MeshBasicMaterial({color:0x2565ff,transparent:true,opacity:(32-i)*.031}))
-  let turns
+  let turns,contacts
+  const fingers=container.querySelector('#fingerState')
   function sample(t){
     const frames=clip.frames
     let lo=0,hi=frames.length
@@ -291,38 +383,32 @@ export function studio(container,models){
         const points=f.strings[j]
         let length=0
         for(let i=1;i<points.length;i++)length+=points[i].distanceTo(points[i-1])
-        return names[tag]+' '+Math.round(length*100)+' cm'
+        return names[tag]+' '+Math.round(length*1000)/10+' cm'
       }).join(' / ')||''
       if(label.textContent!==state)label.textContent=state
     }
     current=f
-    rig.root.visible=settings.rig;rig.pose(f)
+    const active=settings.cord ? contacts[idx] : null
+    if(fingers && fingers.textContent!==(active?.text||''))fingers.textContent=active?.text||''
+    rig.root.visible=settings.rig;rig.pose(f,active?.pins)
     grid.visible=settings.grid
     weight.visible=!!f.weight
     if(f.weight)weight.position.copy(f.weight)
     f.balls.forEach((p,i)=>{
       const obj=balls.children[i]
       obj.position.copy(p)
-      const axis=f.axes?.[i]||vec(clip.division==='2A'?[1,0,0]:[.08,0,1])
-      obj.quaternion.setFromUnitVectors(up,axis.normalize())
+      obj.quaternion.setFromUnitVectors(up,f.axes[i].normalize())
     })
-    let n=0
     cords.visible=settings.cord
-    for(const route of f.strings){
+    if(settings.cord)drawCord(f.strings.map(route=>{
       // Retain protocol lengths for the HUD. Apply the bearing radius
       // only to the display geometry after interpolation.
-      const path=clip.division==='1A' && f.axes
+      return clip.division==='1A'
         ? surfaceCord(route.map(p=>p.toArray()),f.balls[0].toArray(),f.axes[0].toArray(),
-            models.profiles[models.divisions[clip.division].profile],f.turn).map(vec)
+            models.profiles[models.divisions[clip.division].profile],f.turn,
+            {body:f.body.map(v=>v.toArray()),L:f.L.map(v=>v.toArray()),R:f.R.map(v=>v.toArray())}).map(vec)
         : route
-      for(let i=1;i<path.length;i++){
-        if(path[i].distanceToSquared(path[i-1])<1e-16)continue
-        const part=cords.children[n++]||mesh(cords,cylinder,orange)
-        part.visible=true
-        between(part,path[i-1],path[i],cordRadius)
-      }
-    }
-    for(;n<cords.children.length;n++)cords.children[n].visible=false
+    }))
     trails.visible=settings.trail
     let used=0
     if(settings.trail){
@@ -345,12 +431,22 @@ export function studio(container,models){
     draw()
   }
   return {settings,show,view,
+    reduceLoad(active){
+      // If frame delivery falls behind, trade shadow resolution for
+      // motion. Restore the detailed frame immediately when paused.
+      const ratio=active?Math.min(pixelRatio,.8):pixelRatio
+      if(renderer.getPixelRatio()===ratio && key.castShadow===!active)return
+      key.castShadow=!active
+      renderer.setPixelRatio(ratio)
+      if(!active)draw()
+    },
     zoom(n){
       camera.position.sub(controls.target).multiplyScalar(n).add(controls.target)
       controls.update()
     },
     load(data,t){
       clip=data
+      contacts=data.frames.map(f=>fingerContacts(f.strings))
       turns=data.division==='1A' ? bearingAngles(data.frames) : []
       const {profile,count}=models.divisions[clip.division]
       balls.clear()

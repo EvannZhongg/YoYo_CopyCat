@@ -2,6 +2,7 @@
 // surface and follows the open side of the flared gap between the two halves.
 import manifest from '../models/manifest.json' with { type: 'json' }
 import {position} from './cord.js'
+import {fitSurfaceLength} from './contact.js'
 
 export const cordRadius=manifest.cordDiameterMm/2000
 export const axleRadius=.004
@@ -19,7 +20,7 @@ export function bearingAngles(frames){
   let prior=null
   return frames.map(f=>{
     const route=f.strings[0], j=route.indexOf('Y0')
-    if(!f.axes || j<1 || route.indexOf('Y0',j+1)!==route.length-1){
+    if(j<1 || route.indexOf('Y0',j+1)!==route.length-1){
       prior=null
       return null
     }
@@ -34,12 +35,14 @@ export function bearingAngles(frames){
 
 export function bearingAt(angles,i,u){
   const a=angles[i],b=angles[i+1]
+  if(u>=1 && i+1<angles.length)return b
   return a==null || b==null ? a : a+(b-a)*u
 }
 
 // Conservative meridian for the 1A butterfly. The straight cone lies
 // inside the open gap, with margins for cord thickness and chord error.
-export function surfaceCord(path,center,axis,spec,turn=null) {
+export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
+  const source=path
   const radius=spec.diameter/2000, half=spec.width/2000, gap=spec.gap/2000
   const hub=axleRadius+cordRadius+.00022
   const rim=radius+cordRadius+.0004, cap=half+.0011+cordRadius+.0004
@@ -60,9 +63,19 @@ export function surfaceCord(path,center,axis,spec,turn=null) {
       tailZ=Math.min(slot,cordRadius+.00012)*w*w*(3-2*w)
       if(tailZ>0){
         path=path.slice()
-        for(const i of [j-1,j,path.length-2,path.length-1]){
-          const dz=i<=j ? -tailZ : tailZ
-          path[i]=path[i].map((v,k)=>v+n[k]*dz)
+        // Route both visits through separate lanes at the throat. If the
+        // guide is steep, projecting each visit independently to the
+        // nearer cup would collapse their offset exactly at this point.
+        for(const i of [path.length-1,j]){
+          const dz=i===j ? -tailZ : tailZ
+          const guide=polar(path[i-1])
+          for(const h of [i-1,i])path[h]=path[h].map((v,k)=>v+n[k]*dz)
+          if(guide.r>start){
+            // Leave clearance for the transition onto the bearing as well.
+            const slack=Math.max(0,slot-2*tailZ)
+            const z=Math.max(-slack,Math.min(slack,guide.z*start/guide.r))
+            path.splice(i,0,center.map((c,k)=>c+guide.dir[k]*start+n[k]*(z+dz)))
+          }
         }
       }
     }
@@ -73,6 +86,13 @@ export function surfaceCord(path,center,axis,spec,turn=null) {
     const clear=Math.abs(z)>=cap || r>=rim ||
       (r>=hub && Math.abs(z)<=slot+Math.max(0,r-start)*flare)
     return {p,r,z,dir:r>1e-10 ? offset.map(a=>a/r) : null,clear}
+  }
+  // An axial approach has no radial direction. Pick a deterministic
+  // perpendicular so even a perfectly end-on strand goes around the rim.
+  function perpendicular(){
+    const v=cross(n,Math.abs(n[1])<.9 ? [0,1,0] : [1,0,0])
+    const length=Math.hypot(...v)
+    return v.map(x=>x/length)
   }
   const out=[]
   function wrap(a,b,reference=null) {
@@ -87,8 +107,7 @@ export function surfaceCord(path,center,axis,spec,turn=null) {
       stops.push({r:Math.abs(z)===slot ? start : rim,z})
     }
     stops.push(b)
-    const dir=a.dir||b.dir
-    if(!dir)return
+    const dir=a.dir||b.dir||perpendicular()
     const lateral=cross(n,dir)
     const angle=b.dir ? unwrap(Math.atan2(dot(b.dir,lateral),dot(b.dir,dir)),reference) : 0
     const s=[0]
@@ -107,6 +126,26 @@ export function surfaceCord(path,center,axis,spec,turn=null) {
         out.push(center.map((c,k)=>c+n[k]*z+r*(dir[k]*Math.cos(theta)+lateral[k]*Math.sin(theta))))
       }
     }
+  }
+  let tailSeat=tailZ
+  function mount(a,b) {
+    // The signed turn belongs to the bearing. When one or both strands
+    // hit the shells first, lead them radially through the gap before
+    // turning. Spreading that turn over the shell would make a large loop
+    // and lose the mount as soon as the exit strand cleared the shell.
+    // A continued turn beyond 360 degrees must not trace the same circle
+    // twice. Ease in one cord diameter of pitch per revolution before the
+    // returning strand reaches the incoming one, bounded by the axial gap.
+    const turns=turn==null ? 0 : Math.abs(turn)/tau
+    const lift=Math.max(0,Math.min(1,(turns-.8)/.15))
+    const lane=slot-.00004
+    tailSeat=tailZ+(lane-tailZ)*lift
+    const rise=Math.min(2*lane,turns*(2*cordRadius+.00008))*lift
+    const entry={r:hub,z:-tailSeat,dir:a.dir||b.dir}
+    const exit={r:hub,z:rise-tailSeat,dir:b.dir||a.dir}
+    wrap(a,entry)
+    wrap(entry,exit,turn)
+    wrap(exit,b)
   }
   let last=polar(path[0]),inside=!last.clear,atAxle=false
   if(last.clear)out.push(last.p)
@@ -128,8 +167,9 @@ export function surfaceCord(path,center,axis,spec,turn=null) {
         inside=true
       }else{
         if(inside){
-          if(last.clear)wrap(last,point,atAxle ? turn : null)
-          else out.push(point.p)
+          if(!last.clear)out.push(point.p)
+          else if(atAxle)mount(last,point)
+          else wrap(last,point)
           atAxle=false
         }else if(j===steps)out.push(point.p)
         inside=false
@@ -137,13 +177,14 @@ export function surfaceCord(path,center,axis,spec,turn=null) {
       }
     }
   }
-  if(inside && last.clear && last.dir){
-    wrap(last,{r:hub,z:tailZ,dir:last.dir})
+  if(inside && last.clear){
+    const dir=last.dir||perpendicular()
+    wrap(last,{r:hub,z:tailSeat,dir})
     // The terminal segment ends tangent to the bearing. Its centreline
     // stops one cord radius from the metal rather than at the axle centre.
     const touch=axleRadius+cordRadius
-    const angle=Math.acos(touch/hub), lateral=cross(n,last.dir)
-    out.push(center.map((c,k)=>c+n[k]*tailZ+touch*(last.dir[k]*Math.cos(angle)+lateral[k]*Math.sin(angle))))
+    const angle=Math.acos(touch/hub), lateral=cross(n,dir)
+    out.push(center.map((c,k)=>c+n[k]*tailSeat+touch*(dir[k]*Math.cos(angle)+lateral[k]*Math.sin(angle))))
   }
-  return out
+  return fitSurfaceLength(out,source,pose,center)
 }

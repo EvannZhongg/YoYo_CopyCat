@@ -67,7 +67,7 @@ class Frame(Record):
     balls: list[Point] = Field(min_length=1, max_length=2)
     strings: list[Cord] = Field(min_length=1, max_length=2)
     weight: Point | None = None
-    axes: list[Point] | None = None
+    axes: list[Point] = Field(min_length=1, max_length=2)
     confidence: list[Score] | None = None
     phase: list[Literal["normal","throw","return"]] | None = None
     wound: list[Annotated[float, Field(ge=0,le=5)]] | None = None
@@ -108,14 +108,16 @@ class Motion(Record):
         previous = [None]*count
         normal_length = [None]*count
         prior = [None]*count
-        for f in self.frames:
+        for j,f in enumerate(self.frames):
             if len(f.balls) != count or len(f.strings) != count:
                 raise ValueError(f"{d} 需要 {count} 球、{count} 根绳")
             if (f.weight is not None) != (d == "5A"):
                 raise ValueError("仅 5A 必须提供配重")
-            if f.axes is not None and (len(f.axes) != count or
-                                      any(sum(x*x for x in a) < 1e-6 for a in f.axes)):
-                raise ValueError("每个球须有有效轴向")
+            if len(f.axes) != count or any(abs(sum(x*x for x in a)-1)>1e-5 for a in f.axes):
+                raise ValueError("每个球须有一个单位球轴向量")
+            if j and any(sum(x*y for x,y in zip(a,b)) < -1e-8
+                         for a,b in zip(self.frames[j-1].axes,f.axes)):
+                raise ValueError("相邻球轴方向翻转，请统一轴端或补充中间帧")
             if f.confidence is not None and len(f.confidence) != count:
                 raise ValueError("追踪置信度数量不符")
             if f.wound is not None and len(f.wound)!=count:

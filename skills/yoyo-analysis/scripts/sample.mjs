@@ -13,10 +13,12 @@ const results=queries.map(([i,j,t])=>{
   const length=path.slice(1).reduce((sum,p,i)=>
     sum+Math.hypot(...p.map((v,d)=>v-path[i][d])),0)
   const result={path,length,u}
-  if(surface && a.axes && b.axes){
+  if(surface){
     const blend=key=>a[key][0].map((v,k)=>v+(b[key][0][k]-v)*u)
+    const pose=a.body&&a.L&&a.R?Object.fromEntries(['body','L','R'].map(key=>
+      [key,a[key].map((p,i)=>p.map((v,k)=>v+(b[key][i][k]-v)*u))])):null
     result.surface=surfaceCord(path,blend('balls'),blend('axes'),manifest.profiles.butterfly,
-                               bearingAt(turns,i,u))
+                               bearingAt(turns,i,u),pose)
   }
   return result
 })

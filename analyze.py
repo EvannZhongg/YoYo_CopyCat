@@ -1,6 +1,8 @@
 """Single-view reconstruction. All lengths in metres, Y up, Z towards camera."""
 import os
-from collision import arm, separate
+from collision import separate
+from hand import hand_pose
+from skeleton import filtered, reconstruct_body
 from cord import constrain
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -8,6 +10,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 from motion import CATALOG, RIG, Motion, weights
+from axle import fixed_axes
 
 BATCH = 8
 norm = np.linalg.norm
@@ -198,34 +201,6 @@ def unit(v):
     return v / np.maximum(1e-6,norm(v,axis=-1,keepdims=True))
 
 
-def hand_pose(raw, side, confidence):
-    """Retarget wrist-relative poses for an entire sequence in one batch."""
-    def lift_xy(v,z):
-        return np.concatenate([v,np.full((*v.shape[:-1],1),z)],axis=-1)
-
-    local = raw-raw[:,:1]
-    forward = lift_xy(local[:,9],.049)
-    forward[confidence<.22] = [side*.6,-.2,.65]
-    forward = unit(forward)
-    across = lift_xy(local[:,5]-local[:,17],0)
-    across[norm(across,axis=1)<.015] = [0,1,side*.1]
-    across = unit(across-forward*(across*forward).sum(1,keepdims=True))
-
-    fingers = local[:,1:].reshape(-1,5,4,2)
-    offsets = across[:,None]*((2-np.arange(5))*.021)[None,:,None]
-    roots = unit(forward[:,None]+offsets/.065+.45*unit(lift_xy(fingers[:,:,0],.04)))
-    roots *= np.array([.043]+[RIG["palm"]]*4)[None,:,None]
-    lengths = np.array(RIG["fingers"])[None,:,:,None]
-    delta = np.diff(fingers,axis=2)
-    curl = np.maximum(0,1-norm(delta,axis=-1,keepdims=True)/lengths)
-    curl *= np.arange(1,4)[None,None,:,None]*.48
-    prior = unit((forward[:,None]+offsets*6)[:,:,None]-curl*[0,1,0])
-    blend = np.clip(confidence*1.1,0,.75)[:,None,None,None]
-    bones = lengths*unit(prior*(1-blend)+unit(lift_xy(delta,.006))*blend)
-    result = np.cumsum(np.concatenate([roots[:,:,None],bones],axis=2),axis=2)
-    return np.concatenate([np.zeros((len(raw),1,3)),result.reshape(-1,20,3)],axis=1)
-
-
 def lift(points, scores, tracks_, spans, times, division, throw, rays):
     frames = []
     active = [False]*len(tracks_)
@@ -233,17 +208,15 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
     count = CATALOG["divisions"][division]["count"]
     origin_xy = points[:,[5,6]].mean(1)
     projected_pose = (points-origin_xy[:,None])*[1,-1]*RIG["shoulders"]/np.asarray(spans)[:,None,None]
+    scores = np.asarray(scores)
+    bodies = reconstruct_body(projected_pose,scores)
     local_hands = {}
     for key,side,base in (("L",-1,91),("R",1,112)):
-        confidence = np.asarray(scores)[:,base:base+21].mean(1)
+        confidence = scores[:,base:base+21]
         local_hands[key] = hand_pose(projected_pose[:,base:base+21],side,confidence)
-    for t,(xy,origin,span) in enumerate(zip(projected_pose,origin_xy,spans)):
-        body = np.column_stack((xy[:17],np.zeros(17)))
-        body[:5,2] = .063
-        hands = {}
-        for key,sh,el,wr in (("L",5,7,9),("R",6,8,10)):
-            arm(body,xy,sh,el,wr)
-            hands[key] = local_hands[key][t]+body[wr]
+    for t,(origin,span) in enumerate(zip(origin_xy,spans)):
+        body = bodies[t]
+        hands = {key:local_hands[key][t]+body[wr] for key,wr in (("L",9),("R",10))}
         balls,strings,quality = [],[],[]
         weight = None
         for i,(track,q) in enumerate(tracks_[:count]):
@@ -294,13 +267,13 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
         def rounded(v):
             return np.round(v,5).tolist()
         frames.append(dict(t=times[t],body=rounded(body),L=rounded(hands["L"]),R=rounded(hands["R"]),
-                           balls=rounded(balls),strings=strings,confidence=quality,
+                           balls=rounded(balls),axes=fixed_axes(division),strings=strings,confidence=quality,
                            weight=rounded(weight) if weight is not None else None))
     if division=="1A":
         # Smooth a common working plane across contact changes. Hand depth
         # is a prior, not an instantaneous measurement of the axle depth.
-        from calibration import filtered
-        plane = filtered(np.array([.5*(f["L"][7][2]+f["R"][10][2]) for f in frames]),4)
+        support = "L" if throw=="R" else "R"
+        plane = filtered(np.array([.5*(f[support][7][2]+f[throw][10][2]) for f in frames]),4)
         for f,z in zip(frames,plane):
             f["balls"][0][2] = float(.35*f["balls"][0][2]+.65*z)
     separate(frames,division)
@@ -427,7 +400,7 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, thro
     pts[1:-1] = .2*pts[:-2]+.6*pts[1:-1]+.2*pts[2:]
     if spec_marks is not None:
         report(92)
-        frames,steps = reconstructed(pts,scores,times,spec_marks,hand_pose)
+        frames,steps = reconstructed(pts,scores,times,spec_marks)
         return Motion(version="yoyo/1",source="agent",division=division,name=spec_marks["name"],
                       frames=frames,duration=round(len(points)*stride/fps,6),fps=fps/stride,
                       steps=steps)
