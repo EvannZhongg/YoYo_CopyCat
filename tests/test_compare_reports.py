@@ -8,7 +8,7 @@ from copycat.checks.review import compare_reports, observation_digest
 def report(error):
     return dict(
         videoSha256="1"*64, motionSha256="2"*64, calibrationSha256="3"*64,
-        observationsSha256="4"*64, division="1A", fps=30., frames=2, substeps=4,
+        observationsSha256="4"*64, projectionSha256="5"*64, hypothesis="base", division="1A", fps=30., frames=2, substeps=4,
         sourceFrames=[dict(frame=0,t=0.),dict(frame=1,t=.033333)],
         coverage=dict(fullyChecked=1), failed=[],supportAudit=dict(mismatchedFrames=[]),
         ropes=[dict(lengthMode="adaptive",unresolvedMm=dict(median=1,max=2,worstFrame=0))],
@@ -65,7 +65,7 @@ class CompareReports(unittest.TestCase):
 
     def test_different_references_report_geometry_without_comparing_errors(self):
         after = report(4)
-        after.update(observationsSha256="a"*64,substeps=8,failed=[1])
+        after.update(observationsSha256="a"*64,projectionSha256="b"*64,substeps=8,failed=[1])
         after["supportAudit"]["mismatchedFrames"] = [1]
         after["subframes"]["minArmClearanceMm"] = -2
         result = compare_reports(report(1),after)
@@ -75,6 +75,16 @@ class CompareReports(unittest.TestCase):
         self.assertEqual(result["after"]["supportMismatchCount"],1)
         self.assertEqual(result["after"]["failedFrames"],[1])
         self.assertEqual(result["after"]["geometry"]["minArmClearanceMm"],-2)
+
+    def test_alternative_pickup_compares_whole_paths_without_reusing_span_errors(self):
+        a,b = report(1),report(7)
+        b.update(hypothesis="pickup", observationsSha256="a"*64)
+        a["sourceFrames"][0].update(edges=[6])
+        b["sourceFrames"][0].update(edges=[30],lineEvidence=[dict(line=0,pathErrorPx=4)])
+        result = compare_reports(a,b)
+        self.assertEqual(result["lines"]["status"],"assignmentsDiffer")
+        self.assertEqual(result["edgeWindow"]["target"],"wholePath")
+        self.assertEqual(result["edgeWindow"]["meanWorstEdgePx"]["delta"],-2)
 
     def test_matching_requires_the_same_frame_line_and_material_span(self):
         for change in (dict(frame=1),dict(line=0),dict(span=1),dict(to="L8"),dict(reason="ambiguous")):

@@ -3,8 +3,8 @@ import hashlib
 import json
 import unittest
 
-from copycat.analysis.calibration_spec import CalibrationPlan
-from copycat.editing import compact_calibration, inspect_frames, patch_data, summary
+from copycat.analysis.calibration_spec import CalibrationPlan, compact_routes
+from copycat.editing import inspect_frames, apply_edits, checked_patch, summary
 from copycat.motion import Motion
 from copycat.physics.surface import solve_surfaces
 
@@ -46,14 +46,15 @@ class SupportAnnotations(unittest.TestCase):
 
     def test_patch_and_compaction_preserve_slide_side_and_evidence(self):
         original = calibration(route(0,support()),route(1,support()),route(2,support(evidence="帧 2")))
-        compact = compact_calibration(original)
-        self.assertEqual([r["startFrame"] for r in compact["routes"]], [0,2])
-        raw = json.dumps(compact).encode()
+        keys = compact_routes(CalibrationPlan(original)["routes"])
+        self.assertEqual([i for i,_,_ in keys], [0,2])
+        raw = json.dumps(original).encode()
         for edit in (dict(along=.5), dict(side="right"), dict(joint="L8",along=0)):
             changed = route(1, support(**edit))
             patch = dict(version="yoyo-patch/1",baseSha256=hashlib.sha256(raw).hexdigest(),
                          operations=[dict(op="setRoute", **changed)])
-            updated = compact_calibration(patch_data(raw,patch))
+            patch = checked_patch(hashlib.sha256(raw).hexdigest(),patch)
+            updated = apply_edits(json.loads(raw), patch.operations)
             self.assertEqual(updated["routes"][1], changed)
             self.assertEqual(CalibrationPlan(updated).rope.supports[1][0],
                              dict(joint="L7", along=.25, side="front") | edit)

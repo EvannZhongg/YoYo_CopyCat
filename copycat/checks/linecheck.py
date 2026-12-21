@@ -84,13 +84,13 @@ def validate_observations(spec, count, *, draft=False):
         lines = row["lines"]
         if (state=="not_visible" and lines) or (state in ("visible","partial") and not lines):
             raise ValueError(f"第 {i} 帧可见状态和折线不符")
-        for line in lines:
+        for line in (lines.values() if draft else lines):
             points = np.asarray(line,float)
             if (points.ndim!=2 or points.shape[1]!=2 or len(points)<2 or
                     not np.isfinite(points).all() or np.any((points<0)|(points>1280))):
                 raise ValueError(f"第 {i} 帧中心线坐标无效")
         if state=="visible":
-            if not row.get("limit") or not np.isfinite(row["limit"]) or row["limit"] <= 0:
+            if not draft and (not row.get("limit") or not np.isfinite(row["limit"]) or row["limit"] <= 0):
                 raise ValueError("可见线段误差上限无效")
             if row.get("masks") is None:
                 raise ValueError(f"第 {i} 帧 visible 观测缺少 masks")

@@ -19,29 +19,33 @@ node yoyo.mjs start
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、示范和播放器采样 | `motion`、`editing`、`assets`、`demo`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`draft`、`timeline`、`window`、`calibration_spec`、`calibration` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`fingers`、`surface` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
 | [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js` |
 | [models/](../models/) | 推理权重和几何参数 | `manifest.json` 提供统一骨架、球型尺寸、配重和组别映射 |
-| [calibrations/](../calibrations/) | 按原片摘要查找的标定文件 | 每个视频一份 JSON |
+| [calibrations/](../calibrations/) | 按原片摘要查找的标定目录 | observations、hypotheses、constraints 及可选的 candidates |
 | `data/` | 本机回放和共享视频 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览 |
 
 项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。统一入口把工作目录设为项目根目录，外部文件可用绝对路径。
 
 ## Agent 标注与验证
 
-1. [候选轨迹](../skills/yoyo-analysis/references/CANDIDATES.md)与自动分析共用 extract_pixels。observe 加 `--candidates -d 1A` 时独立存放逐帧估计和待标观测。inspect-calibration 使用文件原始字节生成 baseSha256，支持查询观测表和标定。setObservations 允许逐段填表。compile-calibration 只采纳计划显式选中的候选轨迹，再覆盖纠正行，拒绝未审阅的 pending。
+[分层标注与实际试算](annotation-flow.md)记录各层职责、仿真约束及两个假设的对照。`calibration-schema` 与 `/api/calibration-schema` 提供同一份 Project Schema，顶层属性对应各独立文件的内容。`project.resolve` 核对文件摘要并编译选定的 case，`CalibrationPlan` 是内部求解输入。外部只接收分层工程。自动匹配及打包使用 `calibrations/<原片 SHA-256>/`，不分发试算回放与报告。
+
+1. [候选轨迹](../skills/yoyo-analysis/references/CANDIDATES.md)与自动分析共用 extract_pixels。observe 加 `--candidates -d 1A` 时独立存放逐帧估计和待标观测。inspect-calibration 对观测表按原始字节、对标定目录按各层摘要和所选假设生成 baseSha256，支持查询观测表和标定目录。setObservations 允许逐段填表。compile-calibration 校验所选假设并将输入原样保存为新目录。仅采纳显式选中的候选轨迹，优先保留原片实测值，拒绝未审阅的 pending。
 2. [时间线](../skills/yoyo-analysis/references/TIMELINE.md)将 visits、events 和 shape 编译为有序路线。显式 ids 区分同指和同轴的多次经过，指面求解在连续命名的帧间沿用同一次经过的绕行先验。未命名的分段窗口给出局部编号。绳形以实际经过之间的自由点表示。arm 在松圈展开时保留袖面锚点，不参与直股编号。apply-patch 使用完整基准摘要并校验整批修改，`--preview` 返回变化的存储键。补丁中 setTimeline 全区间替换，setSupport 和 setShape 只改指定经过或股，setTracks 覆盖轨迹行。关键帧之间会重新插值。
-3. 所有正式输入交给 CalibrationPlan。depthOrder 将球与握点或配重的有据前后关系转成允许的深度范围，手部拟合完成后再次核实。lineHints 把拟合权重、仅复核用途和物理股序附在原片折线上。只供复核的线不进入拟合。回放仍为 yoyo/3，不向播放器输出标注 id、证据或候选。
+3. 所有正式输入交给 CalibrationPlan。depthOrder 将球与握点或配重的有据前后关系转成允许的深度范围，手部拟合完成后再次核实。编译器把 constraints.lines 和所选假设的 assignments 按帧号、线名合成内部 lineHints。只供复核的线不进入拟合。回放仍为 yoyo/3，不向播放器输出标注 id、证据或候选。
 4. [验收对照](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)将报告绑定到原片、采样轴、标定、观测和回放。compare-reviews 支持相同参考下的局部线位与整片几何比较。相邻帧的显示网格仍按原播放器的接触匹配规则生成，指定股的源帧误差与播放器整绳误差分开报告。
 
 下列命令可查看结构和定向运行 Python 测试。提交前仍运行完整 `node yoyo.mjs test`，包含 JavaScript 契约。
 
 ```text
+node yoyo.mjs calibration-schema --layer constraints
 node yoyo.mjs timeline-schema
 node yoyo.mjs patch-schema
+node yoyo.mjs test -p test_project.py
 node yoyo.mjs test -p test_timeline.py
 node yoyo.mjs test -p test_candidates.py
 node yoyo.mjs test -p test_line_evidence.py

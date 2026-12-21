@@ -174,7 +174,7 @@ class Tracking(unittest.TestCase):
         self.assertEqual(np.flatnonzero(confidence==0).tolist(),[3])
 
     def test_content_binding(self):
-        marks = next((ROOT/"calibrations").glob("*.json"),None)
+        marks = next((ROOT/"calibrations").glob("*/"),None)
         if marks is None:
             self.skipTest("No local calibration")
         with self.assertRaisesRegex(ValueError,"视频内容"):

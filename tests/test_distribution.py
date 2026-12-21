@@ -37,6 +37,8 @@ class Distribution(unittest.TestCase):
             with patch.object(package_release, "ROOT", root):
                 for name in ("copycat/__init__.py", "skills/yoyo-analysis/scripts/sample.mjs",
                              "data/private/motion.json", "models/end2end.onnx", "scratch/note.py",
+                             "calibrations/sample/observations.json", "calibrations/sample/hypotheses.json",
+                             "calibrations/sample/constraints.json", "calibrations/sample/review.json",
                              "dist/assets/player.js", "copycat/__pycache__/test.pyc"):
                     path = root/name
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,5 +54,8 @@ class Distribution(unittest.TestCase):
                     names = {name.removeprefix("YoYo-CopyCat/") for name in archive.namelist()}
                     self.assertTrue({"dist/assets/player.js", "skills/yoyo-analysis/scripts/sample.mjs",
                                      "web/groove.js", "yoyo.mjs", "copycat/__init__.py"} <= names)
+                    self.assertEqual({n for n in names if n.startswith("calibrations/")},
+                                     {f"calibrations/sample/{layer}.json" for layer in
+                                      ("observations","hypotheses","constraints")})
                     self.assertFalse(any(n.startswith(("data/", "scratch/", "models/end2end.",
                                                        "copycat/__pycache__")) for n in names))

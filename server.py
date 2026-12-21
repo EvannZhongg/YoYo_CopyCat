@@ -115,8 +115,8 @@ def schema():
 
 @app.get("/api/calibration-schema")
 def calibration_schema():
-    from copycat.analysis.calibration_spec import CALIBRATIONS
-    return CALIBRATIONS.json_schema()
+    from copycat.analysis.project import Project
+    return Project.model_json_schema()
 
 
 @app.get("/api/clips")

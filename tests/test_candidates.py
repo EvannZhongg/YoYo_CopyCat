@@ -6,7 +6,8 @@ from unittest.mock import patch
 import numpy as np
 
 from copycat.analysis.analyze import PixelTracks, annotation_candidates, extract_pixels
-from copycat.analysis.draft import checked_candidates, compile_calibration, validate_ledger
+from copycat.analysis.draft import checked_candidates, validate_ledger
+from copycat.analysis.project import compile_calibration, resolve, sources
 from copycat.analysis.sampling import SamplingPlan
 from copycat.motion import ROOT
 
@@ -63,8 +64,9 @@ class CandidateTracks(unittest.TestCase):
 class DraftCompilation(unittest.TestCase):
     def setUp(self):
         self.ledger = dict(sha256="a"*64,fps=30,
-                           observations=[dict(frame=i,status="uncertain",lines=[]) for i in range(3)])
-        self.plan = dict(division="1A", name="trial", pixelsPerMeter=400, cordLength=1.2,
+                           observations=[dict(frame=i,status="uncertain",lines={}) for i in range(3)])
+        self.plan = dict(division="1A", name="trial", observationsSha256="a"*64,
+                         cases=dict(main=dict(evidence="左手托绳")),
                          axle=dict(axis=[0,0,1], turns=[], evidence="正面"),
                          depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.2,leftZ=.1,ballZ=.3)],
                          steps=[dict(startFrame=0,title="搭指",note="看左手")],
@@ -78,12 +80,16 @@ class DraftCompilation(unittest.TestCase):
                                grips=[[i,10,20,30,40] for i in range(3)], gripConfidence=[[1,1]]*3,
                                ball=[[10,30,.8],[15,45,0],[15,45,0]],reviewQueue=[dict(frame=1,reasons=["ballLow"])])
 
+    def compile(self, plan, candidates=None):
+        rules = dict(pixelsPerMeter=400, cordLength=1.2)
+        return compile_calibration(self.ledger,plan,rules,candidates)[1]
+
     def test_pending_can_be_inspected_but_never_exported(self):
         self.ledger["observations"][0]["status"] = "pending"
         validate_ledger(self.ledger)
         with self.assertRaisesRegex(ValueError,"pending"):
-            compile_calibration(self.ledger,self.plan,self.candidates)
-        self.ledger["observations"][0]["lines"] = [[[10,10],[20,20]]]
+            self.compile(self.plan,self.candidates)
+        self.ledger["observations"][0]["lines"] = {"s":[[10,10],[20,20]]}
         with self.assertRaises(ValueError):
             validate_ledger(self.ledger)
         with self.assertRaises(ValueError):
@@ -91,7 +97,7 @@ class DraftCompilation(unittest.TestCase):
 
     def test_explicit_selection_and_sparse_correction_preserve_scores(self):
         plan = self.plan | dict(ball=[[1,15,48,.6]], grips=[[2,13,23,33,43]])
-        result = compile_calibration(self.ledger,plan,self.candidates)
+        result = self.compile(plan,self.candidates)
         self.assertEqual(result["ball"], [[10,30,.8],[15,48,.6],[15,45,0]])
         self.assertEqual(result["grips"][2],[2,13,23,33,43])
         self.assertEqual(self.candidates["ball"][1],[15,45,0])
@@ -105,9 +111,9 @@ class DraftCompilation(unittest.TestCase):
                         dict(takeCandidates=["weight"]),dict(sha256="b"*64),dict(routes=[]),
                         dict(timeline=self.plan["timeline"] | dict(end=1))]:
             with self.subTest(changes=changes),self.assertRaises(ValueError):
-                compile_calibration(self.ledger,plan | changes,self.candidates)
+                self.compile(plan | changes,self.candidates)
         with self.assertRaisesRegex(ValueError,"takeCandidates"):
-            compile_calibration(self.ledger,plan)
+            self.compile(plan)
 
     def test_candidate_identity_and_clock(self):
         for changes in [dict(source="agent"), dict(sha256="b"*64), dict(fps=60),
@@ -119,23 +125,25 @@ class DraftCompilation(unittest.TestCase):
             with self.subTest(changes=changes),self.assertRaises(ValueError):
                 checked_candidates(self.ledger,self.candidates | changes)
         with self.assertRaisesRegex(ValueError,"握点"):
-            compile_calibration(self.ledger,self.plan,self.candidates | dict(gripJoints=["R7","L10"]))
+            self.compile(self.plan,self.candidates | dict(gripJoints=["R7","L10"]))
 
     def test_freehand_and_independent_grips(self):
         extra = dict(division="5A",gripJoints=["R7","L7"],weight=[[0,0,.7],[1,0,0],[1,0,0]])
         plan = self.plan | dict(division="5A",depth=[self.plan["depth"][0] | dict(weightZ=.2)],
                                 takeCandidates=["ball","weight"],grips=[[0,1,2,3,4]],weight=[[2,5,3,.9]])
         plan["timeline"]["visits"][0]["ref"] = "CW"
-        result = compile_calibration(self.ledger,plan,self.candidates | extra)
+        result = self.compile(plan,self.candidates | extra)
         self.assertEqual(result["weight"],[[0,0,.7],[1,0,0],[5,3,.9]])
         self.assertEqual(result["grips"],[[0,1,2,3,4]])
         with self.assertRaisesRegex(ValueError,"组别"):
-            compile_calibration(self.ledger,plan,self.candidates)
+            self.compile(plan,self.candidates)
 
-    def test_existing_calibrations_split_and_recompile_exactly(self):
-        for path in (ROOT/"calibrations").glob("*.json"):
-            original = json.loads(path.read_bytes())
-            plan = original.copy()
-            ledger = {k:plan.pop(k) for k in ("sha256","fps","observations")}
+    def test_project_inputs_recompile_without_mutating_evidence(self):
+        for path in (ROOT/"calibrations").glob("*/observations.json"):
             with self.subTest(path=path):
-                self.assertEqual(compile_calibration(ledger,plan),original)
+                files = sources(path.parent)
+                for name in json.loads(files["hypotheses"])["cases"]:
+                    _, plan = resolve(files,name)
+                    self.assertEqual(plan["sha256"],path.parent.name)
+                    self.assertEqual(len(plan.axes),len(json.loads(files["observations"])["observations"]))
+                self.assertEqual(files,sources(path.parent))

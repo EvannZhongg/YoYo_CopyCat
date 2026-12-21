@@ -7,9 +7,9 @@ from typing import Annotated, Literal
 from pydantic import Field, StrictInt
 
 from copycat.analysis.calibration_spec import (
-    CalibrationPlan, DepthKey, FreehandDepth, GripSample, Index, Number, Observation, RouteKey, compact_routes,
+    DepthKey, FreehandDepth, GripSample, Index, Number, RouteKey,
 )
-from copycat.analysis.draft import TrackCorrection, replace_samples, validate_ledger
+from copycat.analysis.draft import Reading, TrackCorrection, replace_samples, validate_ledger
 from copycat.analysis.timeline import SetShape, SetSupport, SetTimeline, edit_routes
 from copycat.motion import DIVISIONS, Frame, MotionFile, StoredFrame, Record, StepNote, StepTitle, reference
 
@@ -99,7 +99,7 @@ class SetRoute(RouteKey):
 
 class SetObservations(Record):
     op: Literal["setObservations"]
-    rows: list[Observation] = Field(min_length=1)
+    rows: list[Reading] = Field(min_length=1)
 
 
 class SetTracks(Record):
@@ -111,8 +111,14 @@ class SetTracks(Record):
     guides: dict[str, list[tuple[Index, Number, Number]]] = {}
 
 
+Edit = Annotated[
+    UpdateStep | SetRoute | SetTimeline | SetSupport | SetShape | SetTracks,
+    Field(discriminator="op")
+]
+
+
 Operation = Annotated[
-    UpdateStep | SetRoute | SetTimeline | SetSupport | SetShape | SetObservations | SetTracks,
+    Edit | SetObservations,
     Field(discriminator="op")
 ]
 
@@ -149,23 +155,8 @@ def _tracks(data, op):
             data[field] = _keys(data[field], rows, field)
 
 
-def patch_data(raw, changes):
-    patch = Patch.model_validate(changes)
-    if patch.baseSha256 != hashlib.sha256(raw).hexdigest():
-        raise ValueError("补丁基准文件摘要不匹配")
-    data = json.loads(raw)
-    if not isinstance(data, dict):
-        raise ValueError("基准文件必须为 JSON 对象")
-    motion = "version" in data
-    ledger = not motion and "division" not in data
-    if ledger:
-        validate = validate_ledger
-    else:
-        validate = MotionFile.model_validate if motion else CalibrationPlan
-    validate(data)
-    for op in patch.operations:
-        if ledger and not isinstance(op, SetObservations):
-            raise ValueError("空白观测表只支持 setObservations")
+def apply_edits(data, edits):
+    for op in edits:
         if isinstance(op, UpdateStep):
             if op.index >= len(data["steps"]) or (op.title is None and op.note is None):
                 raise ValueError("步骤索引越界或缺少修改内容")
@@ -173,15 +164,6 @@ def patch_data(raw, changes):
                 value = getattr(op, field)
                 if value is not None:
                     data["steps"][op.index][field] = value
-        elif motion:
-            raise ValueError("几何修改需要标定文件，请更新标定后重新求解")
-        elif isinstance(op, SetObservations):
-            previous = -1
-            for row in op.rows:
-                if not previous < row.frame < len(data["observations"]):
-                    raise ValueError("观测帧号越界、重复或乱序")
-                data["observations"][row.frame] = row.model_dump(mode="json", exclude_none=True)
-                previous = row.frame
         elif isinstance(op, SetTracks):
             _tracks(data, op)
         elif isinstance(op, SetRoute):
@@ -190,9 +172,40 @@ def patch_data(raw, changes):
             data["routes"] = [routes[i] for i in sorted(routes)]
         else:
             data["routes"] = edit_routes(data["routes"], op, len(data["ball"]))
-    if motion:
+    return data
+
+
+def checked_patch(digest, changes):
+    patch = Patch.model_validate(changes)
+    if patch.baseSha256 != digest:
+        raise ValueError("补丁基准文件摘要不匹配")
+    return patch
+
+
+def patch_data(raw, changes):
+    patch = checked_patch(hashlib.sha256(raw).hexdigest(), changes)
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("基准文件必须为 JSON 对象")
+    if "version" in data:
+        MotionFile.model_validate(data)
+        if not all(isinstance(op, UpdateStep) for op in patch.operations):
+            raise ValueError("几何修改需要更新假设后重新求解")
+        apply_edits(data, patch.operations)
         data["source"] = "agent"
-    validate(data)
+        MotionFile.model_validate(data)
+    else:
+        validate_ledger(data)
+        for op in patch.operations:
+            if not isinstance(op, SetObservations):
+                raise ValueError("观测表只支持 setObservations")
+            previous = -1
+            for row in op.rows:
+                if not previous < row.frame < len(data["observations"]):
+                    raise ValueError("观测帧号越界、重复或乱序")
+                data["observations"][row.frame] = row.model_dump(mode="json", exclude_none=True)
+                previous = row.frame
+        validate_ledger(data)
     return data
 
 
@@ -234,15 +247,3 @@ def normalize_axes(raw):
                 item["axes"][j] = [x/length for x in axis]
     MotionFile.model_validate(data)
     return data
-
-
-def compact_calibration(data):
-    plan = CalibrationPlan(data)
-    keep = {i for i,_,_ in compact_routes(plan["routes"])}
-    result = dict(data, routes=[row for row in data["routes"] if row["startFrame"] in keep])
-    if plan["phases"] == [[0, "normal", 0]]:
-        result.pop("phases", None)
-    compact = CalibrationPlan(result).rope
-    if compact.routes != plan.rope.routes or compact.supports != plan.rope.supports:
-        raise ValueError("精简后绳路或指面标注发生变化")
-    return result

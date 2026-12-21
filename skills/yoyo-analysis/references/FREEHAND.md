@@ -1,13 +1,13 @@
 # 5A 配重与单绳标定
 
-[候选提取](CANDIDATES.md)使用 `--candidates -d 5A`，球和配重分别核对。可用[时间线](TIMELINE.md)表达配重脱手与再握，CW 始终是端点，搭脱发生在中间经过的手指。配重过球有前后遮挡证据时，用 [depthOrder](DEPTH.md) 的 CW 参照。逐股标线见 [lineHints](EVIDENCE.md)。
+[候选提取](CANDIDATES.md)使用 `--candidates -d 5A`，球和配重分别核对。可用[时间线](TIMELINE.md)表达配重脱手与再握，CW 始终是端点，搭脱发生在中间经过的手指。配重过球有前后遮挡证据时，用 [depthOrder](DEPTH.md) 的 CW 参照。逐股标线见 [逐线证据](EVIDENCE.md)。
 
 从[采样与逐帧观测](CALIBRATION.md)生成空表。先独立追踪球杯与配重，按连续运动核对身份。握持、遮挡、出画时保留估计位置，评分写 0。重复曝光保留原有帧号。不要把第二个球杯算作配重。
 
 | 字段 | 5A 约束 |
 | --- | --- |
 | division | 固定为 `5A` |
-| ball、weight | 各自逐帧提供 `[x,y,评分]`，两表等长，评分范围 0–1。输出分别为 `confidence[0]`、`weightConfidence` |
+| ball、weight | 逐帧实测值写在观测行，用 `[x,y,评分]`。候选修正或估计用假设中的 `[帧,x,y,评分]`，遮挡时评分为 0。输出分别为 `confidence[0]`、`weightConfidence` |
 | depth | 每个关键帧均给出 frame、shoulderYawDeg、rightZ、leftZ、ballZ 和 weightZ。转身角度连续展开，深度以肩中点为原点，单位米。球和配重各自保留标注的运动极值，绳长不可达时球深度可在估计值附近修正 |
 | grips | 按 `[帧,Rx,Ry,Lx,Ly]` 跟踪两侧食指 7。手离绳后仍跟踪，交叉或转身时沿肘腕确认身份。实际接触以 routes 为准 |
 | routes | 从 CW 到 Y0，配重仅出现一次。每次搭轴按材料顺序保留中间 Y0。相邻帧最多增减一处接触。5A 没有固定系绳指，所有指节均按[指面标注](CALIBRATION.md#指面标注)处理 |
@@ -25,12 +25,12 @@
 ]
 ```
 
-在项目根目录运行下列命令，使用技能准备步骤中的变量。
+在项目根目录运行下列命令，替换技能准备步骤中的示例路径，显式选分支时三条命令加同一个 --hypothesis 名称。
 
 ```text
-node yoyo.mjs validate-calibration "scratch/run-example/calibration.json" --video practice.mp4
-node yoyo.mjs analyze practice.mp4 -d 5A --calibration "scratch/run-example/calibration.json" -o scratch/run-example/motion.json
-node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration "scratch/run-example/calibration.json" --substeps 16 --report "scratch/run-example/review.json"
+node yoyo.mjs validate-calibration "scratch/run-example/project" --video practice.mp4
+node yoyo.mjs analyze practice.mp4 -d 5A --calibration "scratch/run-example/project" -o scratch/run-example/motion.json
+node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration "scratch/run-example/project" --substeps 16 --report "scratch/run-example/review.json"
 ```
 
 ## 配重过球与换手

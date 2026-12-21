@@ -28,7 +28,7 @@ node yoyo.mjs validate scratch/run-example/motion.json
 | --- | --- |
 | GET /api/models | 模型清单与组别 |
 | GET /api/schema | 由 Motion 类型生成 JSON Schema |
-| GET /api/calibration-schema | 1A、5A 按 division 区分的标定结构，跨字段约束用 validate-calibration 检查 |
+| GET /api/calibration-schema | 标定工程的 JSON Schema，顶层属性分别对应 observations、hypotheses、constraints 和可选 candidates 文件，跨字段约束用 validate-calibration 检查 |
 | POST /api/analyze | multipart 的 video、division，返回 id。1A、3A、5A 可加 length_mode（adaptive 或 fixed）和 cord_lengths（整绳米数，大于 0 且至多 5）。3A 可重复字段，依次给右、左手，也可共用一个数 |
 | GET /api/jobs/{id} | progress 为 0 到 100，完成时 clip 是记录元数据，失败时有 error |
 | GET /api/clips | 按创建时间倒序，可加 `?division=3A` 筛选 |

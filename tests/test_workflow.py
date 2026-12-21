@@ -10,10 +10,11 @@ import cv2
 import numpy as np
 
 from copycat import assets
-from copycat.analysis.calibration_spec import CalibrationPlan, CalibrationSpec
+from copycat.analysis.calibration_spec import CalibrationPlan, CalibrationSpec, compact_routes
 from copycat.demo import demonstration
 from copycat.checks.diagnostics import diagnose
-from copycat.editing import compact_calibration, inspect_frames, normalize_axes, patch_data, summary
+from copycat.analysis.project import resolve, sources, write_project
+from copycat.editing import apply_edits, Patch, inspect_frames, normalize_axes, patch_data, summary
 from copycat.motion import Motion, ROOT, MotionFile, encode_motion, motion_json
 from copycat.checks.review import compare, line_coverage
 from copycat.analysis.sampling import SamplingPlan, open_video, presentation_rate
@@ -97,13 +98,15 @@ class CalibrationWorkflow(unittest.TestCase):
             CalibrationPlan(s)
 
     def test_compaction_and_route_patch(self):
-        for path in (ROOT/"calibrations").glob("*.json"):
-            s = json.loads(path.read_bytes())
-            self.assertEqual(CalibrationPlan(s).rope.routes,
-                             CalibrationPlan(compact_calibration(s)).rope.routes)
-        self.assertEqual(compact_calibration(marks())["routes"], [route(0,"R10 Y0")])
-        patched = apply(marks(), dict(op="setRoute", startFrame=2, nodes=["R10","L7","Y0"]),
-                        dict(op="updateStep", index=0, title="changed"))
+        for path in (ROOT/"calibrations").glob("*/hypotheses.json"):
+            s, _ = resolve(sources(path.parent))
+            keys = compact_routes(CalibrationPlan(s)["routes"])
+            compact = dict(s,routes=[dict(startFrame=i,nodes=nodes,ids=ids) for i,nodes,ids in keys])
+            self.assertEqual(CalibrationPlan(s).rope.routes, CalibrationPlan(compact).rope.routes)
+        self.assertEqual(len(compact_routes(CalibrationPlan(marks())["routes"])),1)
+        patched = apply_edits(marks(), Patch(version="yoyo-patch/1",baseSha256="0"*64,
+                              operations=[dict(op="setRoute", startFrame=2, nodes=["R10","L7","Y0"]),
+                        dict(op="updateStep", index=0, title="changed")]).operations)
         self.assertEqual(patched["steps"][0]["title"], "changed")
         self.assertEqual(CalibrationPlan(patched).rope.routes[2], ["R10","L7","Y0"])
 
@@ -216,7 +219,15 @@ class MotionWorkflow(unittest.TestCase):
                 self.assertEqual(plan.fps, 30)
                 np.testing.assert_allclose([im.mean() for im in frames], [0,40,80], atol=2)
             spec, motion, report = (root/name for name in ("spec.json","motion.json","report.json"))
-            spec.write_text(json.dumps(marks() | dict(sha256=assets.digest(video))), encoding="utf8")
+            source = marks()
+            ledger = dict(sha256=assets.digest(video),fps=source.pop("fps"),observations=[
+                dict(row,lines={},ball=ball) for row,ball in zip(source.pop("observations"),source.pop("ball"))])
+            source.pop("sha256")
+            rules = {k:source.pop(k) for k in ("pixelsPerMeter","cordLength")}
+            raw = json.dumps(ledger).encode()
+            source.update(observationsSha256=hashlib.sha256(raw).hexdigest(),cases=dict(test=dict(evidence="test")))
+            write_project(spec, dict(observations=raw, hypotheses=json.dumps(source).encode(),
+                                     constraints=json.dumps(rules).encode()))
             data = copy.deepcopy(self.data)
             data.update(duration=.1, fps=30)
             for i, f in enumerate(data["frames"]):

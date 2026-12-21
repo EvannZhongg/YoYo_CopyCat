@@ -41,19 +41,28 @@ node yoyo.mjs models --check
 node yoyo.mjs analyze practice.mp4 -d 1A -o scratch/run-example/motion.json
 ```
 
-默认按原片摘要和组别匹配标定，1A 系绳端由首条绳路确定。用 `--raw` 跳过标定，或用 `--calibration 路径` 试算独立标定，两者互斥。自动 1A、3A 主要判断直连、对侧食指搭绳和再搭轴，自动收放只在片头片尾识别。自动 5A 在配重与球之间估计接触并约束整绳，收放保持常态。配重误追、脱手和接回需按[5A 标定](references/FREEHAND.md)复核。
+默认按原片摘要和组别匹配标定，1A 系绳端由首条绳路确定。用 `--raw` 跳过标定，或用 `--calibration 标定目录` 试算独立标定，两者互斥。自动 1A、3A 主要判断直连、对侧食指搭绳和再搭轴，自动收放只在片头片尾识别。自动 5A 在配重与球之间估计接触并约束整绳，收放保持常态。配重误追、脱手和接回需按[5A 标定](references/FREEHAND.md)复核。
 
 ## 制作或修订标定
 
-1. 新片按[候选与观测表](references/CANDIDATES.md)先在原片描线，再核对候选。已有标定用 inspect-calibration 读局部，保留有效的支点、形状和关键帧。
-2. 按[时间线](references/TIMELINE.md)从绳头到绳尾命名每次经过，记录搭脱、滑移和弯折变化。有遮挡次序才补相对深度。用 compile-calibration 合成新片标定，已有标定用局部补丁。
-3. 用同一候选标定运行 validate-calibration、analyze 和 review。用 compare-reviews 比较两版时另选同一份参考标定重新 review，检查修改区间的 edgeWindow 和同股误差。复核范围包含边界两侧，避免短暂的误搭或穿指。
+| 层 | 文件 | Agent 要回答的问题 |
+| --- | --- | --- |
+| 观测 | observations.json | 哪些像素看得清？标出绳芯、遮挡、球与配重，保留疑点 |
+| 推断 | hypotheses.json | 怎样解释这些画面？共享时间线，每种搭线解释写一项 cases |
+| 约束 | constraints.json | 采用什么尺度、材料长度、线位容差、留出集和直股约束？ |
+| 求解 | motion.json | 由 analyze 生成可播放的 yoyo/3，另用 review 核对 |
+
+只查一层结构用 `node yoyo.mjs calibration-schema --layer hypotheses`，按需替换为 observations、constraints 或 candidates。
+
+1. 新片按[观测与双假设示例](references/CANDIDATES.md)先描线，再核对候选。已有工程用 inspect-calibration 读局部。观测行的 lines 是线名到像素折线的映射。改判接触时保留观测原件。
+2. 按[时间线](references/TIMELINE.md)给每次经过命名。共同部分只写一次，存疑区间在各 case 的 edits 中用 setTimeline、setSupport 或 setShape 表达。明确某条线的股归属时，在该 case 中用 assignments 引用线名与两个支点名。只在有遮挡依据时加 depthOrder。
+3. 用 compile-calibration 将三个文件组装成目录，或直接使用已按固定文件名放好的目录。依次对每个假设运行 validate-calibration、analyze 和 review，三条命令使用同一 `--hypothesis 名称`，每版输出独立。compare-reviews 比较修改区间与边界的 edgeWindow，股归属改变时只看整绳误差。复核搭脱、余量和穿指后再决定 selected。
 
 ## 分清系绳、搭绳和擦过
 
 从绳头逐股追到末端。1A 只有开头的 R10 或 L10 是系绳端，5A 从 CW 起绳。其余手指接触都要绕指面，包括同一根系绳指上的回股。先跟踪绳在遮挡两侧的出线口和转折，再判断哪一指托起了哪一股。只有投影交叉时保留自由绳段。
 
-在标定的 `routes[].nodes` 中为每次搭线写 [support](references/CALIBRATION.md#指面标注)，用 `joint` 与 `along` 定位，`side` 指定绳经过的指面，`evidence` 写可见依据。看不清绕行侧用 `auto`，看不清是否搭线则分别试算并注明疑点。脱绳后移除该支点。由求解器生成接触坐标和绕行弧，勿把关节中心直接填进动作文件。
+在假设的 visits、pickup、slide 或 `routes[].nodes` 中为每次搭线写 [support](references/CALIBRATION.md#指面标注)，用 `joint` 与 `along` 定位，`side` 指定绳经过的指面，`evidence` 写可见依据。看不清绕行侧用 `auto`，看不清是否搭线则分别试算并注明疑点。脱绳后移除该支点。由求解器生成接触坐标和绕行弧，勿把关节中心直接填进动作文件。
 
 ## 先判断直股，再分配绳长
 
@@ -73,7 +82,7 @@ node yoyo.mjs inspect scratch/run-example/motion.json --time 1.5:2.0 --fields L,
 
 范围包含两端，帧号从 0 开始。摘要的 `segments` 按接触顺序、指面标注和收放状态分段。看 `orderedRefs` 追踪每一股，查同序的 `supports` 确认各绳的指节、位置与绕行侧。`--geometry` 增加源帧检查。用 `inspect --fields fingers` 查看接触坐标、相对指骨的偏移和穿透明细，必要时加 `strings` 展开全部折点。
 
-标定修订先用 `node yoyo.mjs inspect-calibration original.json --frames 40:55` 读取局部状态并取得 baseSha256。优先用[分段标注](references/TIMELINE.md)表达动作，按支点顺序写 visits，再补 events 和 shape，局部修正用 setSupport、setShape、setObservations 和 setTracks。预览变更后另存，重算整段。只改文字用 updateStep 并核对 frames 保持不变。见[补丁说明](references/PATCHES.md)。
+标定修订先用 `node yoyo.mjs inspect-calibration scratch/run-example/project --frames 40:55` 读取局部状态并取得 baseSha256。优先用[分段标注](references/TIMELINE.md)表达动作，按支点顺序写 visits，再补 events 和 shape，局部修正用 setSupport、setShape 和 setTracks。原片补描单独对 observations.json 使用 setObservations。预览变更后另存，重算整段。只改文字用 updateStep 并核对 frames 保持不变。见[补丁说明](references/PATCHES.md)。
 
 ## 验收和交付
 

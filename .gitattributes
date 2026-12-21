@@ -1,0 +1,2 @@
+# Calibration projects bind the exact bytes of the annotation files.
+calibrations/*/*.json -text

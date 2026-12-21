@@ -24,8 +24,10 @@ def parser():
     p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/3")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("models").add_argument("--check", action="store_true", help="仅校验权重")
-    for name in ("demo", "schema", "calibration-schema", "patch-schema", "timeline-schema"):
+    for name in ("demo", "schema", "patch-schema", "timeline-schema"):
         sub.add_parser(name)
+    sub.add_parser("calibration-schema").add_argument(
+        "--layer", choices=("observations", "hypotheses", "constraints", "candidates"))
     comparison = sub.add_parser("compare-reviews")
     comparison.add_argument("before", type=Path)
     comparison.add_argument("after", type=Path)
@@ -33,19 +35,23 @@ def parser():
     comparison.add_argument("-o","--output", type=Path)
     for name in ("inspect-calibration", "compile-calibration"):
         cmd = sub.add_parser(name)
-        cmd.add_argument("file", type=Path, help="observe 观测表" + ("或标定" if name=="inspect-calibration" else ""))
+        cmd.add_argument("file", type=Path, help="observe 观测表" + ("或标定目录" if name=="inspect-calibration" else ""))
         cmd.add_argument("--candidates", type=Path)
+        cmd.add_argument("--hypothesis")
         if name == "compile-calibration":
-            cmd.add_argument("plan", type=Path)
+            cmd.add_argument("hypotheses", type=Path)
+            cmd.add_argument("constraints", type=Path)
         else:
             cmd.add_argument("--frames", help="零基闭区间，例如 70:83")
             cmd.add_argument("--fields", help="timeline,tracks,guides,observations,constraints")
             cmd.add_argument("--review", type=Path, help="同一标定的 review 报告")
         cmd.add_argument("-o", "--output", type=Path, required=name=="compile-calibration")
     for name in ("validate", "validate-calibration", "summarize", "inspect", "apply-patch",
-                 "compact-calibration", "normalize-axes"):
+                 "normalize-axes"):
         cmd = sub.add_parser(name)
         cmd.add_argument("file", type=Path)
+        if name in ("validate-calibration", "apply-patch"):
+            cmd.add_argument("--hypothesis")
         if name == "validate-calibration":
             cmd.add_argument("--video", type=Path, help="额外核对原片摘要和采样时间轴")
         if name.startswith("validate"):
@@ -72,8 +78,9 @@ def parser():
                    help="1A、3A、5A 按画面或严格守恒。省略时沿用标定设置，无设置时按画面")
     a.add_argument("--cord-length", type=float, nargs="+", dest="cord_lengths", metavar="M",
                    help="整绳长度（米），覆盖标定或自动估计。3A 可给共用值或按右、左给两个值")
+    a.add_argument("--hypothesis", help="指定标定目录中的假设名")
     marks = a.add_mutually_exclusive_group()
-    marks.add_argument("--calibration", type=Path, help="指定人工复核的标定文件")
+    marks.add_argument("--calibration", type=Path, help="指定人工复核的标定目录")
     marks.add_argument("--raw", action="store_true", help="忽略本地标定，运行自动估算")
     return p
 
@@ -91,8 +98,11 @@ def run(args):
         from copycat.demo import demonstration
         return emit(motion_json(demonstration()))
     if command == "calibration-schema":
-        from copycat.analysis.calibration_spec import CALIBRATIONS
-        return emit(CALIBRATIONS.json_schema())
+        from copycat.analysis.project import Project
+        if args.layer:
+            from pydantic import TypeAdapter
+            return emit(TypeAdapter(Project.model_fields[args.layer].annotation).json_schema())
+        return emit(Project.model_json_schema())
     if command == "patch-schema":
         from copycat.editing import Patch
         return emit(Patch.model_json_schema())
@@ -107,34 +117,65 @@ def run(args):
                                     json.loads(args.after.read_bytes()),args.frames),args.output)
     if command == "analyze":
         from copycat.analysis.analyze import analyze
+        if args.raw and args.hypothesis:
+            raise ValueError("--raw 不使用假设")
         clip = analyze(args.video, args.division, args.video.stem,
-                       calibration=args.calibration, automatic=not args.raw,
+                       calibration=args.calibration, hypothesis=args.hypothesis, automatic=not args.raw,
                        length_mode=args.length_mode, cord_lengths=args.cord_lengths)
         return emit(motion_json(clip), args.output)
 
     from copycat import editing
-    raw = args.file.read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
-    if command in ("inspect-calibration","compile-calibration"):
-        candidates = json.loads(args.candidates.read_bytes()) if args.candidates else None
-        if command == "inspect-calibration":
-            from copycat.analysis.window import inspect_calibration
-            report = json.loads(args.review.read_bytes()) if args.review else None
-            return emit(inspect_calibration(raw,args.frames,args.fields,candidates,report), args.output)
-        from copycat.analysis.draft import compile_calibration
-        return emit(compile_calibration(json.loads(raw), json.loads(args.plan.read_bytes()), candidates),
-                    args.output)
+    from copycat.analysis.project import resolve, revise, sources, write_project
+    if command == "compile-calibration":
+        files = dict(observations=args.file.read_bytes(), hypotheses=args.hypotheses.read_bytes(),
+                     constraints=args.constraints.read_bytes())
+        if args.candidates:
+            files["candidates"] = args.candidates.read_bytes()
+        _, plan = resolve(files, args.hypothesis)
+        write_project(args.output, files)
+        return emit(plan.provenance)
     if command == "validate-calibration":
-        from copycat.analysis.calibration_spec import CalibrationPlan
-        plan = CalibrationPlan(json.loads(raw))
+        _, plan = resolve(sources(args.file), args.hypothesis)
         if args.video:
             from copycat.analysis.sampling import open_video
             if plan["sha256"] != file_digest(args.video):
                 raise ValueError("标定与视频内容不匹配")
             with open_video(args.video) as (sampling, _):
                 plan.check_timeline(sampling)
-        return emit(dict(valid=True, frameCount=len(plan.axes), baseSha256=digest,
-                         videoChecked=bool(args.video)))
+        return emit(dict(valid=True, frameCount=len(plan.axes), videoChecked=bool(args.video),
+                         **plan.provenance))
+    if args.file.is_dir() and command in ("inspect-calibration", "apply-patch"):
+        files = sources(args.file)
+        if command == "apply-patch":
+            changes = json.loads(args.patch.read_bytes())
+            updated, old, new = revise(files, changes, args.hypothesis)
+            if args.preview:
+                preview = editing.patch_preview(json.dumps(old).encode(), new)
+                preview["baseSha256"] = changes["baseSha256"]
+                return emit(preview)
+            return write_project(args.output, updated)
+        if args.candidates:
+            raise ValueError("标定目录自动读取已选候选")
+        from copycat.analysis.window import inspect_calibration
+        data, plan = resolve(files, args.hypothesis)
+        report = json.loads(args.review.read_bytes()) if args.review else None
+        return emit(inspect_calibration(data, args.frames, args.fields, report=report, project=plan),
+                    args.output)
+
+    raw = args.file.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if getattr(args, "hypothesis", None):
+        raise ValueError("--hypothesis 需要标定目录")
+    if command == "inspect-calibration":
+        from copycat.analysis.window import inspect_calibration
+        from copycat.analysis.draft import validate_ledger
+        data = json.loads(raw)
+        if not isinstance(data, dict) or "division" in data:
+            raise ValueError("标定须使用含 observations.json、hypotheses.json 和 constraints.json 的目录")
+        validate_ledger(data)
+        candidates = json.loads(args.candidates.read_bytes()) if args.candidates else None
+        report = json.loads(args.review.read_bytes()) if args.review else None
+        return emit(inspect_calibration(raw,args.frames,args.fields,candidates,report), args.output)
     if command == "apply-patch":
         updated = editing.patch_data(raw, json.loads(args.patch.read_bytes()))
         if args.preview:
@@ -142,8 +183,6 @@ def run(args):
         return emit(updated, args.output)
     if command == "normalize-axes":
         return emit(editing.normalize_axes(raw), args.output)
-    if command == "compact-calibration":
-        return emit(editing.compact_calibration(json.loads(raw)), args.output)
     clip = MotionFile.model_validate_json(raw).expanded
     if command == "validate":
         print(f"OK {clip.division} {len(clip.frames)} frames / {len(clip.steps)} steps")

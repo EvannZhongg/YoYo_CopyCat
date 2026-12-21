@@ -20,7 +20,7 @@ def prepare(video, output, *, division=None):
         name = output/f"{i:05d}.png"
         if not cv2.imwrite(str(name), image):
             raise OSError(name)
-        rows.append(dict(frame=i, status="pending", lines=[]))
+        rows.append(dict(frame=i, status="pending", lines={}))
 
     digest = file_digest(video)
     output.mkdir(parents=True, exist_ok=False)

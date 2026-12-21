@@ -19,14 +19,19 @@ TrackScore = Annotated[Number, Field(ge=0, le=1)]
 TrackSample = tuple[Number, Number, TrackScore]
 GripSample = tuple[Index, Number, Number, Number, Number]
 Evidence = Annotated[str, Field(pattern=r"\S")]
+VisitId = Annotated[str, Field(pattern=r"^\S{1,64}$")]
 FINGERS = {f"{side}{i}" for side in "LR" for i in range(1,21)}
 PINS = FINGERS | {"Y0"}
 RELEASE_ANCHORS = PINS | {"L0", "R0"}
 
 
-class LineHint(Record):
+class FitPolicy(Record):
     use: Literal["fit", "review"] = Field("fit", description="fit 参与拟合，review 仅在验收时比较")
     weight: Annotated[Number, Field(gt=0, le=1)] | None = None
+
+
+class LineHint(FitPolicy):
+    between: tuple[VisitId, VisitId] | None = None
     span: Index | None = Field(None, description="从绳头起零基物理股序，不确定时省略")
     evidence: Evidence | None = None
 
@@ -73,9 +78,6 @@ class FingerSupport(Record):
 
 RouteNode = Annotated[str, Field(pattern=r"^[^~\s]\S*$")] | Annotated[
     ReleaseGuide | FingerSupport, Field(discriminator="type")]
-
-
-VisitId = Annotated[str, Field(pattern=r"^\S{1,64}$")]
 
 
 def visit_ref(node):
@@ -169,26 +171,32 @@ def grip_joints(hand):
     return [side + ("10" if side == hand else "7") for side in "RL"]
 
 
-class CommonSpec(VideoClock):
+class Kinematics(Record):
     name: MotionName
+    axle: AxlePlan
+    steps: list[StepKey] = Field(min_length=1, max_length=200)
+    guides: dict[str, list[tuple[Index, Number, Number]]] = {}
+    curves: list[str] = []
+    handYaw: dict[Side, list[tuple[Index, Number]]] = {}
+    elbows: dict[Side, list[tuple[Index, Number, Number, Number]]] = {}
+
+
+class MaterialSettings(Record):
     pixelsPerMeter: Positive
     cordLength: Positive = Field(le=5, description="整根材料长度（米），包括卷绕量")
     lengthMode: LengthMode = "adaptive"
+    paired: list[tuple[Index, Index]] = []
+
+
+class CommonSpec(VideoClock, Kinematics, MaterialSettings):
     straightSpans: list[StraightSpan] = []
     depthOrder: list[DepthOrder] = []
-    axle: AxlePlan
     observations: list[Observation]
     ball: list[TrackSample] = Field(
         min_length=2, max_length=18001, description="逐帧 [x 像素, y 像素, 置信度]")
     grips: list[GripSample] = Field(
         min_length=1, description="[帧, 右 x, 右 y, 左 x, 左 y]，单位像素")
-    steps: list[StepKey] = Field(min_length=1, max_length=200)
     phases: list[PhaseKey] = Field(default_factory=lambda: [PhaseKey(endFrame=0, phase="normal", woundM=0)], min_length=1)
-    guides: dict[str, list[tuple[Index, Number, Number]]] = {}
-    curves: list[str] = []
-    paired: list[tuple[Index, Index]] = []
-    handYaw: dict[Side, list[tuple[Index, Number]]] = {}
-    elbows: dict[Side, list[tuple[Index, Number, Number, Number]]] = {}
 
     def solver_input(self):
         data = self.model_dump(mode="json", exclude_none=True)
@@ -200,18 +208,24 @@ class CommonSpec(VideoClock):
         return data
 
 
-class CalibrationSpec(CommonSpec):
-    division: Literal["1A"]
-    depth: list[DepthKey] = Field(min_length=1)
-    routes: list[RouteKey] = Field(min_length=1, description="按原片标注，全片以同一个 R10 或 L10 起绳")
-    traced: list[tuple[Index, Index, Positive]] = []
+class TiedGeometry(Record):
     guideDepthMm: list[tuple[Index, dict[str, Number]]] = []
     behind: list[tuple[Index, Index, Side]] = []
-    armSide: list[tuple[Index, Index, XYZ, Number]] = []
     armContact: list[tuple[Index, Annotated[Number, Field(ge=0, le=1)], Number]] | None = None
     armTransfers: list[ArmTransfer] = []
     fingerReturns: list[FingerReturn] = []
     fingerPoses: list[FingerPose] = []
+
+
+class TiedLimits(Record):
+    traced: list[tuple[Index, Index, Positive]] = []
+    armSide: list[tuple[Index, Index, XYZ, Number]] = []
+
+
+class CalibrationSpec(CommonSpec, TiedGeometry, TiedLimits):
+    division: Literal["1A"]
+    depth: list[DepthKey] = Field(min_length=1)
+    routes: list[RouteKey] = Field(min_length=1, description="按原片标注，全片以同一个 R10 或 L10 起绳")
 
     def solver_input(self):
         data = super().solver_input()

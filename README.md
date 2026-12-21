@@ -44,15 +44,15 @@ node yoyo.mjs start
 
 ## 动作与标定格式
 
-1A、5A 可以分段标注。新片用 [observe 提取候选](skills/yoyo-analysis/references/CANDIDATES.md)，先在采样图记录可见绳芯，再确认球、配重、双手轨迹。保留遮挡处的零评分。用[时间线](skills/yoyo-analysis/references/TIMELINE.md)写初始绳路、搭脱、滑移与每股形状。程序编译出完整标定，统一校验后重算整段。
+1A、5A 使用[分层标注与假设对照](docs/annotation-flow.md)。每个工程目录包含 `observations.json`、`hypotheses.json`、`constraints.json`，分别记录原片所见、可替换的动作解释和求解规则。新片从 [observe 和双假设示例](skills/yoyo-analysis/references/CANDIDATES.md) 开始。自动匹配位置为 `calibrations/<原片 SHA-256>/`。不再读取单文件标定。
 
-已有标定可按闭区间读取、预览补丁。先用 `node yoyo.mjs scratch` 创建输出目录并替换下方示例路径。原始标定、补丁和验收报告均另存。
+下面用同一批观测试算一个名为 pickup 的假设。先用 `node yoyo.mjs scratch` 创建输出目录，替换示例路径、原片和假设名。只有一个假设时可以省略 `--hypothesis`，多个假设可用 selected 指定默认项。
 
 ```text
-node yoyo.mjs inspect-calibration original.json --frames 40:55
-node yoyo.mjs apply-patch original.json scratch/run-example/patch.json --preview
-node yoyo.mjs apply-patch original.json scratch/run-example/patch.json -o scratch/run-example/revised.json
-node yoyo.mjs validate-calibration scratch/run-example/revised.json --video practice.mp4
+node yoyo.mjs inspect-calibration scratch/run-example/project --hypothesis pickup --frames 40:55
+node yoyo.mjs validate-calibration scratch/run-example/project --hypothesis pickup --video practice.mp4
+node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project --hypothesis pickup -o scratch/run-example/motion.json
+node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration scratch/run-example/project --hypothesis pickup --report scratch/run-example/review.json
 ```
 
 复杂接触可加[相对深度](skills/yoyo-analysis/references/DEPTH.md)，绳芯可指定[股序、拟合权重和留出复核](skills/yoyo-analysis/references/EVIDENCE.md)。两版动作使用同一观测基准重新 review，再用 [compare-reviews](skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告) 比较目标区间。
@@ -64,7 +64,7 @@ node yoyo.mjs validate-calibration scratch/run-example/revised.json --video prac
 ```text
 node yoyo.mjs summarize motion.json
 node yoyo.mjs inspect motion.json --frames 40:55 --fields balls,strings,fingers
-node yoyo.mjs calibration-schema
+node yoyo.mjs calibration-schema --layer hypotheses
 ```
 
 [标定与试算](skills/yoyo-analysis/references/CALIBRATION.md) · [增量修订](skills/yoyo-analysis/references/PATCHES.md) · [几何和原片复核](skills/yoyo-analysis/references/DIAGNOSTICS.md)

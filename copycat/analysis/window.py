@@ -15,8 +15,8 @@ def context(rows, lo, hi, key):
     return rows[left:right+1]
 
 
-def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=None):
-    data = json.loads(raw)
+def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=None, *, project=None):
+    data = raw if project else json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError("须提供观测表或标定 JSON")
     draft = "division" not in data
@@ -24,11 +24,13 @@ def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=N
         from copycat.analysis.draft import validate_ledger
         validate_ledger(data)
     else:
-        plan = CalibrationPlan(data)
+        plan = project or CalibrationPlan(data)
     count = len(data["observations"])
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = project.provenance["calibrationSha256"] if project else hashlib.sha256(raw).hexdigest()
     summary = dict(baseSha256=digest, sha256=data["sha256"], fps=data["fps"],
                    frameCount=count, draft=draft)
+    if project:
+        summary.update(project.provenance, cases=project.cases)
     lo,hi = frame_range(frames,count)
     section = slice(lo,hi+1)
     rows = data["observations"][section]
@@ -44,6 +46,13 @@ def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=N
         raise ValueError(f"当前文件可查询 {','.join(sorted(allowed))}")
     if "observations" in selected:
         summary["observations"] = rows
+        if project:
+            summary["observations"] = project.readings[section]
+            summary["lineRules"] = [
+                dict(frame=r["frame"], line=name, **h)
+                for r in rows if "lineHints" in r
+                for name,h in zip(project.line_ids[r["frame"]],r["lineHints"], strict=True) if h
+            ]
     if draft:
         summary["pending"] = [r["frame"] for r in rows if r["status"] == "pending"]
     else:
@@ -90,13 +99,12 @@ def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=N
             constraints["phases"] = context(data.get("phases",[]),lo,hi,"endFrame")
             constraints["steps"] = context(data["steps"],lo,hi,"startFrame")
             constraints["axle"] = data["axle"]
+            constraints["limits"] = [[r["frame"],r["limit"]] for r in rows if r.get("limit")]
             summary["constraints"] = {k:v for k,v in constraints.items() if v}
     if candidates is not None:
         from copycat.analysis.draft import checked_candidates
         clock = {k:data[k] for k in ("sha256","fps","observations")}
         c = checked_candidates(clock,candidates)
-        if not draft and c["division"] != data["division"]:
-            raise ValueError("候选组别与标定不一致")
         summary["candidates"] = item = dict(source=c["source"], division=c["division"],
                                               gripJoints=c["gripJoints"], reviewQueue=[
             r for r in c["reviewQueue"] if lo<=r["frame"]<=hi])

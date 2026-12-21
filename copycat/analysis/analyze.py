@@ -522,10 +522,10 @@ def annotation_candidates(data, division):
 
 
 def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
-            calibration=None, automatic=True, length_mode=None, cord_lengths=None):
+            calibration=None, hypothesis=None, automatic=True, length_mode=None, cord_lengths=None):
     from copycat.analysis.calibration import lookup, reconstructed
     validate_options(division, length_mode, cord_lengths)
-    spec_marks = lookup(file, division, calibration, length_mode=length_mode,
+    spec_marks = lookup(file, division, calibration, hypothesis=hypothesis, length_mode=length_mode,
                         cord_lengths=cord_lengths) if automatic or calibration else None
     data = extract_pixels(file,division,report,spec_marks=spec_marks)
     plan = data.plan

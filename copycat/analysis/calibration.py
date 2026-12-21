@@ -8,35 +8,35 @@ import numpy as np
 from copycat.motion import DIVISIONS, ROOT
 from copycat.rig.hand import hand_pose
 from copycat.rig.skeleton import arm_scale, filtered, normalize, reconstruct_body, solve_arm
-from copycat.analysis.calibration_spec import CalibrationPlan
+from copycat.analysis.project import resolve, sources
 from copycat.physics.cord import anchor, constrain
 from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
 
 
-def lookup(file, division, override=None, *, length_mode=None, cord_lengths=None):
+def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, cord_lengths=None):
     if not DIVISIONS[division]["calibration"]:
-        if override is not None:
+        if override is not None or hypothesis:
             raise ValueError("标定与组别不匹配")
         return None
-    if override is None and not (ROOT/"calibrations").is_dir():
+    if override is None and not hypothesis and not (ROOT/"calibrations").is_dir():
         return None
     digest = file_digest(file)
-    path = Path(override) if override else ROOT/"calibrations"/(digest+".json")
-    if not override and not path.exists():
+    path = Path(override) if override else ROOT/"calibrations"/digest
+    if not override and not hypothesis and not path.exists():
         return None
-    spec = json.loads(path.read_text("utf8"))
-    if not isinstance(spec, dict) or spec.get("sha256") != digest:
+    files = sources(path)
+    observations = json.loads(files["observations"])
+    if not isinstance(observations,dict) or observations.get("sha256") != digest:
         raise ValueError("标定与视频内容不匹配")
-    if spec.get("division") != division:
-        if override:
+    hypotheses = json.loads(files["hypotheses"])
+    if not isinstance(hypotheses, dict):
+        raise ValueError("假设须为 JSON 对象")
+    if hypotheses.get("division") != division:
+        if override or hypothesis:
             raise ValueError("标定与组别不匹配")
         return None
-    if length_mode:
-        spec["lengthMode"] = length_mode
-    if cord_lengths:
-        spec["cordLength"] = cord_lengths[0]
-    return CalibrationPlan(spec)
+    return resolve(files, hypothesis, length_mode=length_mode, cord_lengths=cord_lengths)[1]
 
 
 def interpolate(rows, indices):

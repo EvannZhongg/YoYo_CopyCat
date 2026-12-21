@@ -2,10 +2,11 @@ import hashlib
 import json
 import unittest
 
-from copycat.analysis.calibration_spec import CalibrationPlan
+from copycat.analysis.calibration_spec import CalibrationPlan, compact_routes
 from copycat.analysis.timeline import Timeline, compile_timeline, timelines
 from copycat.analysis.window import inspect_calibration
-from copycat.editing import compact_calibration, patch_data, patch_preview
+from copycat.analysis.project import resolve, sources
+from copycat.editing import apply_edits, Patch, patch_data, patch_preview
 from copycat.motion import ROOT
 from copycat.physics.surface import match_wraps
 
@@ -27,6 +28,11 @@ def support(joint="L7", along=.5):
 
 def apply(data, *ops):
     raw = json.dumps(data).encode()
+    if "division" in data:
+        patch = Patch(version="yoyo-patch/1",baseSha256=hashlib.sha256(raw).hexdigest(),operations=ops)
+        result = apply_edits(json.loads(raw),patch.operations)
+        CalibrationPlan(result)
+        return result
     return patch_data(raw,dict(version="yoyo-patch/1",baseSha256=hashlib.sha256(raw).hexdigest(),
                                operations=ops))
 
@@ -73,7 +79,7 @@ class TimelineEdits(unittest.TestCase):
         self.assertEqual(data["routes"][3]["ids"],["a","mount","left","b"])
         revised = apply(data,dict(op="setSupport",start=2,end=4,id="left",support=support("L6")))
         self.assertEqual(CalibrationPlan(revised).rope.routes[3],["R10","Y0","L6","Y0"])
-        self.assertEqual(CalibrationPlan(compact_calibration(revised)).rope.routes[5:],plan.routes[5:])
+        self.assertEqual(CalibrationPlan(revised).rope.routes[5:],plan.routes[5:])
 
     def test_contact_identity_and_guide_preservation(self):
         data = marks()
@@ -117,15 +123,15 @@ class TimelineEdits(unittest.TestCase):
     def test_observation_ledger_track_edit_and_preview(self):
         s = marks()
         ledger = {k:s[k] for k in ("observations","sha256","fps")}
+        ledger["observations"] = [dict(r,lines={}) for r in ledger["observations"]]
         ledger["observations"][2]["status"]="pending"
         updated = apply(ledger,dict(op="setObservations", rows=[
-            dict(frame=2,status="partial",lines=[[[0,1],[10,12]]],lineHints=[dict(use="review")])]))
+            dict(frame=2,status="partial",lines={"s":[[0,1],[10,12]]})]))
         raw = json.dumps(ledger).encode()
         self.assertEqual(inspect_calibration(raw,"1:4")["pending"],[2])
         self.assertEqual(patch_preview(raw,updated)["changedKeys"],dict(observations=[2]))
         with self.assertRaises(ValueError):
             apply(ledger,timeline())
-        s.update(updated)
         tracks = dict(op="setTracks",ball=[[2,11,12,0]],grips=[[5,2,4,6,8]],
                       depth=[dict(s["depth"][0],frame=3,ballZ=.5)],guides={"depth":[[2,110,125]]})
         out = apply(s,tracks)
@@ -142,8 +148,8 @@ class TimelineEdits(unittest.TestCase):
                 apply(s,op)
 
     def test_all_project_calibrations_roundtrip(self):
-        for p in (ROOT/"calibrations").glob("*.json"):
-            s = json.loads(p.read_bytes())
+        for p in (ROOT/"calibrations").glob("*/hypotheses.json"):
+            s, _ = resolve(sources(p.parent))
             n = len(s["ball"])
             segments = timelines(s["routes"],0,n-1)
             keys = [r for window in segments for r in compile_timeline(Timeline.model_validate(window))]
@@ -153,7 +159,7 @@ class TimelineEdits(unittest.TestCase):
             self.assertEqual(restored.supports,original.supports)
             # Redundant adjacent keys intentionally disappear in an event-based view.
             self.assertEqual([{k:v for k,v in r.items() if k!="ids"} for r in keys],
-                             compact_calibration(s)["routes"])
+                             [dict(startFrame=i,nodes=v) for i,v,_ in compact_routes(CalibrationPlan(s)["routes"])])
 
     def test_window_guards(self):
         raw = json.dumps(marks()).encode()

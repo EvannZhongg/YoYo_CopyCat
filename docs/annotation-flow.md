@@ -1,0 +1,80 @@
+# 从原片证据到可复核的动作
+
+一个原片可以有多种合理的搭绳解释。最有用的检验是固定原片、描线、尺度、材料长度与留出集，只改有争议的经过，再检查两侧边界和整片。单机位通常不能唯一确定深度、绕行面和球槽内的真实绕法。
+
+## 为什么拆开
+
+原流程已经有独立的 observe 和候选提取，但编译后只保存一个标定对象。直接在这个对象上修订有三个问题。
+
+- 描线靠数组下标对应拟合参数，股归属又靠整数对应当帧路线。前方少搭一次，后面所有股序都会改变，旧整数仍可能合法。
+- 候选、手工实测和遮挡补点进入相同的逐帧轨迹。只看求解输入难以还原哪些值来自原片。
+- 同一条标线换了归属，原复核摘要也会变，导致两版整绳投影无法直接比较。
+
+现在使用下列文件。前三层是可追溯的输入，求解时在内存中生成一份选定假设的完整计划。播放器只读最后一层。
+
+| 文件 | 记录什么 | 改判右食指是否搭线时 |
+| --- | --- | --- |
+| `observations.json` | 原片摘要、采样帧率、逐帧可见程度、具名绳芯、遮挡圆、实测球与配重、备注 | 原样保留 |
+| `hypotheses.json` | 观测文件摘要、共同时间线与姿态估计、各解释的依据和局部差异 | 新建一个 case，改变争议区间的经过与标线归属 |
+| `constraints.json` | 比例尺、整绳长度、长度模式、线位容差、权重与留出、直股、配对与特殊限制 | 保持共同规则。某种搭线独有的直股用 hypothesis 限定 |
+| `motion.json` | yoyo/3 骨架、双手、球和配重、球轴、绳芯路径、指面支点、收放、余量与步骤 | 每个解释完整重算并单独命名 |
+
+可选的 `candidates.json` 是模型建议。只有 takeCandidates 选中的轨迹才参与求解。候选可以被稀疏修订覆盖，实测球和配重位置优先。零分估计只能放在假设或候选中。复核报告独立于四层，重算后应重新生成。
+
+## Agent 何时读哪些内容
+
+1. 从 [Skill](../skills/yoyo-analysis/SKILL.md) 判断工作类型。新片读[候选与观测](../skills/yoyo-analysis/references/CANDIDATES.md)，已有工程读 [局部窗口](../skills/yoyo-analysis/references/TIMELINE.md)，已有动作可直接 summarize、inspect、diagnose。看原片时保持解码方向，先描线再查看估计。
+2. inspect-calibration 读取观测表，优先处理 pending、低置信与重复曝光边界。填写具名短线，遮挡两侧各一条。只在可观察的事实发生纠正时修订这一层。观测原始字节的 SHA-256 写入 hypotheses 的 observationsSha256。改动观测后须重新核对引用。
+3. 对同一段建立最小差异。共享 visits、events 和 shape，把分歧放入 cases 中的 edits。每次经过单独命名，含同指回股和多次经过 Y0。用 `frame + line` 找像素证据，用 `between` 指定沿材料方向的两个经过。无法判断就省略归属。见[完整双假设示例](../skills/yoyo-analysis/references/CANDIDATES.md#同一份观测两种解释)。
+4. 对每个要试的假设运行 validate-calibration，再执行 analyze 和 review。检查局部窗口及首尾相邻帧。保留失败假设与错误原因，修订时只改对应层。compare-reviews 只比较同原片、同组别、同采样轴的报告。
+
+## 求解器实际做了什么
+
+| 阶段 | 数据与约束 | 核心代码 |
+| --- | --- | --- |
+| 采样和跟踪 | 统一时间轴和分析像素系。自动路径从姿态和像素推测轨迹与接触。标定路径仍从原片提取身体和手部关键点 | analysis/sampling.py、analyze.py |
+| 编译与校验 | 先应用选定假设的区间修改，再按最终路线解析股。arm 可作形状锚点，导向点、释放点、贴指弧不增加物理股序。校验端点、接触顺序、每帧最多一次搭脱、支点身份、区间互斥及深度条件 | analysis/project.py、timeline.py、calibration_spec.py |
+| 三维重建 | 以肩中心为原点，像素按比例换算为米，Y 翻转，+Z 朝向镜头。插值深度、握点和导向点，结合手型先验与手臂可达性拟合骨架。球轴由独立观测确定 | analysis/calibration.py、rig、physics/axle.py |
+| 深度、碰撞和接触 | 避开头、手臂等，检查相对深度，处理松圈、绕臂、脱线、回股和实测曲线。对配重和球检查帧间扫掠。达到几何限值仍须核对原片 | physics/collision.py、reach.py、armcord.py |
+| 整绳和指面 | phase_schedule 统一卷绕。先按材料预算处理直股、松弛和特殊路径，再用动力学调整自由点、拟合手指和绕行弧。相邻帧按经过身份保留绕行先验 | physics/cord.py、length.py、dynamics.py、fingers.py、surface.py |
+| 输出与验收 | 结构校验、源帧回投、播放器插值、实际绘制球槽分别检查。播放端恢复省略的时间、轴和腕点，匹配共同支点再插值自由段 | motion.py、checks、web/motion.js、cord.js、groove.js |
+
+这是原片驱动的运动重建。默认 adaptive 下，整绳长度等于卷绕量、三维中心线弧长与未解释余量之和。fixed 需用完放出长度。余量本身不能确定遗漏的绳段在哪里。求解器没有根据张力反推球的完整加速度或自旋。
+
+## 如何读失败
+
+| 现象 | 优先检查 |
+| --- | --- |
+| 原片、帧率或观测摘要不符 | 文件来源、采样及修订记录，禁止直接换摘要沿用未核对的引用 |
+| 标线名不存在、between 不相邻 | 该帧原始线名和最终 visits，检查提前搭线或延后释放 |
+| 超预算、深度或特殊约束冲突 | 先看球和握点是否跟错，再看尺度、漏股、绕行和卷绕时序 |
+| 整绳误差小，指定股误差大 | 可能命中了另一股。复核折返、重叠和遮挡顺序 |
+| 源帧通过但播放穿插 | 加密 substeps，检查接触边界、指面和球槽。离散采样不能证明连续无碰撞 |
+| 对照报告出现 assignmentsDiffer | 使用整绳回投误差筛查可疑帧，无法据此确认股归属 |
+
+visible 要求完整描线、遮挡圆列表与正容差。partial 和 uncertain 的误差只作提示。review 用途的线不参与拟合，只有事先留出且没有据此调整其他输入时，才可用作独立检查。详见[逐线证据](../skills/yoyo-analysis/references/EVIDENCE.md)。
+
+## 一次受控试算
+
+对「绕臂、铁塔与三角」的 180 帧样片，[假设文件](../calibrations/2438113e5d5fa0fcd999b0e7a113d00692dcbefd883e05670dc11e0e89c72674/hypotheses.json)保留默认解释 main，另有对照解释 late。只将第 70–73 帧改成 R10 经 L7 到 Y0，L7 到 Y0 之间保留 toss，第 74 帧恢复原路线。该试验相当于推迟 R7 搭线。两版都用 1.16 米、338 像素/米、adaptive，按每个帧间隔八等分复核。
+
+| 指标 | main | late |
+| --- | ---: | ---: |
+| 第 70–73 帧，每帧最差描线误差的均值 | 5.211 px | 7.323 px |
+| 第 73 帧标线 s2 到整绳的误差 | 3.897 px | 14.676 px |
+| 全片可做双向线位检查的帧数 | 34 / 180 | 34 / 180 |
+| 双向检查超限帧数 | 0 | 0 |
+
+原解释的局部拟合较好。争议区间有一帧 partial、三帧 uncertain，没有可直接比较的共同直股，且描线参与了拟合。两版均通过全片可做双向检查的 34 帧，这个结果无法验证第 70 帧是否真的搭上右食指。
+
+### 复现对照
+
+需要本地模型和对应的实拍样片。运行 `node yoyo.mjs scratch` 后，将下方 scratch/run-example 替换为实际目录。以 practice.mp4 代表同一原片。入口根据原片摘要自动找到标定目录。先用 `node yoyo.mjs calibration-schema --layer hypotheses` 查看假设字段，其他层可将参数换为 observations、constraints 或 candidates。
+
+```text
+node yoyo.mjs analyze practice.mp4 -d 1A --hypothesis main -o scratch/run-example/main.json
+node yoyo.mjs analyze practice.mp4 -d 1A --hypothesis late -o scratch/run-example/late.json
+node yoyo.mjs review practice.mp4 scratch/run-example/main.json --hypothesis main --substeps 8 --report scratch/run-example/main-review.json
+node yoyo.mjs review practice.mp4 scratch/run-example/late.json --hypothesis late --substeps 8 --report scratch/run-example/late-review.json
+node yoyo.mjs compare-reviews scratch/run-example/main-review.json scratch/run-example/late-review.json --frames 70:73
+```
