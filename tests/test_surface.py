@@ -1,11 +1,12 @@
 """Contact geometry independent of the tracking and arm fitters."""
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from copycat.physics.cord import anchor, arc
 from copycat.physics.fingers import DISPLAY, finger_report
-from copycat.physics.surface import project, reserve_folds
+from copycat.physics.surface import project, register, reserve_folds
 
 
 def frame(route, ball_x=.25):
@@ -25,6 +26,20 @@ class Surface(unittest.TestCase):
         self.assertEqual(report["penetrations"], [])
         self.assertEqual((route[0], route[-1]), ("R10", "Y0"))
         return route, np.array([anchor(f, k) for k in route])
+
+    def test_only_inferred_support_can_slide_on_a_blocked_phalanx(self):
+        f = dict(frame(["R10", "L7", "Y0"]), body=[])
+        def blocked(trial, index, marks, *args, **kwargs):
+            if not marks or marks[0]["along"]<.5:
+                raise ValueError("blocked")
+            return project(trial,index,marks,*args,**kwargs)
+
+        with patch("copycat.physics.surface.project",side_effect=blocked):
+            with self.assertRaisesRegex(ValueError,"blocked"):
+                register(f,0,[dict(joint="L7",along=0.,side="auto")],{},None,True,None,0)
+            register(f,0,None,{},None,True,None,0)
+        contact, = [k for k in f["strings"][0] if isinstance(k,dict)]
+        self.assertEqual((contact["joint"],contact["along"]),("L7",.5))
 
     def test_requested_hemisphere_and_station_on_a_straight_span(self):
         f = frame(["R10", "L7", "Y0"])

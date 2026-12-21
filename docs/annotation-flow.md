@@ -23,6 +23,8 @@
 
 ## Agent 何时读哪些内容
 
+球心核实后，在判断搭轴或入槽之前执行[球轴识别与校准](../skills/yoyo-analysis/references/AXLE.md)。用 `cups.json` 辅助选择双杯可辨的独立曝光，记录初始轴、转向区间及遮挡。重算后核对 review 中的 `axle.cupProjection` 与工作台正面投影。若球轴朝镜头且能看到两个分离的杯体，即使与计划一致也要回看原片。
+
 1. 从 [Skill](../skills/yoyo-analysis/SKILL.md) 判断工作类型。新片读[候选与观测](../skills/yoyo-analysis/references/CANDIDATES.md)，已有工程读 [局部窗口](../skills/yoyo-analysis/references/TIMELINE.md)，已有动作可直接 summarize、inspect、diagnose。看原片时保持解码方向，先描线再查看估计。
 2. inspect-calibration 读取观测表，优先处理 pending、低置信与重复曝光边界。填写具名短线，遮挡两侧各一条。只在可观察的事实发生纠正时修订这一层。观测原始字节的 SHA-256 写入 hypotheses 的 observationsSha256。改动观测后须重新核对引用。
 3. 对同一段建立最小差异。共享 visits、events 和 shape，把分歧放入 cases 中的 edits。每次经过单独命名，含同指回股和多次经过 Y0。用 `frame + line` 找像素证据，用 `between` 指定沿材料方向的两个经过。无法判断就省略归属。见[完整双假设示例](../skills/yoyo-analysis/references/CANDIDATES.md#同一份观测两种解释)。
@@ -32,16 +34,18 @@
 
 | 阶段 | 数据与约束 | 核心代码 |
 | --- | --- | --- |
-| 采样和跟踪 | 统一时间轴和分析像素系。自动路径从姿态和像素推测轨迹与接触。标定路径仍从原片提取身体和手部关键点 | analysis/sampling.py、analyze.py |
+| 采样和跟踪 | 统一时间轴和分析像素系。自动路径从姿态和像素推测轨迹与接触。标定路径仍从原片提取身体和手部关键点 | analysis/sampling.py、analyze.py、cups.py |
 | 编译与校验 | 先应用选定假设的区间修改，再按最终路线解析股。arm 可作形状锚点，导向点、释放点、贴指弧不增加物理股序。校验端点、接触顺序、每帧最多一次搭脱、支点身份、区间互斥及深度条件 | analysis/project.py、timeline.py、calibration_spec.py |
 | 三维重建 | 以肩中心为原点，像素按比例换算为米，Y 翻转，+Z 朝向镜头。插值深度、握点和导向点，结合手型先验与手臂可达性拟合骨架。球轴由独立观测确定 | analysis/calibration.py、rig、physics/axle.py |
-| 深度、碰撞和接触 | 避开头、手臂等，检查相对深度，处理松圈、绕臂、脱线、回股和实测曲线。对配重和球检查帧间扫掠。达到几何限值仍须核对原片 | physics/collision.py、reach.py、armcord.py |
+| 深度、碰撞和接触 | 按身体绕行标注生成后颈或肘外侧的绳弧，避开头颈、胸肩和手臂，检查相对深度，处理松圈、绕臂、脱线、回股和实测曲线。对配重和球检查帧间扫掠。达到几何限值仍须核对原片 | physics/collision.py、reach.py、armcord.py、torso.py |
 | 整绳和指面 | phase_schedule 统一卷绕。先按材料预算处理直股、松弛和特殊路径，再用动力学调整自由点、拟合手指和绕行弧。相邻帧按经过身份保留绕行先验 | physics/cord.py、length.py、dynamics.py、fingers.py、surface.py |
 | 输出与验收 | 结构校验、源帧回投、播放器插值、实际绘制球槽分别检查。播放端恢复省略的时间、轴和腕点，匹配共同支点再插值自由段 | motion.py、checks、web/motion.js、cord.js、groove.js |
 
 这是原片驱动的运动重建。默认 adaptive 下，整绳长度等于卷绕量、三维中心线弧长与未解释余量之和。fixed 需用完放出长度。余量本身不能确定遗漏的绳段在哪里。求解器没有根据张力反推球的完整加速度或自旋。
 
 ## 如何读失败
+
+遇到绕头或绕肘，先在原片找入线和出线，再在对应股上标注 [bodyWraps](../skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)。碰撞检查只能排除穿模，颈前和颈后都可能有足够净距。逐帧查看中面交点的方向，再对帧间时刻检查实际绘制路径的胸肩净距。仅有局部描线时，保留遮挡假设的证据和不确定性。
 
 | 现象 | 优先检查 |
 | --- | --- |

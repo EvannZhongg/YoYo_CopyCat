@@ -718,8 +718,8 @@ def refine_supports(frames,neighbors,guard):
 
 def audit(frames,division,steps=8):
     """Sample the single-cord player. Separate handoffs from other near passes."""
-    from copycat.physics.armcord import body_gaps
-    arm_min = head_min = np.inf
+    from copycat.physics.armcord import LIMBS, TORSO, body_gaps
+    arm_min = torso_min = neck_min = head_min = np.inf
     count,exceptions,drift = 0,[],0.
     other,transitions,collisions = [],[],[]
     for i,paths in intervals(frames,division,steps):
@@ -730,7 +730,9 @@ def audit(frames,division,steps=8):
         for u,pose,xyz,_,error in rows:
             count += 1
             body_gap = body_gaps(pose["body"],xyz)[0]
-            arm_min = min(arm_min,body_gap[:-1].min())
+            arm_min = min(arm_min,body_gap[:len(LIMBS)].min())
+            torso_min = min(torso_min,body_gap[TORSO].min())
+            neck_min = min(neck_min,body_gap[-2].min())
             head_min = min(head_min,body_gap[-1].min())
             drift = max(drift,error)
             for hit in penetrations(pose,xyz,a["strings"][0]):
@@ -747,4 +749,6 @@ def audit(frames,division,steps=8):
     return dict(samples=count,maxLengthErrorMm=float(drift*1000),fingerReview=exceptions,
                 otherStrandReview=other,transitionReview=transitions,penetrations=collisions,
                 minArmClearanceMm=round(float(arm_min)*1000,3),
+                minCordTorsoClearanceMm=round(float(torso_min)*1000,3),
+                minCordNeckClearanceMm=round(float(neck_min)*1000,3),
                 minCordHeadClearanceMm=round(float(head_min)*1000,3))

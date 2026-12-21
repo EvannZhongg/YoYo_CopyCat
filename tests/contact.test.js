@@ -1,6 +1,7 @@
 import manifest from '../models/manifest.json' with {type:'json'}
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {fitSurfaceLength} from '../web/contact.js'
 import {position,sampleCord as sample} from '../web/cord.js'
 
 const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['1A'].profile])
@@ -9,6 +10,37 @@ const sampleWeightCord=sample.bind(null,manifest.profiles[manifest.divisions['5A
 const distance=(a,b)=>Math.hypot(...a.map((v,k)=>v-b[k]))
 const length=path=>path.slice(1).reduce((l,p,i)=>l+distance(p,path[i]),0)
 const raw=f=>f.strings[0].map(k=>position(f,k))
+
+test('surface length compensation cannot cut back through a turning chest',()=>{
+  for(const rotate of [p=>p,([x,y,z])=>[z,y,-x]]){
+    const body=Array.from({length:17},()=>[0,-.49,0])
+    body[5]=rotate([.19,0,0])
+    body[6]=rotate([-.19,0,0])
+    body[3]=body[4]=rotate([0,.18,.02])
+    const hand=Array.from({length:21},()=>[2,2,2])
+    const curve=[[-.075,-.085,.111],[0,-.085,.118],[.075,-.085,.111]].map(rotate)
+    const result=fitSurfaceLength(curve,[curve[0],curve[2]],{body,L:hand,R:hand},[0,0,2],null,0)
+    const r=Math.max(...manifest.rig.chestProfile.map(p=>p[0]))
+    assert.ok(distance(result[1],[0,-.085,0])>=r*manifest.rig.chestScaleZ+manifest.cordDiameterMm/2000)
+  }
+})
+
+test('a moving neck can deflect a free span within the exposed length',()=>{
+  const r=manifest.rig.neckRadius+manifest.cordDiameterMm/2000
+  const make=x=>{
+    const body=Array.from({length:17},()=>[0,-1,0])
+    body[3]=body[4]=[x,.21,0]
+    body[5]=[x+.2,0,0]
+    body[6]=[x-.2,0,0]
+    const a=[-.12,.05,-r+.004],b=[.12,.05,-r+.004]
+    return {body,R:{10:a},balls:[b],strings:[['R10',[0,.05,a[2]],'Y0']],unresolved:[.04]}
+  }
+  const a=make(-.23),b=make(.23),before=JSON.stringify([a,b])
+  const mid=sampleCord(a,b,0,.5)
+  assert.ok(length(mid)<=.280001)
+  assert.ok(mid.some(p=>p[2]<-r))
+  assert.equal(JSON.stringify([a,b]),before)
+})
 
 function pose(z,x=.04){
   // The thumb sweeps through the middle of a long edge. Neither endpoint

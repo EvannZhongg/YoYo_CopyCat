@@ -3,7 +3,7 @@ from bisect import bisect_left
 
 import numpy as np
 
-from copycat.physics.armcord import LIMBS, body_gaps, head_gaps
+from copycat.physics.armcord import LIMBS, TORSO, body_gaps, neck_frame
 from copycat.physics.collision import ball_radius
 from copycat.motion import CATALOG, DIVISIONS, RIG, ball_profile
 from copycat.checks.ballcheck import audit_ball, inspect_surface
@@ -55,12 +55,31 @@ def ball_head_mm(body, balls, radius):
     return round(float(gap)*1000,3)
 
 
+def nape_crossings(body,points):
+    """Signed depth at each centre-plane crossing within the neck capsule's height."""
+    basis = neck_frame(body)
+    if basis is None or len(points)<2:
+        return []
+    base,length,up,rear,lateral = basis
+    p = points-base
+    side = p@lateral
+    ids = np.flatnonzero((side[:-1]<0)!=(side[1:]<0))
+    t = side[ids]/(side[ids]-side[ids+1])
+    hits = p[ids]+(p[ids+1]-p[ids])*t[:,None]
+    height = hits@up
+    valid = (height>=-RIG["neckRadius"]) & (height<=length)
+    return (1000*(hits[valid]@rear)).round(3).tolist()
+
+
 def source_frame(i, frame, radius):
     body = np.asarray(frame["body"])
-    gaps = np.min([body_gaps(body, np.array([anchor(frame, k) for k in path]))[0].min(1)
-                   for path in frame["strings"]],axis=0)
-    return dict(frame=i, t=frame["t"], armClearanceMm=round(float(gaps[:-1].min())*1000, 3),
+    paths = [np.array([anchor(frame,k) for k in path]) for path in frame["strings"]]
+    gaps = np.min([body_gaps(body,p)[0].min(1) for p in paths],axis=0)
+    return dict(frame=i, t=frame["t"], armClearanceMm=round(float(gaps[:len(LIMBS)].min())*1000, 3),
                 unresolved=frame.get("unresolved"),
+                cordTorsoClearanceMm=round(float(gaps[TORSO].min())*1000,3),
+                cordNeckClearanceMm=round(float(gaps[-2])*1000,3),
+                neckCrossingsMm=[nape_crossings(body,p) for p in paths],
                 cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
                 ballHeadClearanceMm=ball_head_mm(body,np.asarray(frame["balls"]),radius),
                 fingers=finger_report(frame))
@@ -85,14 +104,19 @@ def player_checks(frames, times, *, division, annotate=None):
         body = (1-u)*np.asarray(a["body"]) + u*np.asarray(b["body"])
         gaps = body_gaps(body, np.asarray(item["path"]))[0].min(axis=1)
         drawn = np.asarray(item["surface"])
-        surface = head_gaps(body,drawn)[0].min() if len(drawn)>=2 else None
+        surface = body_gaps(body,drawn)[0].min(axis=1) if len(drawn)>=2 else None
         balls = (1-u)*np.asarray(a["balls"])+u*np.asarray(b["balls"])
         shell, bearing = inspect_surface(a, b, item, profile)
         row = dict(t=t, between=[i, j], fraction=u, length=item["length"],
                          penetrations=sampled_penetrations(a,b,u,item["surface"]),
-                         armClearanceMm=dict(zip(LIMBS, (gaps[:-1]*1000).round(3).tolist())),
+                         armClearanceMm=dict(zip(LIMBS, (gaps[:len(LIMBS)]*1000).round(3).tolist())),
+                         cordTorsoClearanceMm=round(float(gaps[TORSO].min())*1000,3),
+                         cordNeckClearanceMm=round(float(gaps[-2])*1000,3),
+                         surfaceTorsoClearanceMm=round(float(surface[TORSO].min())*1000,3) if surface is not None else None,
+                         surfaceNeckClearanceMm=round(float(surface[-2])*1000,3) if surface is not None else None,
+                         surfaceNeckCrossingsMm=nape_crossings(body,drawn),
                          cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
-                         surfaceHeadClearanceMm=round(float(surface)*1000,3) if surface is not None else None,
+                         surfaceHeadClearanceMm=round(float(surface[-1])*1000,3) if surface is not None else None,
                          ballHeadClearanceMm=ball_head_mm(body,balls,radius),
                          shellClearanceMm=round(shell*1000, 3) if shell is not None else None,
                          bearingClearanceMm=round(bearing*1000, 3) if bearing is not None else None)
@@ -125,6 +149,8 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
                   fingerReview=[r["frame"] for r in rows if r["fingers"]["nearMm"]],
                   otherStrandReview=[r["frame"] for r in rows if r["fingers"]["otherStrandNear"]],
                   minArmClearanceMm=min(r["armClearanceMm"] for r in rows),
+                  minCordTorsoClearanceMm=min(r["cordTorsoClearanceMm"] for r in rows),
+                  minCordNeckClearanceMm=min(r["cordNeckClearanceMm"] for r in rows),
                   minCordHeadClearanceMm=min(r["cordHeadClearanceMm"] for r in rows),
                   minBallHeadClearanceMm=min(r["ballHeadClearanceMm"] for r in rows), sourceFrames=rows)
     if spec["counterweight"]:

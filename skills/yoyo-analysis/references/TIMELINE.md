@@ -9,7 +9,7 @@ node yoyo.mjs timeline-schema
 node yoyo.mjs patch-schema
 ```
 
-摘要给出包含假设名和所有输入摘要的 baseSha256、状态计数、支点序列段数、路线键和球或配重的零评分帧。窗口的 timeline 按支点顺序分段，boundaries 是相邻的外部帧。tracks 包括两侧插值键，ball 和 weight 每行首项为帧号。observations 返回原片行，lineRules 列出按最终路线解析的[逐线规则](EVIDENCE.md)。请求 guides 时，已用的具名折点和区间内有坐标但尚未引用的 unusedGuides 分开列出。窗口的 constraints 汇总当前假设的生效设置，其中收放按区间终点，步骤按起点。写回时查[分层字段表](CALIBRATION.md)。窗口省略三维求解网格。
+摘要给出包含假设名和所有输入摘要的 baseSha256、状态计数、支点序列段数、路线键和球或配重的零评分帧。窗口的 timeline 按支点顺序分段，boundaries 是相邻的外部帧。tracks 包括两侧插值键，ball 和 weight 每行首项为帧号。observations 返回原片行，lineRules 列出按最终路线解析的[逐线规则](EVIDENCE.md)。请求 guides 时，窗口分别列出已用像素折点 guides、已用身体绕行 bodyWraps 和区间内有坐标但未引用的 unusedGuides。窗口的 constraints 汇总当前假设的生效设置，其中收放按区间终点，步骤按起点。写回时查[分层字段表](CALIBRATION.md)。窗口省略三维求解网格。
 
 ## 一次写出一个完整区间
 
@@ -42,6 +42,7 @@ node yoyo.mjs patch-schema
 - 若原标定未指定 id，窗口用 start、end 表示两端。中间经过点在首段为 v1、v2 等，后续段带原段起帧前缀。例如从第 70 帧起发生搭线，在第 75 帧查询时会看到 f70_v1。请直接引用窗口返回的 id，支点顺序改变后分段修改。
 - events 可省略。时间必须晚于初始帧且非递减。pickup 在两个相邻 id 之间新增一次经过，搭轴也用 pickup。release 当帧起移除。slide 只允许同一手指，参数保持到下次修改，滑移请补可辨关键帧。每帧至多一次搭脱，一个 id 每帧只能操作一次。脱离后再搭需新 id。
 - shape 可省略。between 两项为相邻的经过 id，方向沿材料顺序。via 中只能有已定义的导向点名和 releaseGuide。同一股的区间不可重叠。折点坐标用 guides 轨迹，普通投影交叉不应共用名字。
+- [身体绕行](CALIBRATION.md#身体绕行)与像素折点共用 via。例如在 hypotheses.json 中定义 nape 后，把 `{"start":20,"end":35,"between":["tie","end"],"via":["nape"]}` 放到 shape。这里 tie 和 end 是本段相邻的经过 id。若中途搭指，按新的相邻关系拆开区间，保留同一绕行名称。绕行本身不增加手指支点。`setShape` 可以更换引用，绕行定义和证据在 hypotheses.json 里修改。
 - 形状变化频繁时，先读出区间 timeline，将其某段直接加 op 用作补丁。跨越特殊约束时核对 constraints。修改支点后同步复核 assignments 的股归属与 straightSpans。
 
 ## 局部操作

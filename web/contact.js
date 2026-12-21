@@ -1,8 +1,14 @@
 // Metres. Inflate the displayed phalanges by the cord radius.
 import manifest from '../models/manifest.json' with {type:'json'}
 const radii=manifest.geometry.fingerRadiiMm.map(mm=>(mm+manifest.cordDiameterMm/2)/1000)
-const headGuard=manifest.rig.headRadius+manifest.cordDiameterMm/2000+.001
+const guardPad=manifest.cordDiameterMm/2000+.0015
 const headCenter=body=>lerp(body[3],body[4],.5)
+const shoulderCenter=body=>lerp(body[5],body[6],.5)
+function headAndNeck(from,to=from,x=0){
+  const head=lerp(headCenter(from),headCenter(to),x)
+  const base=lerp(shoulderCenter(from),shoulderCenter(to),x)
+  return [[head,head,manifest.rig.headRadius+guardPad],[base,head,manifest.rig.neckRadius+guardPad]]
+}
 const lerp=(a,b,t)=>a.map((v,i)=>v+t*(b[i]-v))
 const clamp=x=>Math.max(0,Math.min(1,x))
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])
@@ -142,16 +148,6 @@ function limits(path,pins,from,to,x,walls,reach,throat){
   // cup projection still has to accommodate the finger clearance.
   const free=path.map(p=>Math.max(0,Math.min(cap,...balls.map(b=>distance(p,b)-throat))))
   for(const i of pins)free[i]=0
-  if(from.body&&to.body){
-    const head=lerp(headCenter(from.body),headCenter(to.body),x)
-    for(let i=1;i<path.length;i++){
-      const h=approach(head,head,path[i-1],path[i],headGuard+cap)
-      if(!h)continue
-      const margin=Math.max(0,h.gap-headGuard)
-      free[i-1]=Math.min(free[i-1],margin)
-      free[i]=Math.min(free[i],margin)
-    }
-  }
   if(from.body&&to.body)for(const j of [5,6,7,8]){
     const a=lerp(from.body[j],to.body[j],x),b=lerp(from.body[j+2],to.body[j+2],x)
     const r=j<=6?.066:.059,s=j<=6?.050:.035
@@ -208,6 +204,54 @@ export function fingerCapsules(pose,pad=0){
   return obstacles
 }
 
+// The same supporting planes as physics/torso.py. The final bearing
+// length correction must not pull a solved bend back through the collar.
+const rig=manifest.rig
+const unit=v=>v.map(x=>x/Math.hypot(...v))
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
+const chestPlanes=(()=>{
+  const normals=[[0,1,0],[0,-1,0]]
+  for(let i=1;i<rig.chestProfile.length;i++){
+    const [r,y]=rig.chestProfile[i], [r0,y0]=rig.chestProfile[i-1]
+    if(y<=y0)continue
+    for(let j=0;j<rig.chestPlaneCount;j++){
+      const t=j*2*Math.PI/rig.chestPlaneCount
+      normals.push(unit([Math.cos(t),(r0-r)/(y-y0),Math.sin(t)/rig.chestScaleZ]))
+    }
+  }
+  return normals.map(n=>{
+    const radial=Math.hypot(n[0],n[2]*rig.chestScaleZ)
+    return [n,Math.max(...rig.chestProfile.map(([r,y])=>radial*r+n[1]*y))+guardPad]
+  })
+})()
+
+function torsoMargins(body,curve,obstacles){
+  const center=shoulderCenter(body)
+  for(const p of [body[5],body[6]])obstacles.push([p,p,rig.shoulderRadius+guardPad])
+  if(!body[11]||!body[12])return
+  const axis=sub(center,lerp(body[11],body[12],.5))
+  const facing=cross(sub(body[5],body[6]),axis)
+  if(Math.hypot(...facing)<1e-8)return
+  const up=unit(axis),front=unit(facing),side=cross(up,front)
+  for(const sign of [1,-1]){
+    const [x,y,z]=rig.collar
+    const collar=center.map((c,k)=>c+sign*x*side[k]+y*up[k]+z*front[k])
+    obstacles.push([collar,body[sign===1?5:6],rig.clavicleRadius+guardPad])
+  }
+  const local=curve.map(p=>{
+    const q=sub(p,center)
+    return [dot(q,side),dot(q,up),dot(q,front)]
+  })
+  return (i,limit)=>{
+    let margin=0
+    for(const [n,h] of chestPlanes){
+      margin=Math.max(margin,Math.min(dot(n,local[i-1]),dot(n,local[i]))-h)
+      if(margin>=limit)return limit
+    }
+    return margin
+  }
+}
+
 // The bearing replaces an axle-centre visit with an arc. Pay for that
 // difference from existing slack, leaving the hub, contacts and crossings
 // intact. Limit each endpoint by the clearance of BOTH incident edges.
@@ -227,9 +271,9 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap) {
     return Math.abs(z)>=cap-1e-9 ? Math.sign(z) : 0
   })
   const anchors=new Set([0,curve.length-1])
-  const head=headCenter(pose.body)
-  const obstacles=[[head,head,headGuard],...fingerCapsules(pose,.00045)]
+  const obstacles=[...headAndNeck(pose.body),...fingerCapsules(pose,.00045)]
   for(let j=5;j<9;j++)obstacles.push([pose.body[j],pose.body[j+2],j<=6?.068:.061])
+  const marginAt=torsoMargins(pose.body,curve,obstacles)
   const seen=new Map()
   for(let i=0;i<curve.length;i++){
     const key=curve[i].join(',')
@@ -242,7 +286,7 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap) {
        pose.L.some(p=>distance(curve[i],p)<1e-7) ||
        pose.R.some(p=>distance(curve[i],p)<1e-7))anchors.add(i)
     if(!i)continue
-    let margin=limit
+    let margin=marginAt ? marginAt(i,limit) : limit
     const bound=(a,b,r)=>{
       const h=approach(a,b,curve[i-1],curve[i],r+margin)
       if(h)margin=Math.max(0,h.gap-r)
@@ -498,6 +542,12 @@ function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat){
 // Resolve a unilateral contact without changing a source frame. All
 // constraints are reconstructed for this time, independent of play order.
 export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat){
+  // Interpolation cuts chords across a rotating wrap. Resolve those hits
+  // with the same pins and material budget as a moving finger.
+  if(from.body&&to.body){
+    const guards=headAndNeck(from.body,to.body,x)
+    digits=digits.concat(guards.map(([a,b,radius])=>({a,b,radius,centers:[]})))
+  }
   const collisions=contacts(curve,digits)
   const excess=p=>exact?Math.abs(length(p)-limit):Math.max(0,length(p)-limit)
   if(!collisions.length && excess(curve)<1e-7)return curve

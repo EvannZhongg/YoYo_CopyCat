@@ -8,6 +8,7 @@ import imageio_ffmpeg
 import numpy as np
 
 from copycat.analysis.calibration import lookup
+from copycat.analysis.cups import cup_pair, compare_cups
 from copycat.analysis.calibration_spec import FINGERS, PINS
 from copycat.physics.cord import anchor
 from copycat.checks.linecheck import projection, weak_span, check_frames, compare_lines
@@ -119,6 +120,8 @@ def compare_reports(first, second, frames=None):
                         drawnPenetrations=len(drawn["penetrations"]),
                         shellFailures=len(drawn["failedSeconds"]),
                         minArmClearanceMm=min(r["minArmClearanceMm"],sub["minArmClearanceMm"]),
+                        minCordTorsoClearanceMm=min(r["minCordTorsoClearanceMm"],sub["minCordTorsoClearanceMm"]),
+                        minCordNeckClearanceMm=min(r["minCordNeckClearanceMm"],sub["minCordNeckClearanceMm"]),
                         minCordHeadClearanceMm=min(r["minCordHeadClearanceMm"],sub["minCordHeadClearanceMm"]),
                         minBallHeadClearanceMm=r["minBallHeadClearanceMm"],
                         maxAbsDrawnLengthDeltaMm=drawn["maxAbsDrawnLengthDeltaMm"])
@@ -242,6 +245,7 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
         raise ValueError("--at 需要 --report 保存实际插值线位")
     checked_ids = {row["frame"] for row in checked if row["passed"] is not None}
     hints = []
+    pairs = []
     ppm = spec["pixelsPerMeter"]
     writer = None
     with open_video(video) as (plan, images):
@@ -255,6 +259,7 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
                 ball = np.asarray(spec["ball"][i][:2])
                 xy = projection(frames[i],ball,ppm)
                 if report:
+                    pairs.append(cup_pair(image, spec["ball"][i], clip.division, ppm))
                     masks = [[*ball,12]]
                     for hand in ("L","R"):
                         center = anchor(frames[i],hand+("10" if hand==side else "7"))
@@ -303,6 +308,9 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
                       supportAudit=audit_supports(frames,spec.rope),
                       axle=audit_axes(frames, spec.axle, spec.axes), reviewQueue=hints,
                       meanWorstEdgePx=round(float(np.mean(errors)),3) if errors else None)
+        cups = compare_cups(pairs, [frame.axes[0] for frame in clip.frames])
+        result["axle"]["cupProjection"] = cups
+        print(f'双杯投影候选 {cups["measured"]} 帧，需复核 {len(cups["reviewFrames"])} 帧')
         report.write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf8")
         print(f"已标线 {len(errors)} 帧，双向复核 {len(checked_ids)} / {len(frames)} 帧，超限 {failed}")
         if result["supportAudit"]["mismatchedFrames"]:

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import TypeAdapter, Field, StrictFloat, StrictInt, model_validator
 
+from copycat.physics.armcord import WRAP_SEGMENTS
 from copycat.physics.axle import AxlePlan
 from copycat.motion import (DIVISIONS, FingerJoint, LengthMode, MotionName, Phase, Record, StepNote,
                             StepTitle, SupportSide, contact_id, one_contact_change)
@@ -171,11 +172,27 @@ def grip_joints(hand):
     return [side + ("10" if side == hand else "7") for side in "RL"]
 
 
+class NeckWrap(Record):
+    type: Literal["neck"]
+    entry: Side = Field(description="按材料顺序进入后颈的一侧，L/R 随肩部转动")
+    earCenterMm: XYZ | None = Field(None,description="落颈时双耳中点相对肩中心的毫米坐标，按躯干向左、向上、向前")
+    lift: list[tuple[Index, TrackScore]] = Field(min_length=1, description="[帧, 高度]，0 后颈、0.5 后脑、1 头顶")
+    evidence: Evidence
+
+
+class ElbowWrap(Record):
+    type: Literal["elbow"]
+    side: Side
+    entry: Literal["front","back"] = Field(description="按材料顺序，先经过朝镜头侧或背镜头侧")
+    evidence: Evidence
+
+
 class Kinematics(Record):
     name: MotionName
     axle: AxlePlan
     steps: list[StepKey] = Field(min_length=1, max_length=200)
     guides: dict[str, list[tuple[Index, Number, Number]]] = {}
+    bodyWraps: dict[VisitId, Annotated[NeckWrap | ElbowWrap, Field(discriminator="type")]] = {}
     curves: list[str] = []
     handYaw: dict[Side, list[tuple[Index, Number]]] = {}
     elbows: dict[Side, list[tuple[Index, Number, Number, Number]]] = {}
@@ -406,7 +423,13 @@ class CalibrationPlan(Mapping):
                 raise ValueError(f"第 {i} 帧卷绕量与 {phase} 状态冲突")
         self.rope = RopePlan(s, n)
         guides = set(s["guides"])
-        for name in guides:
+        wraps = set(s["bodyWraps"])
+        if wraps & guides:
+            raise ValueError("身体绕行与像素导向点不能同名")
+        for name,wrap in s["bodyWraps"].items():
+            if wrap["type"]=="neck":
+                check_keys(f"bodyWraps.{name}.lift",wrap["lift"],n)
+        for name in guides | wraps:
             if (not name or name.startswith("~") or name in RELEASE_ANCHORS | {"Y1", "CW", "arm"}
                     or any(c.isspace() for c in name)):
                 raise ValueError(f"导向点名称无效或与保留节点冲突 {name}")
@@ -432,8 +455,15 @@ class CalibrationPlan(Mapping):
         for i, route in enumerate(self.rope.routes):
             if route[0] != root or route[-1] != "Y0":
                 raise ValueError(f"第 {i} 帧绳路长度或端点错误")
+            if wraps.intersection(route):
+                if sum("earCenterMm" in s["bodyWraps"][k] for k in wraps.intersection(route))>1:
+                    raise ValueError(f"第 {i} 帧只能有一个双耳中点估计")
+                if i in self.rope.traced or set(route) & set(s["curves"]):
+                    raise ValueError(f"第 {i} 帧身体绕行不能与实测绳路或自动曲线混用")
+                if len(route)+WRAP_SEGMENTS*sum(k in wraps for k in route)>64:
+                    raise ValueError(f"第 {i} 帧身体绕行展开后超过 64 个节点")
             for key in route[1:-1]:
-                if (key not in PINS and key not in guides and not (key == "arm" and "armContact" in s)
+                if (key not in PINS and key not in guides and key not in wraps and not (key == "arm" and "armContact" in s)
                         and not (key.startswith("~") and key[1:] in RELEASE_ANCHORS)):
                     raise ValueError(f"第 {i} 帧引用未知节点 {key}")
                 if i in self.rope.traced and (key in s["curves"] or key == "arm" or key.startswith("~")):

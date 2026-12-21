@@ -626,7 +626,7 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
             if spec:
                 points = np.array([anchor(trial,k) for k in path])
                 if body_gaps(np.array(trial["body"]),points)[0].min()<0:
-                    raise ValueError("手臂或头部间隙不足")
+                    raise ValueError("手臂、胸肩或头颈间隙不足")
                 if visible and i in spec.rope.traced:
                     error += 8*spec["pixelsPerMeter"]*crossing_penalty(points)
         except ValueError as exc:
@@ -636,6 +636,17 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
         if best is None or error<best[0]-.1:
             best = error,trial,state
     if best is None:
+        # An inferred support can slide along its own phalanx. Never move
+        # an annotated contact or change the sequence of visits.
+        if spec is None and marks is None:
+            joints = [key for j,key,_ in visits(frame["strings"][index]) if j]
+            if len(joints)==1 and int(joints[0][1:])%4:
+                for along in (.25,.5,.75,1.):
+                    contact = dict(joint=joints[0],along=along,side="auto")
+                    try:
+                        return register(frame,index,[contact],prior,budget,adaptive,spec,i,previous)
+                    except ValueError:
+                        continue
         raise failure
     frame.update(best[1])
     return best[2]

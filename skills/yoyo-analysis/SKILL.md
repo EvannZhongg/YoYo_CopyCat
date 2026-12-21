@@ -1,6 +1,6 @@
 ---
 name: yoyo-analysis
-description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/3 回放。根据原片、记录 ID 或动作文件追踪球位与绳路，排查穿指和帧间穿插。为 1A 和 5A 逐帧标定搭绳指节、绕行侧、滑移及脱绳。
+description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/3 回放。根据原片、记录 ID 或动作文件追踪球位与绳路，排查穿指、穿胸肩和帧间穿插。为 1A 和 5A 识别双杯朝向、分段校准球轴，逐帧标定搭绳指节、绕后颈、过肘、滑移及脱绳。
 ---
 
 # 悠悠球招式分析
@@ -10,12 +10,14 @@ description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Copy
 | 任务 | 按需读取 |
 | --- | --- |
 | 新片提取球、配重、握点候选和补标 | [候选与观测表](references/CANDIDATES.md) |
+| 有原片时识别双杯、斜轴、水平动作和转向 | [球轴识别与校准](references/AXLE.md) |
 | 按事件标注搭脱、滑移、松圈，或只改几帧 | [时间线与局部编辑](references/TIMELINE.md) |
 | 指定某条线的股归属、拟合权重或留出复核 | [逐线证据](references/EVIDENCE.md) |
 | 标注球相对手或配重的深度 | [相对深度](references/DEPTH.md) |
 | 导入导出、坐标和整绳约束 | [动作协议与 API](references/PROTOCOL.md) |
 | 逐帧标注、改变接触、重解 1A 或 5A | [标定格式](references/CALIBRATION.md) 与 [指面标注示例](references/CALIBRATION.md#指面标注) |
 | 比较两个解、检查穿插、抽检某秒 | [几何诊断与原片验收](references/DIAGNOSTICS.md) |
+| 绕颈方向错误、跨肩穿模、漏掉绕肘 | [身体绕行标注](references/CALIBRATION.md#身体绕行) 与 [回放检查](references/DIAGNOSTICS.md#身体绕行) |
 | 重叠、绕臂、回股或遮挡争议 | [线位复核细则](references/LINE_REVIEW.md) |
 
 ## 准备
@@ -36,12 +38,22 @@ node yoyo.mjs scratch
 
 观察起手、接触、换层及片尾。按原片中的骨架连续跟踪 L/R，交叉和转身时沿肩、肘、腕确认同一只手。步骤中用「画面左侧」描述方向，用「系绳手」「托绳手」等描述分工。5A 从配重 CW 沿绳追到 Y0，按可见接触记录手指和脱手区间。标定时先标注原片，再看候选回投。示例组别按需替换。
 
+### 确认球心后，先校准球轴再判搭轴
+
+每次有原片的分析或修订都检查球轴，即使已有标定、自动回放通过校验或用户只指出搭脱问题。先读[球轴识别与校准](references/AXLE.md)。按原片逐球放大起手、稳定空转、搭脱前后、过头、转身和收球，记录能看到两杯的帧、看不清的区间和持续转向。不能从球心轨迹、绳线斜率或组别直接认定轴朝向镜头。
+
+1. 对支持标定的组别，执行下方 observe，先看原片，再用 `cups.json` 定位独立曝光，核对杯心连线、槽缝、杯口椭圆与拖影。没有候选仍要看关键帧。杯心上下排列提示球轴接近竖直、旋转平面可能接近水平。
+2. 对支持标定的组别，在 `hypotheses.json` 中写入有帧号依据的 `axle.axis` 与 `axle.turns`。稳定斜轴也要校准初值。证据不足时注明估计范围。裁切时重置首帧球轴、时间线和证据帧号，删去已裁掉的事件并重新绑定原片摘要。其他组别按[协议](references/PROTOCOL.md#球轴计划)逐球核对回放的 axes。
+3. 按下文标定流程重新求解。用 review 分别核对 `axle.mismatchedFrames` 和 `axle.cupProjection`，逐段检查球槽入口与回股。工作台关闭镜像，正面对照原片，侧面核查深度。交付时写明轴向变化、未确认的分量与时间段。
+
 ```text
 node yoyo.mjs models --check
-node yoyo.mjs analyze practice.mp4 -d 1A -o scratch/run-example/motion.json
+node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 ```
 
-默认按原片摘要和组别匹配标定，1A 系绳端由首条绳路确定。用 `--raw` 跳过标定，或用 `--calibration 标定目录` 试算独立标定，两者互斥。自动 1A、3A 主要判断直连、对侧食指搭绳和再搭轴，自动收放只在片头片尾识别。自动 5A 在配重与球之间估计接触并约束整绳，收放保持常态。配重误追、脱手和接回需按[5A 标定](references/FREEHAND.md)复核。
+需要初稿或已有匹配的标定时，执行 `node yoyo.mjs analyze practice.mp4 -d 1A -o scratch/run-example/motion.json`。当原片显示斜轴或转向而初稿未体现时，先完成分段标定与复核再交付。
+
+默认按原片摘要和组别匹配标定，1A 系绳端由首条绳路确定。无标定时 analyze 使用固定球轴，只能作为初稿。observe 的双杯候选不会自动写入动作。用 `--raw` 跳过标定，或用 `--calibration 标定目录` 试算独立标定，两者互斥。自动 1A、3A 主要判断直连、对侧食指搭绳和再搭轴，自动收放只在片头片尾识别。自动 5A 在配重与球之间估计接触并约束整绳，收放保持常态。配重误追、脱手和接回需按[5A 标定](references/FREEHAND.md)复核。
 
 ## 制作或修订标定
 
@@ -63,6 +75,12 @@ node yoyo.mjs analyze practice.mp4 -d 1A -o scratch/run-example/motion.json
 从绳头逐股追到末端。1A 只有开头的 R10 或 L10 是系绳端，5A 从 CW 起绳。其余手指接触都要绕指面，包括同一根系绳指上的回股。先跟踪绳在遮挡两侧的出线口和转折，再判断哪一指托起了哪一股。只有投影交叉时保留自由绳段。
 
 在 timeline 的 visits、pickup 或 slide 的 `ref` 中为每次搭线写 [support](references/CALIBRATION.md#指面标注)，用 `joint` 与 `along` 定位，`side` 指定绳经过的指面，`evidence` 写可见依据。看不清绕行侧用 `auto`，看不清是否搭线则分别试算并注明疑点。脱绳后移除该支点。由求解器生成接触坐标和绕行弧，勿把关节中心直接填进动作文件。
+
+## 绕头、过肘与胸肩穿插
+
+1. 先定位用户给出的秒数。用 `--at` 保留小数时刻，查看前后两帧和整段进入、保持、退出动作。原片只描可见绳芯，标清两侧出线、肘外缘折返及所属绳股。关闭镜像，以骨架侧和画面侧分别说明方向。
+2. 读 [时间线](references/TIMELINE.md) 的 timeline 和 guides 窗口。只有像素点或球的前后关系时，检查是否漏标了身体绕行。在 hypotheses.json 声明 [bodyWraps](references/CALIBRATION.md#身体绕行)，用 shape 的 via 指定绳股。绕颈核对进入侧和越顶高度，过肘核对手臂侧与入线方向。遮挡处注明推断依据，不能用增大绳长或放宽误差代替核对。
+3. 分开核对走向与穿插。背面观察后颈连续性，侧面复核胸肩和过肘深度。对照源帧、帧间绳路及球槽补偿后的绘制路径。走向不符时查绕行标注，接触处净距为负时查姿态和几何约束，仅绘制路径异常时查球槽补偿。[诊断字段与示例](references/DIAGNOSTICS.md#身体绕行)给出判断依据。交付时分别说明几何结果和原片可见程度。
 
 ## 先判断直股，再分配绳长
 

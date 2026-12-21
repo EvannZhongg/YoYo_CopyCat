@@ -12,8 +12,8 @@ def report(error):
         sourceFrames=[dict(frame=0,t=0.),dict(frame=1,t=.033333)],
         coverage=dict(fullyChecked=1), failed=[],supportAudit=dict(mismatchedFrames=[]),
         ropes=[dict(lengthMode="adaptive",unresolvedMm=dict(median=1,max=2,worstFrame=0))],
-        penetrationReview=[],minArmClearanceMm=3,minCordHeadClearanceMm=2,minBallHeadClearanceMm=3,
-        subframes=dict(penetrations=[],minArmClearanceMm=2,minCordHeadClearanceMm=3),
+        penetrationReview=[],minArmClearanceMm=3,minCordHeadClearanceMm=2,minCordTorsoClearanceMm=3,minCordNeckClearanceMm=3,minBallHeadClearanceMm=3,
+        subframes=dict(penetrations=[],minArmClearanceMm=2,minCordHeadClearanceMm=3,minCordTorsoClearanceMm=3,minCordNeckClearanceMm=2),
         ballSurface=dict(penetrations=[],failedSeconds=[],maxAbsDrawnLengthDeltaMm=2),
         straight=dict(review=[{"frame":0,"line":1,"span":0,"from":"R10","to":"L7",
                                "reason":"matched","spanErrorPx":error}]))

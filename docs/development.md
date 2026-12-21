@@ -19,9 +19,9 @@ node yoyo.mjs start
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、示范和播放器采样 | `motion`、`editing`、`assets`、`demo`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
-| [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`fingers`、`surface` |
+| [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
 | [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js` |
 | [models/](../models/) | 推理权重和几何参数 | `manifest.json` 提供统一骨架、球型尺寸、配重和组别映射 |
@@ -31,6 +31,8 @@ node yoyo.mjs start
 项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。统一入口把工作目录设为项目根目录，外部文件可用绝对路径。
 
 ## Agent 标注与验证
+
+[双杯方向检测](../copycat/analysis/cups.py)由 observe 和 review 复用。observe 带候选时按肩宽估计尺度，仅保存独立曝光的投影候选到 `cups.json`。review 按标定尺度和球心重测，写入 `axle.cupProjection`。此结果与核对标定向量的 `mismatchedFrames` 分开。检测不改变动作协议或标定结构，不能自动确定 Z 分量。
 
 [分层标注与实际试算](annotation-flow.md)记录各层职责、仿真约束及两个假设的对照。`calibration-schema` 与 `/api/calibration-schema` 提供同一份 Project Schema，顶层属性对应各独立文件的内容。`project.resolve` 核对文件摘要并编译选定的 case，`CalibrationPlan` 是内部求解输入。外部只接收分层工程。自动匹配及打包使用 `calibrations/<原片 SHA-256>/`，不分发试算回放与报告。
 
@@ -70,7 +72,9 @@ node yoyo.mjs test -p test_arm_anchor.py
 - 手部在同一个掌部坐标系内拟合 21 个点。食指到小指的指根保持固定间距，拇指单独对掌。求解器同时考虑关键点置信度、标定握点、指关节活动范围和邻帧姿态。未挂指近距优先移动自由绳段，再调整指关节。
 - 1A、3A 和 5A 在时间上按从绳头量起的弧长配对粒子，前后扫过整段，联合处理重力、惯性、弯曲、局部伸缩和绳长。按画面模式把放出长度用作上限，严格守恒模式要求等长。[直股诊断](rope-reconstruction.md)区分标注误差、求解形状和播放器插值。跳转或反向拖动不依赖上一张渲染画面。
 - 左上角的长度按协议中心线计算。1A、5A 绘制时绳线绕过球壳、与轴承相切，优先用自由段里的松量补偿长度差。空间或松量不足时仍会有残差。球面绕行、遮挡深度及绳结顺序属于估计。
-- 头部用双耳中点处半径 121 毫米的球包住旋转后的头壳和耳部。球和 5A 配重按相邻帧的相对运动求投影最近点，重叠时沿镜头方向留出间隙。1A、5A 标定求解把头部与双臂放在同一次绳长投影中，按整条线段检查，固定挂点，并用播放器插值回查帧间。有限采样仍可能漏掉极短的穿插。
+- 头部用双耳中点处半径 121 毫米的球包住旋转后的头壳和耳部。球和 5A 配重按相邻帧的相对运动求投影最近点，重叠时沿镜头方向留出间隙。1A、5A 标定求解把头部、颈部、胸壳、锁骨、肩头和双臂放在同一次绳长投影中，按整条线段检查，固定挂点，并用播放器插值回查帧间。有限采样仍可能漏掉极短的穿插。
+- 头、颈、肩、锁骨半径及胸壳旋转轮廓由 `manifest.rig` 提供。胸壳的分离面包围整个椭圆截面，取每段两个端点对同一平面的较小净距，再选分离最远的平面。该保守值在长弦、腰部凹陷及锁骨端部可能低估间隙。球槽绘制补偿沿用同一组分离面，限制每个端点的可移动距离。检查范围止于胸壳下缘，未覆盖骨盆和下肢。
+- 标定的 `bodyWraps` 按材料顺序展开为随姿态移动的三维弧线。投影时允许沿表面滑动。回放仍使用 yoyo/3 的点列和原有手指接触，不添加虚拟手指。核对绕行方向时结合后颈交点和[绘制路径诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)。
 
 ### 姿态与绳路的联调
 
@@ -80,7 +84,7 @@ node yoyo.mjs test -p test_arm_anchor.py
 
 肘点在满足上下臂骨长的圆上搜索，代价包括二维观测偏差、相对躯干的深度、躯干避让、掌向和相邻帧位移。前臂与掌向夹角超过 72° 时增加代价。求解后仍超过 76° 时，自动路径绕腕调整整手，标定路径绕握点调整，再求一次手腕和肘点。两个角度都是回放调参值。指位、可达性与避让冲突时，最终夹角可能更大。
 
-自动路径检测到背向镜头时，用手的位置估计球在身体前后的深度，并在同一次头部遮挡中保持避让方向一致。手臂碰撞在采样帧检查，头部还检查相邻帧间的直线运动。标定求解会结合[指面绕行](finger-contact.md)的长度和线位重新拟合手的位置，用两段式逆运动学更新肘、腕，再检查帧间绳臂和头部间隙。这是几何约束，未模拟肩肘受力。播放器在采样帧之间线性插值人体，因此固定骨长只在求解帧上保证。
+自动路径检测到背向镜头时，用手的位置估计球在身体前后的深度，并在同一次头部遮挡中保持避让方向一致。手臂碰撞在采样帧检查，头部还检查相邻帧间的直线运动。标定求解会结合[指面绕行](finger-contact.md)的长度和线位重新拟合手的位置，用两段式逆运动学更新肘、腕，再检查帧间绳臂、胸肩和头颈间隙。这是几何约束，未模拟肩肘受力。播放器在采样帧之间线性插值人体，因此固定骨长只在求解帧上保证。
 
 用 `node yoyo.mjs quality` 对比同一视频的两版导出。检查 `rig.L` 和 `rig.R` 的以下字段。
 

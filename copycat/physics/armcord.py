@@ -1,27 +1,84 @@
-"""Swept cord clearance against the head and both arms in camera space."""
+"""Swept cord clearance against the head, neck, torso and both arms."""
 import numpy as np
 from copycat.physics.cord import anchor, arc
 from copycat.playback import sample
+from copycat.physics.torso import chest_frame, chest_gaps
 from copycat.motion import CORD_RADIUS, RIG
 
 # Tapered capsules enclose the rendered shells and wrist bands.
 # Include the visible cord radius (scene.js), even on the outer bend.
-RADII = np.array([[.066,.050],[.059,.035]]*2)+CORD_RADIUS
+RADII = np.array([[.066,.050],[.059,.035]]*2+[[RIG["neckRadius"]]*2])+CORD_RADIUS
+WRAP_SEGMENTS = 6
 LIMBS = ("LUpperArm","LForearm","RUpperArm","RForearm")
 
 
+def neck_frame(body):
+    base = body[5:7].mean(0)
+    axis = body[3:5].mean(0)-base
+    length = np.linalg.norm(axis)
+    rear = np.cross(axis,body[5]-body[6])
+    if np.linalg.norm(rear)<1e-8:
+        return None
+    rear /= np.linalg.norm(rear)
+    up = axis/length
+    lateral = np.cross(rear,up)
+    return base,length,up,rear,lateral
+
+
+def nape_arc(body,entry,lift):
+    """Route from one shoulder side to the other around the back of the neck."""
+    basis = neck_frame(body)
+    if basis is None:
+        raise ValueError("无法由肩膀和双耳确定后颈方向")
+    base,length,up,rear,lateral = basis
+    # Clear both the neck and the lower hemisphere of the head, including
+    # the chord between adjacent samples. Lower the arc as the chin drops.
+    height = min(.068,max(.032,length-.106))
+    height += (length-height)*min(1.,2*lift)
+    angle = np.pi*max(0.,lift-.5)
+    direction = np.cos(angle)*rear+np.sin(angle)*up
+    pad = CORD_RADIUS+.006
+    radius = max(RIG["neckRadius"]+pad,
+                 np.sqrt(max(0.,(RIG["headRadius"]+pad)**2-(length-height)**2)))
+    extent = np.pi/2+np.radians(33)*max(0.,1-2*lift)
+    angles = np.linspace(-extent,extent,WRAP_SEGMENTS+1)[:,None]
+    if entry=="L":
+        angles = -angles
+    return base+height*up+radius/np.cos(extent/WRAP_SEGMENTS)*(np.cos(angles)*direction+np.sin(angles)*lateral)
+
+
+def elbow_arc(body,side,entry):
+    """Loop around the visible outside of a bent elbow, in material order."""
+    j = 7 if side=="L" else 8
+    center = body[j]
+    outward = center-(body[j-2]+body[j+2])/2
+    outward[2] = 0
+    if np.linalg.norm(outward)<1e-8:
+        raise ValueError("无法由肩肘腕确定肘外侧")
+    outward /= np.linalg.norm(outward)
+    angles = np.radians(np.linspace(-25,90,WRAP_SEGMENTS+1))[:,None]
+    if entry=="front":
+        angles = -angles
+    radius = (RADII[1,0]+.005)/np.cos(np.pi/(2*WRAP_SEGMENTS))
+    return center+radius*(np.cos(angles)*outward+np.sin(angles)*[0.,0.,1.])
+
+
 def arm_gaps(body,p):
+    return _capsule_gaps(body[[5,7,6,8]],body[[7,9,8,10]],p,RADII[:len(LIMBS)])
+
+
+def _capsule_gaps(start,end,p,radii):
     """Minimize point-to-segment distance minus radius along each bone.
 
     The closest point on a strand is either an endpoint or an interior
     projection. Test all three minima on the finite bone. Works for parallel
     and degenerate edges, including several strands on one axle.
     """
-    a = body[[5,7,6,8],None]
-    v = body[[7,9,8,10],None]-a
+    a = start[:,None]
+    v = end[:,None]-a
     length = np.linalg.norm(v,axis=2)
     axis = v/np.maximum(length[:,:,None],1e-12)
-    slope = (RADII[:,1:]-RADII[:,:1])/np.maximum(length,1e-12)
+    slope = (radii[:,1:]-radii[:,:1])/np.maximum(length,1e-12)
     edge = np.diff(p,axis=0)
     def dot(x,y):
         return np.einsum("...i,...i->...",x,y)
@@ -43,10 +100,21 @@ def arm_gaps(body,p):
     u = np.clip(-dot(diff,edge)/denom,0,1)
     delta = diff+edge*u[:,:,:,None]
     norm = np.linalg.norm(delta,axis=3)
-    gaps = norm-RADII[:,0,None]-t*slope
+    gaps = norm-radii[:,0,None]-t*slope
     j,k = np.indices(gaps.shape[1:])
     idx = (gaps.argmin(0),j,k)
-    return gaps[idx],u[idx],delta[idx]/np.maximum(norm[idx][:,:,None],1e-12)
+    normal = delta[idx]/np.maximum(norm[idx][:,:,None],1e-12)
+    # At a centre-line intersection the radial vector vanishes. Choose a
+    # transverse direction even for collinear or zero-length segments.
+    for bone,segment in zip(*np.nonzero(norm[idx]<1e-10)):
+        direction = axis[bone,0]
+        tangent = edge[segment]
+        n = np.cross(tangent,direction)
+        if np.linalg.norm(n)<1e-12:
+            v = direction if np.any(direction) else tangent
+            n = np.cross(v,np.eye(3)[np.argmin(abs(v))]) if np.any(v) else np.array([0.,0.,1.])
+        normal[bone,segment] = n/np.linalg.norm(n)
+    return gaps[idx],u[idx],normal
 
 
 def head_gaps(body,p):
@@ -67,8 +135,32 @@ def head_gaps(body,p):
     return distance-RIG["headRadius"]-CORD_RADIUS,u,normal
 
 
+TORSO = slice(len(LIMBS),-2)
+
+
 def body_gaps(body,p):
-    return tuple(np.concatenate((a,h[None])) for a,h in zip(arm_gaps(body,p),head_gaps(body,p)))
+    # Keep the neck separate from both the directional arm hints and the head.
+    start = np.vstack((body[[5,7,6,8]],body[5:7].mean(0)))
+    end = np.vstack((body[[7,9,8,10]],body[3:5].mean(0)))
+    basis = chest_frame(body)
+    shoulders = body[5:7]
+    if basis is None:
+        start = np.vstack((start[:-1],shoulders,start[-1]))
+        end = np.vstack((end[:-1],shoulders,end[-1]))
+        radii = np.vstack((RADII[:-1],np.full((2,2),RIG["shoulderRadius"]+CORD_RADIUS),RADII[-1]))
+    else:
+        base,axes = basis
+        collars = np.array([RIG["collar"]]*2)
+        collars[1,0] *= -1
+        start = np.vstack((start[:-1],shoulders,base+collars@axes,start[-1]))
+        end = np.vstack((end[:-1],shoulders,shoulders,end[-1]))
+        shell = np.repeat([RIG["shoulderRadius"],RIG["clavicleRadius"]],2)
+        radii = np.vstack((RADII[:-1],np.tile(shell[:,None],(1,2))+CORD_RADIUS,RADII[-1]))
+    capsules = _capsule_gaps(start,end,p,radii)
+    if basis is not None:
+        capsules = tuple(np.concatenate((a[:-1],b[None],a[-1:]))
+                         for a,b in zip(capsules,chest_gaps(basis,p)))
+    return tuple(np.concatenate((a,h[None])) for a,h in zip(capsules,head_gaps(body,p)))
 
 
 class BodyProjectionError(ValueError):
@@ -87,7 +179,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
     free = np.array([not isinstance(k,(str,dict)) and j not in locked for j,k in enumerate(path)])
     if not free.any():
         if gaps.min()<0:
-            raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过头部或手臂，请检查标定')
+            raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过头颈、胸肩或手臂，请检查标定')
         return
     eye = np.eye(len(p))
     bend = np.diff(eye,n=2,axis=0)[free[1:-1]]
@@ -105,8 +197,9 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
 
     # Deep intersections have two possible exits. Use the annotated side
     # of the limb to avoid switching sides between consecutive exposures.
-    if side is not None and gaps[:-1].min()<-.005:
-        arm,j = np.unravel_index(gaps[:-1].argmin(),gaps[:-1].shape)
+    arms = gaps[:len(LIMBS)]
+    if side is not None and arms.min()<-.005:
+        arm,j = np.unravel_index(arms.argmin(),arms.shape)
         push(j,u[arm,j],np.asarray(side)*(padding-gaps[arm,j]+.012))
     for fraction,delta in corrections:
         s = arc(p)
@@ -129,8 +222,24 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
         unit = edges/np.maximum(lens[:,None],1e-10)
         gradient = stretch.T@unit
         w = mobility@gradient
+        # A taut wrap cannot shorten through the obstacle. Remove inward
+        # motion at active edges before taking the length step, allowing
+        # material to slide tangentially instead of cycling between pushes.
+        rows,cols = np.nonzero(gaps < padding+.0001)
+        if budget is not None and len(rows):
+            t = u[rows,cols,None]
+            h = (1-t)*eye[cols]+t*eye[cols+1]
+            normals = normal[rows,cols]
+            rate = ((h@w)*normals).sum(1)
+            inward = rate*error<0
+            if inward.any():
+                h,normals = h[inward],normals[inward]
+                response = mobility@h.T
+                system = (h@response)*(normals@normals.T)
+                reaction = np.linalg.solve(system+1e-8*np.eye(len(h)),rate[inward])
+                w -= response@(reaction[:,None]*normals)
         p += w*(error/max(1e-12,(gradient*w).sum()))
-    raise BodyProjectionError(f'{frame["t"]:.3f} 秒头部、手臂避让与绳长约束未收敛，请复核绳路')
+    raise BodyProjectionError(f'{frame["t"]:.3f} 秒头颈、胸肩或手臂避让与绳长约束未收敛，请复核绳路')
 
 
 def swept_contacts(frames,active,division,steps=12):
@@ -183,17 +292,17 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None):
     active = list(range(len(frames)-1)) if intervals is None else intervals
     # Deep wrap transfers may need several alternating pushes on opposite
     # sides of the same fold. Recheck only intervals changed by a push.
-    max_passes = 20
+    max_passes = 24
     for iteration in range(max_passes+1):
         hits = swept_contacts(frames,active,spec["division"])
         if not hits:
             return
         if iteration==max_passes:
-            raise ValueError(f"帧间头部或手臂避让未收敛，请复核帧 {sorted(hits)}")
+            raise ValueError(f"帧间头颈、胸肩或手臂避让未收敛，请复核帧 {sorted(hits)}")
         corrections = {}
         for i,(gap,u,fraction,normal) in hits.items():
             for j,w in ((i,1-u),(i+1,u)):
                 corrections.setdefault(j,[]).append((fraction,normal*(.002-gap)*w*2))
         for i,rows in corrections.items():
-            apply(i,corrections=rows)
+            apply(i,padding=sides.get(i,(None,.003))[1],corrections=rows)
         active = sorted({j for i in corrections for j in (i-1,i) if 0<=j<len(frames)-1})

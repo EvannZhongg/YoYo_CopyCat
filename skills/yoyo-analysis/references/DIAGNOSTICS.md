@@ -17,6 +17,10 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 选分支时追加与 analyze 相同的 --hypothesis 名称。使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，三栏依次为原片、观测和回投。两种工具在 1A、5A 下均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
 
+### 球轴是否符合原片
+
+查看 `axle.cupProjection`。review 用标定球心和尺度在原片重新检测，`measured` 为有候选的采样帧数，可能包含重复曝光。`samples[].errorDeg` 是双杯方向与回放轴 XY 投影的最小夹角，两端等价。投影为零时角度不可比，记为 null。`reviewFrames` 列出无法比较或偏差大于 15° 的候选帧，供优先目检。此阈值不参与验收。没有找到杯对的帧不计入比较，不能据此判断轴向正确。按[球轴复核](AXLE.md)检查稳定段、转向与遮挡。
+
 ### 手指与绳股
 
 遇到绕指突然变成同侧双股时，即使穿透报告为空，也要逐帧核对入线、出线是否仍分居指骨两侧。短暂折返用 `--at` 抽检跳变前后，检查邻指间隙和绳股顺序。持续托绳时不要用虚构的脱绳、重搭去消除跳变。若原片遮挡，说明保留绕向的连续性依据。
@@ -51,6 +55,20 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 `straight.matched` 按帧、按股去重。偏弦统计只包含符合条件的唯一匹配，不计手动注明但无唯一线位的股。该检查不影响 `coverage`。同一批标线参与了拟合，结果不能当作独立真值。
 
 `ropes[].pathRangeMm` 记录重建弧长范围，`unresolvedMm` 给出未解释余量的中位数、最大值和对应帧。`sourceFrames[].unresolved`、`player[].length`、`player[].exposed`、`player[].unresolved` 用米。按画面时 `subframes.maxLengthErrorMm` 只统计超过放出上限的量，严格守恒时统计双向误差。球和配重最大步长旁的 `stepConfidence` 是两端置信度，低分跳变先核对输入轨迹。
+
+### 身体绕行
+
+抽查用户指出的时刻及邻近点。以下时间仅作示例，换成实际秒数。用相同参数分别检查原版和修订版，给报告使用不同文件名。
+
+```text
+node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 2.80 3.81 6.39 6.49 --report scratch/run-example/body.json
+```
+
+若 `cordTorsoClearanceMm` 为正而 `surfaceTorsoClearanceMm` 为负，优先检查球槽绘制补偿。若只有帧间异常，检查相邻帧的支点增减和绳路插值。若两者都为正但绕行方向错误，回查对应股的入线、出线和假设。
+
+- 在 `sourceFrames[].neckCrossingsMm` 按绳索顺序查看颈高范围内的身体中面交点。沿肩线和颈轴定义的后方向为正，前方为负。数值是相对颈轴的深度，不能当作净距。一根绳可以同时有前股和后股，空数组表示该范围内未检出过中面的绳段。
+- 用 `--at` 对照 `player[].surfaceNeckCrossingsMm`、`surfaceNeckClearanceMm` 和 `surfaceTorsoClearanceMm`，后两者是实际绘制路径的颈部、胸肩净距。胸肩包括胸壳、锁骨和肩头。按 `armClearanceMm` 的骨架侧区分上臂和前臂，结合对应股的出入线复核绕肘。
+- 加密 `--substeps` 后同时查源帧和帧间的 `minCordNeckClearanceMm`、`minCordTorsoClearanceMm`，以及 `ballSurface` 的 `minSurfaceNeckClearanceMm`、`minSurfaceTorsoClearanceMm` 和 `torsoFailedSeconds`。负净距需要复核。胸壳用保守外包面，不能把负值直接当作原片的穿入深度。
 
 ### 按顺序定位问题
 

@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 from pydantic import ValidationError
 
+from copycat.analysis.cups import compare_cups, cup_pair
 from copycat.physics.axle import AxlePlan, audit_axes, fixed_axes
 from copycat.physics.cord import Groove
 from copycat.demo import demonstration
@@ -11,6 +12,31 @@ from copycat.motion import Motion
 
 
 class AxleTests(unittest.TestCase):
+    def test_cup_centres_are_measured_in_the_unmirrored_image(self):
+        image = np.zeros((100, 100, 3), np.uint8)
+        image[37:48, 37:48] = 255
+        image[53:64, 53:64] = 255
+        pair = cup_pair(image, [50, 50, 1], "1A", 800)
+        self.assertEqual(pair["centersPx"], [[42, 42], [58, 58]])
+        self.assertEqual(pair["angleDeg"], 135)
+        self.assertIsNone(cup_pair(image, [50, 50, 0], "1A", 800))
+        self.assertIsNone(cup_pair(image, [5, 50, 1], "1A", 800))
+        image[53:64, 53:64] = 0
+        self.assertIsNone(cup_pair(image, [50, 50, 1], "1A", 800))
+
+    def test_image_evidence_flags_front_default_even_when_plan_matches(self):
+        image = np.full((100, 100, 3), 255, np.uint8)
+        image[34:43, 34:67] = 0
+        image[58:67, 34:67] = 0
+        pair = cup_pair(image, [50, 50, 1], "5A", 800)
+        self.assertEqual(pair["angleDeg"], 90)
+        axes = [[0, 0, 1], [0, -1, 0], [1, 0, 0], [0, 1, 0]]
+        report = compare_cups([pair, pair, pair, None], axes)
+        self.assertEqual(report["measured"], 3)
+        self.assertEqual(report["reviewFrames"], [0, 2])
+        self.assertEqual([r["errorDeg"] for r in report["samples"]], [None, 0, 90])
+        self.assertEqual(compare_cups([dict(angleDeg=179)], [[1,0,0]])["samples"][0]["errorDeg"], 1)
+
     def test_explicit_turn_leaves_both_holds_constant(self):
         plan = AxlePlan(axis=[0,0,2],evidence="近圆端面",
                         turns=[dict(start=2,end=5,axis=[-1,0,-1],evidence="持续可见的杯口转向")])

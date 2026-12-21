@@ -131,10 +131,9 @@ function makeCord(group) {
 function figure(scene) {
   const root=new T.Group(), chest=new T.Group(), head=new T.Group()
   root.add(chest,head); scene.add(root)
-  const shell=mesh(chest,turn([[0,-.405],[.118,-.405],[.136,-.393],[.143,-.35],
-    [.146,-.29],[.158,-.22],[.181,-.154],[.193,-.085],[.19,-.022],[.177,.013],
-    [.139,.035],[.082,.058],[.065,.059],[0,.053]]),white)
-  shell.scale.z=.595
+  const rig=manifest.rig
+  const shell=mesh(chest,turn(rig.chestProfile),white)
+  shell.scale.z=rig.chestScaleZ
   oval(chest,joint,[.138,.084,.089],[0,-.408,0])
   const pelvis=oval(root,white,[.164,.119,.107])
   const neck=mesh(root,sphere,joint)
@@ -172,15 +171,15 @@ function figure(scene) {
     const sign=i?-1:1
     const shoulder=new T.Group()
     root.add(shoulder)
-    oval(shoulder,porcelain,[.079,.079,.079])
+    oval(shoulder,porcelain,Array(3).fill(rig.shoulderRadius))
     oval(shoulder,rim,[.012,.043,.043],[sign*.07,0,0])
     oval(shoulder,white,[.012,.035,.035],[sign*.074,0,0])
     const clavicle=mesh(root,sphere,white)
     segments.push((body,across)=>{
       shoulder.position.copy(body[5+i])
       shoulder.quaternion.setFromUnitVectors(lateral,across)
-      const collar=vec([sign*.052,.019,0]).applyQuaternion(chest.quaternion).add(chest.position)
-      between(clavicle,collar,shoulder.position,.043)
+      const collar=vec(rig.collar).setX(sign*rig.collar[0]).applyQuaternion(chest.quaternion).add(chest.position)
+      between(clavicle,collar,shoulder.position,rig.clavicleRadius)
       clavicle.scale.y*=.63
     })
     limb(5+i,7+i,.061,.045)
@@ -223,7 +222,7 @@ function figure(scene) {
       head.quaternion.copy(chest.quaternion)
       head.rotateX(.27)
     }
-    between(neck,chest.position,head.position,.069)
+    between(neck,chest.position,head.position,manifest.rig.neckRadius)
     neck.scale.y*=.64
     neck.scale.z*=.9
     segments.forEach(update=>update(body,across))

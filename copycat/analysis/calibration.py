@@ -10,6 +10,8 @@ from copycat.rig.hand import hand_pose
 from copycat.rig.skeleton import arm_scale, filtered, normalize, reconstruct_body, solve_arm
 from copycat.analysis.project import resolve, sources
 from copycat.physics.cord import anchor, constrain
+from copycat.physics.armcord import elbow_arc, nape_arc
+from copycat.physics.torso import chest_frame
 from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
 
@@ -189,7 +191,7 @@ def reconstructed(points, scores, times, spec):
     observations = np.array(spec["ball"])
     balls = np.c_[project(observations[:,:2]),bz]
     budgets = spec.rope.budgets
-    routes = spec.rope.routes
+    expanded_routes = []
     hands = {}
     for key,side,base,pixels,z in (("R",1,112,grips[:,:2],rz),("L",-1,91,grips[:,2:],lz)):
         index = spec.grip_indices[key]
@@ -208,6 +210,22 @@ def reconstructed(points, scores, times, spec):
             elbow_marks = project(marks[:,:2]),marks[:,2:]
         hands[key] = solve_arm(body,hand,index,target,key,elbow_marks,scale=reach)
     guides = {}
+    wraps = spec["bodyWraps"]
+    lifts = {name:interpolate(row["lift"],indices)[:,0] for name,row in wraps.items()
+             if row["type"]=="neck"}
+    # A bowed head may be foreshortened in the image. Only move it if a
+    # calibrated ear centre was supplied, preserving rigid face orientation.
+    for i,route in enumerate(spec.rope.routes):
+        for name in lifts.keys() & set(route):
+            if "earCenterMm" not in wraps[name]:
+                continue
+            basis = chest_frame(body[i])
+            if basis is None:
+                raise ValueError(f"第 {i} 帧无法从肩髋确定头部位置")
+            base,torso = basis
+            head = body[i,3:5].mean(0)
+            target = base+(np.asarray(wraps[name]["earCenterMm"])/1000)@torso
+            body[i,:5] += max(0.,1-2*lifts[name][i])*(target-head)
     for name,rows in spec.get("guides",{}).items():
         values = interpolate(rows,indices)
         guides[name] = np.c_[project(values),np.zeros(len(indices))]
@@ -229,8 +247,18 @@ def reconstructed(points, scores, times, spec):
         return np.round(v,5).tolist()
     frames = []
     for i,t in enumerate(times):
-        route = routes[i]
-        path = [rounded(guides[k][i]) if k in guides else k for k in route]
+        path, route = [], []
+        for k in spec.rope.routes[i]:
+            if k in wraps:
+                wrap = wraps[k]
+                arc = (nape_arc(body[i],wrap["entry"],lifts[k][i]) if k in lifts else
+                       elbow_arc(body[i],wrap["side"],wrap["entry"]))
+                path.extend(ArmAnchor(p) for p in arc.round(6))
+                route.extend([k]*len(arc))
+            else:
+                path.append(rounded(guides[k][i]) if k in guides else k)
+                route.append(k)
+        expanded_routes.append(route)
         frames.append(dict(t=t,body=rounded(body[i]),L=rounded(hands["L"][i]),
                            R=rounded(hands["R"][i]),balls=[rounded(balls[i])],
                            strings=[path],axes=[axes[i]],confidence=[observations[i,2]]))
@@ -240,8 +268,7 @@ def reconstructed(points, scores, times, spec):
             f["weight"] = rounded(w)
             f["weightConfidence"] = q
     bounds = resolve_depth(frames,behind,spec)
-    for i,f in enumerate(frames):
-        route = routes[i]
+    for f,route in zip(frames,expanded_routes,strict=True):
         release_guides(f,route)
         round_loops(f,route,spec.get("curves",[]))
         projected_depth(f)

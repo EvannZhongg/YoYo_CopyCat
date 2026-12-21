@@ -12,6 +12,8 @@ node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 
 ## 先观察再核对
 
+带候选的 observe 还会写出独立的 `cups.json`。确认球位后执行[双杯识别与球轴校准](AXLE.md)，在搭轴判断前完成。该文件只提供待核实的二维方向，不能作为 takeCandidates 的字段或替代 hypotheses 中的 axle。
+
 1. 按采样画面记录绳芯、遮挡和可见转折，保留原片方向。独立记录后再读取候选，避免把算法估计当作画面证据。
 2. 检查 `sha256`、`fps`、`division` 和 `gripJoints`。系绳端判断来自起手估计，若与原片不一致，需要按正确关节重新定位两侧握点。交叉和转身时保留骨架身份。
 3. 先看 `reviewQueue` 给出的独立曝光，再检查其余帧。高评分也可能跟错对象。确认后才能使用候选坐标。遮挡、插值或画面外估计的球和配重评分应为 0。手上配重及短暂重合尤其需要核对。

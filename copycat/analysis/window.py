@@ -77,6 +77,7 @@ def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=N
         if "guides" in selected:
             active = {k for route in plan.rope.routes[section] for k in route}
             summary["guides"] = {k:context(v,lo,hi,0) for k,v in plan["guides"].items() if k in active}
+            summary["bodyWraps"] = {k:v for k,v in plan["bodyWraps"].items() if k in active}
             summary["unusedGuides"] = {k:context(v,lo,hi,0) for k,v in plan["guides"].items()
                                        if k not in active and any(lo<=r[0]<=hi for r in v)}
         if "constraints" in selected:

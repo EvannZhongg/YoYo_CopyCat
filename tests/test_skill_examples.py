@@ -3,11 +3,13 @@ import json
 import re
 import unittest
 
+from copycat.analysis.calibration_spec import ElbowWrap, NeckWrap
 from copycat.analysis.project import resolve
 from copycat.analysis.timeline import Timeline, compile_timeline
 from copycat.analysis.window import inspect_calibration
 from copycat.editing import patch_data
 from copycat.motion import ROOT
+from copycat.physics.axle import AxlePlan
 
 
 def examples(page):
@@ -20,6 +22,14 @@ def encode(data):
 
 
 class SkillExamples(unittest.TestCase):
+    def test_axle_turn_and_holds(self):
+        example, = examples("AXLE")
+        track = AxlePlan.model_validate(example["axle"]).track(28)
+        self.assertEqual(track[0], track[15])
+        self.assertLess(track[15][0], track[19][0])
+        self.assertLess(track[19][0], track[23][0])
+        self.assertEqual(track[23], track[27])
+
     def test_observation_patch_through_both_hypotheses(self):
         patch, source, constraints = examples("CANDIDATES")
         clock = dict(sha256="a"*64, fps=30)
@@ -47,7 +57,10 @@ class SkillExamples(unittest.TestCase):
             resolve(dict(files,observations=blank))
 
     def test_named_visits_and_release_in_both_timelines(self):
-        tied, = examples("CALIBRATION")
+        tied, body = examples("CALIBRATION")
+        wraps = body["bodyWraps"]
+        self.assertEqual(NeckWrap.model_validate(wraps["nape"]).entry,"R")
+        self.assertEqual(ElbowWrap.model_validate(wraps["sleeve"]).entry,"back")
         rows = compile_timeline(Timeline.model_validate(tied))
         self.assertEqual(rows[1]["ids"],["tie","index","end"])
         self.assertEqual(rows[-2]["nodes"][1]["type"],"releaseGuide")

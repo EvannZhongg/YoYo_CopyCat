@@ -41,6 +41,18 @@ def apply(data, *ops):
 
 
 class CalibrationWorkflow(unittest.TestCase):
+    def test_neck_wrap_is_an_ordered_guide_not_a_new_attachment(self):
+        wrap = dict(type="neck",entry="R",lift=[[0,1],[2,0]],evidence="绳圈从头顶落到颈侧")
+        data = marks() | dict(bodyWraps={"loop":wrap},routes=[route(0,"R10 loop Y0")])
+        plan = CalibrationPlan(data)
+        self.assertEqual(plan.rope.supports,[[],[],[]])
+        for change in [dict(guides={"loop":[[0,10,20]]}),dict(traced=[[0,1,3]]),
+                       dict(bodyWraps={"loop":wrap | dict(lift=[[3,0]])}),
+                       dict(bodyWraps={"loop":wrap | dict(lift=[[0,1.1]])}),
+                       dict(bodyWraps={"loop":wrap | dict(evidence=" ")})]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                CalibrationPlan(data | change)
+
     def test_freehand_requires_independent_weight_and_ordered_release(self):
         s = marks()
         s.update(division="5A", weight=[[25,120,1],[32,136,0],[50,145,.8]],
@@ -237,6 +249,7 @@ class MotionWorkflow(unittest.TestCase):
             result = json.loads(report.read_bytes())
             geometry = diagnose(Motion.model_validate(data), at=[.01])
             self.assertEqual(result["coverage"]["verificationStatus"], "unchecked")
+            self.assertEqual(result["axle"]["cupProjection"], dict(measured=0, samples=[], reviewFrames=[]))
             self.assertEqual(result["ropes"], geometry["ropes"])
             for key, value in geometry["player"][0].items():
                 self.assertEqual(result["player"][0][key], value)

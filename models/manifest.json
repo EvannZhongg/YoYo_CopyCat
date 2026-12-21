@@ -12,7 +12,9 @@
   "geometry": {"axleRadiusMm":4, "fingerGuardMm":7.45, "fingerRadiiMm":[11,9.5,9.5,9.5,8],
     "grooveMarginMm":0.4, "throatRatio":0.37, "wallMidWidthRatio":0.32, "maxFlareSlope":0.55},
   "rig": {"shoulders":0.395,"upperArm":0.31,"forearm":0.265,"palm":0.089,
-    "headRadius":0.121,
+    "headRadius":0.121,"neckRadius":0.069,
+    "shoulderRadius":0.079,"clavicleRadius":0.043,"collar":[0.052,0.019,0],
+    "chestPlaneCount":24,"chestScaleZ":0.595,"chestProfile":[[0,-0.405],[0.118,-0.405],[0.136,-0.393],[0.143,-0.35],[0.146,-0.29],[0.158,-0.22],[0.181,-0.154],[0.193,-0.085],[0.19,-0.022],[0.177,0.013],[0.139,0.035],[0.082,0.058],[0.065,0.059],[0,0.053]],
     "fingers":[[0.039,0.031,0.026],[0.041,0.026,0.019],[0.045,0.029,0.021],[0.042,0.027,0.019],[0.033,0.021,0.017]]},
   "profiles": {
     "butterfly":{"diameter":56,"width":44.4,"gap":4.7,"wallMidRatio":0.66,"source":"https://yoyofactory.com/products/shutter-yoyo"},

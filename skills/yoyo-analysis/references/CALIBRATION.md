@@ -24,11 +24,12 @@
 | `observationsSha256` | 完成补描后，对实际要编译的观测表运行 inspect-calibration，复制其 `baseSha256` |
 | `name`、`division` | 片名与组别。1A 首个经过为 R10 或 L10，全片固定。5A 从 CW 起绳。两者均以 Y0 结束 |
 | `timeline` | 从 0 到末帧。用 `visits` 按绳序列出初始经过，用 `events` 表达 pickup、slide、release，用 `shape` 描述相邻经过间的临时弯折。每次经过单独命名。见[时间线规则](TIMELINE.md) |
+| `bodyWraps` | 可选的[后颈和肘部绕行](#身体绕行)，在相邻经过之间按名称引用 |
 | `cases`、`selected` | 至少一个具名解释，每项必填 evidence。用 edits 表达相对共同时间线的差异，按需加 [assignments](EVIDENCE.md)、[depthOrder](DEPTH.md) 或替换 phases、axle、steps。多个解释用 selected 选默认项，或每次指定 --hypothesis |
 | `takeCandidates`、`ball`、`weight` | 可选用核对过的[候选轨迹](CANDIDATES.md)。缺失位置或候选修订用 `[帧,x,y,评分]`，遮挡估计评分为 0。已有直接观测的帧不能再写同一目标 |
 | `grips` | 关键帧 `[帧,Rx,Ry,Lx,Ly]`，按骨架 R、L 排列。1A 系绳手取中指 10，另一手取食指 7，5A 两手取食指 7。实际接触用 support 表达 |
 | `depth` | 关键帧如 `{"frame":0,"shoulderYawDeg":28,"rightZ":0.43,"leftZ":0.32,"ballZ":0.49}`。正角表示右肩更靠近镜头，Z 用米。5A 每项还需 weightZ |
-| `axle` | 如 `{"axis":[0,0,1],"evidence":"首尾清晰帧端面近圆","turns":[]}`。连续曝光支持转向才加 `{"start":10,"end":16,"axis":[1,0,1],"evidence":"杯口持续转向右侧"}`，区间递增且不重叠 |
+| `axle` | [先核对双杯并校准初值](AXLE.md)。按稳定段和转向段填写 axis、evidence、turns。转向区间递增且不重叠，注明可见帧和估计的前后倾角 |
 | `steps` | 如 `[{"startFrame":0,"title":"放球","note":"右中指系绳，左手张开。"}]`，从 0 开始 |
 
 已有工程也可以用 `routes` 路线键，每项从 startFrame 起生效到下一键之前。它与 timeline 必须二选一。新片首选 timeline。所有关键帧按帧号递增。
@@ -91,12 +92,29 @@
 
 ## 特殊动作
 
-以下字段写在 hypotheses.json，其中 fingerReturns、guideDepthMm、fingerPoses 和绕臂字段仅用于 1A。
+以下字段写在 hypotheses.json，其中 fingerReturns、guideDepthMm、fingerPoses 和 armContact、armTransfers、behind 仅用于 1A。
 
 - **收放与交接**。`phases` 从 0 起，每项如 `{"endFrame":0,"phase":"normal","woundM":0}`，后续状态描述截至这一帧的区间，卷绕量线性插值，末项后恢复常态。轴到指再回轴时可写 `fingerReturns`，每项含 `start,end,joint,side,evidence`，路线以 `Y0 R8 Y0` 等收尾，避开 traced 实测及绕臂转搭区间。`fingerReturns.side` 描述球槽出股方向，沿轴向与径向的叉积取 1，反向取 −1。手指绕行面另在 `support.side` 中填写。
 - **折点与松圈**。`guides` 按名称给出 `[[帧,x,y],…]`，在 `timeline.shape[].via` 中引用。共享三维折点才重用名称，投影相交则各自独立。`curves` 列出松圈控制点名称。可在 `guideDepthMm` 写 `[[帧,{"点名":相对球心Z毫米}]]`，只用于实测区间的自由点。
 - **局部姿势**。`handYaw`、`elbows` 按 L/R 分别列出 `[帧,度]`、`[帧,x,y,权重]`。`fingerPoses` 每项含 `digit`（如 `LThumb`）、`evidence` 和 `keys`。每行 `[帧,指根,第二点,第三点,指尖]` 的四点均为相对手腕的三维毫米坐标，仅用于该段未挂绳的手指。
 - **绕臂**。`behind` 每行 `[起帧,止帧,手侧]` 指定球在臂后。`armContact` 用 `[帧,从肘到肩的比例,袖面偏转度]` 定义托绳侧的 `arm` 点。`armTransfers` 每项按 `start < lift < contact < release` 给出开始、提绳、触轴、脱臂的帧号。以 R10 起绳为例，触轴前后路线由 `R10 arm L7 Y0` 变为 `R10 Y0 L7 Y0`。
+
+### 身体绕行
+
+在 hypotheses.json 的 `bodyWraps` 中命名绕行，再把名称放入对应绳股的 `timeline.shape[].via`，或直接在路线键中引用。以下为两个独立的示例。
+
+```json
+{
+  "bodyWraps": {
+    "nape": {"type":"neck","entry":"R","lift":[[20,1],[24,0],[30,0],[35,1]],"evidence":"绳圈越过头顶，右肩入线，双侧有下垂股"},
+    "sleeve": {"type":"elbow","side":"R","entry":"back","evidence":"回股先在右臂后被遮挡，从肘外缘折返"}
+  }
+}
+```
+
+- 从绳头向绳尾读。颈部的 `entry` 为先经过的骨架侧，随转身变化。`lift` 按帧线性插值，0 为后颈，0.5 为后脑，1 为头顶。只在路线引用该名称的区间生效。俯身导致耳位缩短、原片可支持姿态修正时，才在 neck 中提供可选的 `earCenterMm`。它以肩中心为原点，按躯干向左、向上、向前给出落颈时的双耳中点毫米坐标。头部整体平移，权重随 lift 从 0 到 0.5 线性减至零。同帧只能有一个耳位估计。
+- 肘部的 `side` 选择骨架左臂或右臂，`entry` 取 front 或 back，给出朝镜头侧或背镜头侧的初始入线方向。身体导向点可沿表面滑移。`behind` 只设置球的遮挡，`armSide` 只提供避让方向和间隙，均不能指定一股绳经过哪里。
+- 名称不得与像素导向点或保留节点重名。同帧不能混用实测绳路或自动曲线，展开后路线最多 64 个节点。注明遮挡处的估计，复核[身体绕行](DIAGNOSTICS.md#身体绕行)。
 
 ## 试算
 

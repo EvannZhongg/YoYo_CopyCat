@@ -2,6 +2,7 @@
 import numpy as np
 
 from copycat.motion import CORD_RADIUS, GEOMETRY, ball_profile
+from copycat.physics.armcord import TORSO, body_gaps
 from copycat.physics.fingers import sampled_penetrations
 
 AXLE = GEOMETRY["axleRadiusMm"]/1000
@@ -76,6 +77,8 @@ def audit_ball(frames,division,steps=8):
     from copycat.playback import sample
     profile = ball_profile(division)
     minimum = np.full(2,np.inf)
+    torso_min = neck_min = np.inf
+    torso_hits = []
     failed,missing = [],[]
     deepest = {}
     differences = []
@@ -102,7 +105,16 @@ def audit_ball(frames,division,steps=8):
                 key = start+i,hit["digit"]
                 if key not in deepest or hit["clearanceMm"] < deepest[key]["clearanceMm"]:
                     deepest[key] = dict(between=[start+i,start+j],fraction=u,t=t,**hit)
-            drawn = np.linalg.norm(np.diff(np.asarray(result["surface"]).reshape(-1,3),axis=0),axis=1).sum()
+            points = np.asarray(result["surface"]).reshape(-1,3)
+            if len(points)>=2:
+                body = (1-u)*np.asarray(block[i]["body"])+u*np.asarray(block[j]["body"])
+                body_gap = body_gaps(body,points)[0]
+                neck_min = min(neck_min,body_gap[-2].min())
+                gap = body_gap[TORSO].min()
+                torso_min = min(torso_min,gap)
+                if gap<0:
+                    torso_hits.append(round(t,6))
+            drawn = np.linalg.norm(np.diff(points,axis=0),axis=1).sum()
             differences.append((float(drawn-result["length"])*1000,t))
             if gaps[0] is None:
                 missing.append(round(t,6))
@@ -113,6 +125,9 @@ def audit_ball(frames,division,steps=8):
             count += 1
     worst,when = max(differences,key=lambda row:abs(row[0]))
     return dict(samples=count,failedSeconds=failed,diameterMm=CORD_RADIUS*2000,
+                minSurfaceTorsoClearanceMm=round(float(torso_min)*1000,3) if np.isfinite(torso_min) else None,
+                torsoFailedSeconds=torso_hits,
+                minSurfaceNeckClearanceMm=round(float(neck_min)*1000,3) if np.isfinite(neck_min) else None,
                 penetrations=list(deepest.values()),missingSurfaceSeconds=missing,
                 maxAbsDrawnLengthDeltaMm=round(abs(worst),3),worstDeltaAt=round(when,6),
                 medianAbsDrawnLengthDeltaMm=round(float(np.median(np.abs([d for d,_ in differences]))),3),
