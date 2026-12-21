@@ -19,6 +19,8 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 ### 手指与绳股
 
+遇到绕指突然变成同侧双股时，即使穿透报告为空，也要逐帧核对入线、出线是否仍分居指骨两侧。短暂折返用 `--at` 抽检跳变前后，检查邻指间隙和绳股顺序。持续托绳时不要用虚构的脱绳、重搭去消除跳变。若原片遮挡，说明保留绕向的连续性依据。
+
 1. 用 `review` 复核时先查 `supportAudit.mismatchedFrames`。如有差异，对照 `supportAudit.mismatches` 的 `expected` 与 `actual`，检查是否选错标定、修改路线后漏了解算。这里比较整绳支点的顺序和指面标注，几何与原片仍需分别复核。
 2. 查看 `fingerTimeline.digits` 各指的接触区间。`events` 记录 `pickup`、`slide`、`release`。逐次核对搭、滑、脱。同一指多次经过按材料次序查 `sourceFrames[].fingers.contacts`，`arcMm` 是距离绳头的弧长，`point` 是绳芯坐标（米），`offsetMm` 是相对标注骨段位置的三轴偏移（毫米）。对照 `side`、前后曝光出线口和实际偏移确认绕行面。改变指姿时不要误把世界坐标的前后当作掌心和掌背。
 3. 查整条绳的穿透，按下表分开记录。找到异常帧后用 `node yoyo.mjs inspect scratch/run-example/motion.json --frames 40:42 --fields fingers,strings,L,R` 检查具体的指骨和绳段。只豁免本绳系绳端出线的局部段。其余支点自身、两侧绳股、再次回到系绳指的绳段都检查。

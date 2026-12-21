@@ -5,10 +5,11 @@ temporary bone reference by a surface visit, then enforce segment clearance
 and the material budget together. All distances below are in metres.
 """
 from collections import Counter
+from typing import NamedTuple
 
 import numpy as np
 
-from copycat.motion import CORD_RADIUS
+from copycat.motion import CORD_RADIUS, contact_id
 from copycat.physics.cord import anchor, arc
 from copycat.physics.dynamics import digits
 from copycat.physics.fingers import DISPLAY, segment_pairs, visits
@@ -61,14 +62,21 @@ def validate_support(hand, node, frame):
             raise ValueError(f"第 {frame} 帧 {joint} 支点与标注的绕行侧不符")
 
 
-def clearance(points, a, b):
+def clearance(points, a, b, radii=RADII):
     bones = b-a
     d = points[:,None]-a
     t = np.clip((d*bones).sum(2)/np.maximum(1e-15,(bones*bones).sum(1)),0,1)
-    return np.linalg.norm(d-t[:,:,None]*bones,axis=2)-RADII
+    return np.linalg.norm(d-t[:,:,None]*bones,axis=2)-radii
 
 
-def wrap(center, axis, radius, ends, side, previous, bones):
+class WrapState(NamedTuple):
+    normal: np.ndarray
+    entry: float
+    folded: bool
+    neighbors: tuple
+
+
+def wrap(center, axis, radius, ends, side, previous, bones, neighbors):
     """Tangents from the two free legs to a circular section of the pad.
 
     A fold must take opposite tangents even for two coincident axle visits.
@@ -80,11 +88,12 @@ def wrap(center, axis, radius, ends, side, previous, bones):
         return v-axis*(axis@v)
 
     legs = [radial(p-center) for p in ends]
+    folded = len(legs)==2 and unit(legs[0])@unit(legs[1])>.5
     pull = sum(unit(v) for v in legs)
     if side=="auto":
         desired = -pull
         if previous is not None:
-            desired += .6*radial(previous[0])
+            desired += .6*radial(previous.normal)
     else:
         desired = radial(np.asarray(DIRECTIONS[side]))
         if np.linalg.norm(desired)<1e-6:
@@ -122,13 +131,13 @@ def wrap(center, axis, radius, ends, side, previous, bones):
         choices = [(angle(0,s),angle(1,-s)) for s in (-1,1)]
         # When both legs still double back, swapping the two tangents
         # unwinds the loop through the finger. Keep their material order
-        # until the fold opens or the support disappears.
-        folded = unit(legs[0])@unit(legs[1])>.5
-        if folded and previous is not None and previous[1]*previous[2]<0:
-            angles = choices[int(previous[1]>0)]
+        # while the same two spans meet here. An axle pickup can replace
+        # one of the spans without releasing this supporting finger.
+        if folded and previous and previous.folded and previous.neighbors==neighbors:
+            angles = choices[int(previous.entry>0)]
         else:
             def score(pair):
-                flip = previous is not None and pair[0]*previous[1]<0
+                flip = previous is not None and pair[0]*previous.entry<0
                 return round(sum(map(abs,pair)),6)+(.3 if flip else 0.)
             angles = min(choices,key=score)
     else:
@@ -144,11 +153,12 @@ def wrap(center, axis, radius, ends, side, previous, bones):
         blocked = np.flatnonzero(clearance(points,*bones).min(1)<-.0005)
         return list(points[:blocked[0]] if len(blocked) else points)
 
-    return knots(angles[0])[::-1],center+r*normal,knots(angles[1]),(normal,*angles)
+    state = WrapState(normal,angles[0],folded and angles[0]*angles[1]<0,neighbors)
+    return knots(angles[0])[::-1],center+r*normal,knots(angles[1]),state
 
 
 def support_legs(route, xyz, counts, i):
-    ends,skip = [],[]
+    ends,skip,neighbors = [],[],[]
     for step in (-1,1):
         j = i+step
         if j==len(route):
@@ -158,7 +168,10 @@ def support_legs(route, xyz, counts, i):
             skip.append(j)
             j += step
         ends.append(xyz[j])
-    return ends,skip
+        neighbor = next((contact_id(route[h]) for h in range(j,-1 if step<0 else len(route),step)
+                         if isinstance(route[h],str)),None)
+        neighbors.append(neighbor)
+    return ends,skip,tuple(neighbors)
 
 
 def reserve_folds(frames,i,marks,prior,division):
@@ -176,31 +189,31 @@ def reserve_folds(frames,i,marks,prior,division):
     # neighbour closing over that arc should yield before either tangent
     # gets trimmed. Only consider fingers on the same hand with no load.
     a,b = digits(f)
-    free = np.repeat([k not in bound for k in range(10)],3)
-    a[free] = b[free] = 10.
+    locked = np.repeat([k in bound for k in range(len(DISPLAY))],3)
+    obstacles = a[locked],b[locked],RADII[locked]
     for (j,key,k),mark in zip((v for v in visits(route) if v[0]),marks,strict=True):
         prev = prior.get((k,ordinal[k]))
         ordinal[k] += 1
-        if prev is None or prev[1]*prev[2]>=0:
+        if prev is None or not prev.folded:
             continue
-        ends,_ = support_legs(route,xyz,counts,j)
+        ends,_,neighbors = support_legs(route,xyz,counts,j)
         center,axis = section(f[key[0]],key,mark["along"])
-        legs = [unit(p-center-axis*((p-center)@axis)) for p in ends]
-        if len(legs)!=2 or legs[0]@legs[1]<=.5:
+        left,p,right,state = wrap(center,axis,DISPLAY[k],ends,mark["side"],prev,obstacles,neighbors)
+        if not state.folded or not left or not right:
             continue
-        left,p,right,_ = wrap(center,axis,DISPLAY[k],ends,mark["side"],prev,(a,b))
-        if not left or not right:
-            continue
-        arc = np.array([*left,p,*right])
-        for other in sorted(set(range(k//5*5,k//5*5+5))-bound):
+        pad = np.array([*left,p,*right])
+        start = (k//5)*5
+        for other in range(start,start+5):
+            if other in bound:
+                continue
             joints = slice(1+4*(other%5),5+4*(other%5))
             rest = np.asarray(f[key[0]][joints])
             radius = DISPLAY[other]+SKIN
-            if trajectory_gap(rest[None],arc,radius)[0]>=radius:
+            if trajectory_gap(rest[None],pad,radius)[0]>=radius:
                 continue
             guard = ball_radius(division)+.017
             poses,cost = options(frames,i,other,rest,[],guard,True,visual=True)
-            gap = trajectory_gap(poses,arc,radius)
+            gap = trajectory_gap(poses,pad,radius)
             cost[gap<radius] = np.inf
             cost[np.linalg.norm(poses-rest,axis=2).max(1)>.012] = np.inf
             if np.isfinite(cost).any():
@@ -221,11 +234,11 @@ def seed(frame, index, marks, prior, bones):
         if mark["joint"]!=key:
             raise ValueError(f"绳路接触与标注不符 {key}")
         center,axis = section(frame[key[0]],key,mark["along"])
-        ends,local = support_legs(route,xyz,counts,i)
+        ends,local,neighbors = support_legs(route,xyz,counts,i)
         skip.update(local)
         visit = k,sum(1 for d,_ in state if d==k)
         left,p,right,state[visit] = wrap(center,axis,DISPLAY[k],ends,mark["side"],
-                                         prior.get(visit),bones)
+                                         prior.get(visit),bones,neighbors)
         arcs[i] = left,dict(mark,point=p.tolist()),right
     path,ids = [],[]
     for i,key in enumerate(route):

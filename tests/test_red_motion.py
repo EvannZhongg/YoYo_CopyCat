@@ -16,7 +16,7 @@ from copycat.playback import sample
 class RedRecording(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.video = ROOT/"video_test"/"0eb6db2d04c503ee2de0a668c50bf137.mp4"
+        cls.video = ROOT/"tests"/"video_test"/"0eb6db2d04c503ee2de0a668c50bf137.mp4"
         if not cls.video.is_file():
             raise unittest.SkipTest("Red-ball take absent")
         cls.spec = calibration.lookup(cls.video,"1A")

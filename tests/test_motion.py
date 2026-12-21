@@ -77,7 +77,7 @@ class Protocol(unittest.TestCase):
 
     def test_opening(self):
         # The raw tracker and opening pose assertions use this recording.
-        video = ROOT/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
+        video = ROOT/"tests"/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
         if not video.is_file():
             self.skipTest("Local sample absent")
         with patch("copycat.analysis.analyze.lift",wraps=lift) as solve:

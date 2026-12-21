@@ -47,7 +47,7 @@ class HeadContact(unittest.TestCase):
         self.assertGreater(gap.min(),RIG["headRadius"]+ball_radius("1A"))
 
     def test_silver_turn(self):
-        video = ROOT/"video_test"/"7d365370a03ae4e420d798d961445a78.mp4"
+        video = ROOT/"tests"/"video_test"/"7d365370a03ae4e420d798d961445a78.mp4"
         if not video.exists():
             self.skipTest("Silver-ball take absent")
         clip = analyze(video)

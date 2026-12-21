@@ -184,7 +184,7 @@ class Tracking(unittest.TestCase):
 class RecordedMotion(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        video = ROOT/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
+        video = ROOT/"tests"/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
         if not video.exists():
             raise unittest.SkipTest("Local recording absent")
         cls.spec = calibration.lookup(video,"1A")

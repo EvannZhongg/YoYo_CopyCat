@@ -5,7 +5,7 @@ import numpy as np
 
 from copycat.physics.cord import anchor, arc
 from copycat.physics.fingers import DISPLAY, finger_report
-from copycat.physics.surface import project
+from copycat.physics.surface import project, reserve_folds
 
 
 def frame(route, ball_x=.25):
@@ -77,6 +77,27 @@ class Surface(unittest.TestCase):
         self.assertTrue(all(isinstance(k, list) for k in route[1:-1]))
         self.assertGreater(arc(points)[-1], .45)
         self.assertLessEqual(arc(points)[-1], .451)
+
+    def test_closing_middle_finger_does_not_erase_a_return(self):
+        # A return already on the index must keep passing between the
+        # index and middle finger as their observed separation decreases.
+        frames = [frame(["R10","Y0","L7","Y0"],ball_x=-.1) for _ in range(2)]
+        for f,x in zip(frames,(.024,.016)):
+            f["L"][9:13] = [[x,y,0.] for y in (-.045,0.,.029,.05)]
+        a,b = frames
+        a["strings"][0],prior = project(a,0)
+        support = dict(joint="L7",side="auto",along=0.)
+        rest = np.array(b["L"][9:13])
+        reserve_folds(frames,1,[support],prior,"1A")
+        route,p = self.solve(b,marks=[support],prior=prior)
+        finger = np.array(b["L"][9:13])
+        np.testing.assert_array_equal(finger[0],rest[0])
+        np.testing.assert_allclose(np.linalg.norm(np.diff(finger,axis=0),axis=1),
+                                   np.linalg.norm(np.diff(rest,axis=0),axis=1),atol=2e-6)
+        self.assertGreater(finger[1,0],2*DISPLAY[1])
+        # Positive and negative Z tangents straddle the supporting finger.
+        i = next(i for i,k in enumerate(route) if isinstance(k,dict))
+        self.assertLess(p[i-1,2]*p[i+1,2],0.)
 
     def test_parallel_side_is_ambiguous(self):
         f = frame(["R10", "L7", "Y0"])

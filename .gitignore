@@ -4,6 +4,7 @@ dist/
 data/
 scratch/
 replays/
+/video_test/
 __pycache__/
 *.pyc
 models/end2end.onnx
