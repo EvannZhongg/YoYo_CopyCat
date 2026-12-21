@@ -1,19 +1,22 @@
 """Same-camera review for a calibrated single-cord clip using the source and replay only."""
+import hashlib
 import json
+import re
 
 import cv2
 import imageio_ffmpeg
 import numpy as np
 
 from copycat.analysis.calibration import lookup
-from copycat.analysis.calibration_spec import FINGERS
+from copycat.analysis.calibration_spec import FINGERS, PINS
 from copycat.physics.cord import anchor
 from copycat.checks.linecheck import projection, weak_span, check_frames, compare_lines
 from copycat.checks.straight import check_straight
-from copycat.motion import MotionFile
+from copycat.motion import MotionFile, ROOT
+from copycat.assets import digest
 from copycat.physics.axle import audit_axes
 from copycat.checks.diagnostics import diagnose, player_checks as geometry_checks
-from copycat.analysis.sampling import open_video
+from copycat.analysis.sampling import frame_range, open_video
 
 
 def panel(image, title, color, lines, corner, zoom):
@@ -46,6 +49,10 @@ def line_annotation(spec):
             strokes = [blend(a,b) for a,b in zip(lines,lines2,strict=True)]
             errors,extra = compare_lines(xy,strokes,blend(masks,masks2))
             row.update(edges=errors,extra=extra,passed=max(*errors,extra)<=min(limit,other))
+            if any("span" in h for k in (i,j) for h in spec["observations"][k].get("lineHints",[])):
+                # The player emits a resampled polyline, without material visit
+                # indices. The full-path test alone cannot certify assignment.
+                row.update(pathPassed=row["passed"], passed=None, reason="spanUnavailable")
     return annotate
 
 
@@ -58,6 +65,12 @@ def line_coverage(rows):
     failed = sum(r["passed"] is False for r in rows)
     counts = {status:sum(r["status"] == status for r in rows)
               for status in ("partial", "uncertain", "not_visible")}
+    held_out = [(i,h) for i,row in enumerate(rows) for h in row.get("lineEvidence",[])
+                if h["use"]=="review"]
+    if held_out:
+        counts["reviewOnly"] = dict(lines=len(held_out), frames=len({i for i,_ in held_out}),
+            checked=sum(h["passed"] is not None for _,h in held_out),
+            failed=sum(h["passed"] is False for _,h in held_out))
     status = ("failed" if failed else "passed" if checked == len(rows)
               else "partial" if checked else "unchecked")
     return dict(totalFrames=len(rows), fullyChecked=checked, failed=failed,
@@ -82,6 +95,112 @@ def audit_supports(frames, plan):
     return dict(mismatchedFrames=[row["frame"] for row in mismatches], mismatches=mismatches)
 
 
+def observation_digest(spec):
+    """Bind the pixel reference and material assignments, independent of fitting choices."""
+    rows = []
+    for i,row in enumerate(spec["observations"]):
+        spans = [h.get("span") for h in row.get("lineHints", [])]
+        refs = None
+        if any(span is not None for span in spans):
+            refs = [k for k in spec.rope.routes[i] if k in PINS or k == "CW"]
+        rows.append([row["frame"],spec["ball"][i][:2],row["status"],row["lines"],
+                     row.get("limit"),row.get("masks"),spans if refs else None,refs])
+    data = json.dumps([spec["pixelsPerMeter"],rows],separators=(",",":"),allow_nan=False)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def compare_reports(first, second, frames=None):
+    """Compare reviews of the same exposures. Never rank two different references."""
+    def summary(r):
+        sub, drawn = r["subframes"], r["ballSurface"]
+        geometry = dict(sourcePenetrations=len(r["penetrationReview"]),
+                        subframePenetrations=len(sub["penetrations"]),
+                        drawnPenetrations=len(drawn["penetrations"]),
+                        shellFailures=len(drawn["failedSeconds"]),
+                        minArmClearanceMm=min(r["minArmClearanceMm"],sub["minArmClearanceMm"]),
+                        minCordHeadClearanceMm=min(r["minCordHeadClearanceMm"],sub["minCordHeadClearanceMm"]),
+                        minBallHeadClearanceMm=r["minBallHeadClearanceMm"],
+                        maxAbsDrawnLengthDeltaMm=drawn["maxAbsDrawnLengthDeltaMm"])
+        if "weightTrack" in r:
+            geometry["weightClearanceMm"] = {k:r["weightTrack"][k]["minClearanceMm"]
+                                              for k in ("head","ball")}
+        mismatches = r["supportAudit"]["mismatchedFrames"]
+        rope = r["ropes"][0]
+        return dict(motionSha256=r["motionSha256"],calibrationSha256=r["calibrationSha256"],
+                    coverage=r["coverage"],failedFrames=r["failed"],substeps=r["substeps"],
+                    supportMismatchCount=len(mismatches),supportMismatchSample=mismatches[:10],
+                    lengthMode=rope["lengthMode"],unresolvedMm=rope["unresolvedMm"],geometry=geometry)
+
+    def samples(r):
+        # Explicit assignments include bent/short spans. Prefer their measured
+        # full-span errors over the straight diagnostic's trimmed tangent runs.
+        hits = {(v["frame"],v["line"],v["span"],v["from"],v["to"]):v["spanErrorPx"]
+                 for v in r["straight"]["review"] if lo<=v["frame"]<=hi and v["reason"]=="matched"}
+        for row in r["sourceFrames"][lo:hi+1]:
+            for h in row.get("lineEvidence",[]):
+                if h.get("spanErrorPx") is not None:
+                    hits[row["frame"],h["line"],h["span"],None,None] = h["spanErrorPx"]
+        return {k:v for k,v in hits.items()
+                if k[3] is None or (*k[:3],None,None) not in hits}
+
+    try:
+        for r in (first, second):
+            if not all(re.fullmatch("[0-9a-f]{64}",r[k]) for k in
+                       ("motionSha256","calibrationSha256","videoSha256","observationsSha256")):
+                raise ValueError("报告摘要无效，请重新运行 review")
+            if len(r["sourceFrames"]) != r["frames"] or any(
+                    row["frame"]!=i for i,row in enumerate(r["sourceFrames"])):
+                raise ValueError("报告的源帧顺序或数量错误")
+        if any(first[k]!=second[k] for k in ("videoSha256","division","frames","fps")) or any(
+                a["t"]!=b["t"] for a,b in zip(first["sourceFrames"],second["sourceFrames"])):
+            raise ValueError("仅可比较同一原片、组别和采样时间轴的 review 报告")
+        lo,hi = frame_range(frames,first["frames"])
+        result = dict(videoSha256=first["videoSha256"],division=first["division"],
+                      frames=first["frames"],fps=first["fps"],sameSubsteps=first["substeps"]==second["substeps"],
+                      before=summary(first),after=summary(second))
+        if first["observationsSha256"]!=second["observationsSha256"]:
+            result["lines"] = dict(status="observationsDiffer",
+                note="观测或回投基准不同，无法比较线位误差。请用同一份参考标定重新 review 两版动作。")
+            return result
+        before,after = samples(first),samples(second)
+        # A missed long stroke may not have a unique material match in either solve.
+        # Compare all measured edges as well, using exactly the same reference rows.
+        worst, differences = [], []
+        for i in range(lo,hi+1):
+            rows = first["sourceFrames"][i],second["sourceFrames"][i]
+            if any(h.get("reason")=="routeMismatch" for r in rows for h in r.get("lineEvidence",[])):
+                continue
+            a,b = [r.get("edges",[]) for r in rows]
+            if len(a) != len(b):
+                raise ValueError(f"第 {i} 帧的参考线数量不匹配")
+            if a:
+                worst.append((max(a), max(b)))
+            for j,(x,y) in enumerate(zip(a,b)):
+                if y>x:
+                    differences.append(dict(frame=i,line=j,beforePx=x,afterPx=y,deltaPx=round(y-x,3)))
+        result["edgeWindow"] = window = dict(start=lo,end=hi,measuredFrames=len(worst),
+            largestIncreases=sorted(differences,key=lambda r:-r["deltaPx"])[:10])
+        if worst:
+            x,y = np.mean(worst,axis=0)
+            window["meanWorstEdgePx"] = dict(before=round(float(x),3),after=round(float(y),3),
+                                             delta=round(float(y-x),3))
+    except (KeyError,IndexError,TypeError,AttributeError) as exc:
+        raise ValueError("需要两份完整的 review 报告，请使用当前版本重新生成") from exc
+    keys = sorted(before.keys() & after.keys())
+    stats = result["lines"] = dict(status="compared" if keys else "noCommonSpans",
+        beforeCount=len(before),afterCount=len(after),matched=len(keys),
+        note="结果反映标线拟合程度，参与求解的标线不构成独立验证。")
+    if keys:
+        a,b = ([d[k] for k in keys] for d in (before,after))
+        for label,p in (("medianPx",50),("p95Px",95)):
+            x,y = (float(np.percentile(v,p)) for v in (a,b))
+            stats[label] = dict(before=round(x,3),after=round(y,3),delta=round(y-x,3))
+        worse = [dict(frame=k[0],line=k[1],span=k[2],beforePx=x,afterPx=y,deltaPx=round(y-x,3))
+                 for k,x,y in zip(keys,a,b) if round(y-x,3)>=2]
+        stats.update(worseCount=len(worse),worse=sorted(worse,key=lambda row:-row["deltaPx"])[:10])
+    return result
+
+
 def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None, substeps=8, calibration=None):
     if not 2<=substeps<=128:
         raise ValueError("帧间等分数须在 2 到 128 之间")
@@ -90,7 +209,7 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
     spec = lookup(video,clip.division,calibration)
     if not spec or len(spec["ball"])!=len(clip.frames):
         raise ValueError("须使用与标定同帧的 1A 或 5A 数据")
-    if clip.division == "1A" and side != spec["hand"]:
+    if "hand" in spec and side != spec["hand"]:
         raise ValueError("动作与标定的系绳端不一致，请按原片方向复核")
     fps = spec["fps"]
     if not np.allclose([f.t for f in clip.frames],np.arange(len(clip.frames))/fps,atol=1e-6):
@@ -153,6 +272,10 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
         failed = [r["frame"] for r in checked if r["passed"] is False]
         errors = [max(r["edges"]) for r in checked if "edges" in r]
         result = diagnose(clip, substeps, at, frames=frames, annotate=line_annotation(spec))
+        result["calibrationSha256"] = digest(calibration or ROOT/"calibrations"/(spec["sha256"]+".json"))
+        result["motionSha256"] = digest(motion)
+        result["videoSha256"] = spec["sha256"]
+        result["observationsSha256"] = observation_digest(spec)
         for row, observation in zip(result["sourceFrames"], checked, strict=True):
             row.update(observation)
         result.update(checked=len(checked_ids), failed=failed, coverage=line_coverage(checked),
@@ -169,7 +292,7 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
             print(f'直股匹配 {straight["matched"]} 处，最大偏弦 {straight["maxDeviationPx"]} px')
         print("按弱对比连续长度优先复核", [r["frame"] for r in hints[:10]])
         for row in result.get("player", []):
-            print(row["t"],"秒",row["between"],{True:"通过",False:"超限",None:"未配对"}[row["passed"]])
+            print(row["t"],"秒",row["between"],{True:"通过",False:"超限",None:"未判定"}[row["passed"]])
     if not output:
         return
     check = cv2.VideoCapture(str(output))

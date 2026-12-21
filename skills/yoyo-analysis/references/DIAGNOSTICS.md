@@ -61,3 +61,18 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 
 两条命令共用 `sourceFrames`、`ropes` 和几何指标。原片报告的 `coverage.verificationStatus` 只描述双向线位复核。全片通过为 `passed`，部分覆盖且没有超限为 `partial`，完全未判定为 `unchecked`，存在任何超限为 `failed`。引用结论时给出 `fullyChecked/totalFrames`，另列 `partial`、`uncertain`、`not_visible` 的数量。几何检查不生成原片验收结论。
+
+## 比较两版原片验收报告
+
+先用同一原片、组别、时间轴和参考标定对两份动作运行 review，建议使用相同的 `--substeps`。用 `node yoyo.mjs scratch` 创建输出目录，将示例目录替换为实际路径。省略 `-o` 可在终端直接看对照结果。
+
+```text
+node yoyo.mjs compare-reviews scratch/run-example/before.json scratch/run-example/after.json -o scratch/run-example/changes.json
+node yoyo.mjs compare-reviews scratch/run-example/before.json scratch/run-example/after.json --frames 75:80
+```
+
+指定 `--frames` 时，lines 和 edgeWindow 只取区间内样本，其余几何和覆盖仍为全片。`edgeWindow.meanWorstEdgePx` 对每个可测帧取所有标线的最大正向误差，再按帧平均。包含无法唯一匹配直股的短线、松圈和局部可见线，排除指定股与实际路线不符的帧。`largestIncreases` 列出误差上升最多的十条标线。直股统计稳定时也应查这里是否漏了长股。重看原片与邻近独立曝光，保留无法确认的部分。
+
+- `before` 和 `after` 包含覆盖率、失败帧、支点不一致数量和前十帧、三层穿指及净距、材料余量。先查 `sameSubsteps`，采样密度不同会改变检出的穿插数。支点审计分别相对于各自的参考标定。
+- `videoSha256` 绑定原片。`observationsSha256` 绑定标线、状态、遮挡、容差、指定股序及对应支点顺序、球心 XY 与投影尺度，忽略拟合用途、权重和说明。若 `lines.status` 是 `observationsDiffer`，请用同一份参考标定复核两版动作，不比较这两份报告的拟合误差。
+- `lines.matched` 只统计同帧、同标线、同股的共同样本。优先使用[指定股](EVIDENCE.md)的源帧误差，其他只取两版均唯一匹配且两端引用相同的直股。没有共同样本时为 `noCommonSpans`。中位数和 P95 的 `delta` 均为后版减前版。`worse` 按误差增幅列出增大至少 2 px 的前十项，此值用于排序复核，不改变验收容差。结合覆盖率查看，避免忽略失去匹配的股。参与求解的线只能衡量拟合，不是独立真值。

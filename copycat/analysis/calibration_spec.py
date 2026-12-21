@@ -6,8 +6,8 @@ from typing import Annotated, Literal
 from pydantic import TypeAdapter, Field, StrictFloat, StrictInt, model_validator
 
 from copycat.physics.axle import AxlePlan
-from copycat.motion import (FingerJoint, LengthMode, MotionName, Phase, Record, StepNote,
-                            StepTitle, SupportSide, one_contact_change)
+from copycat.motion import (DIVISIONS, FingerJoint, LengthMode, MotionName, Phase, Record, StepNote,
+                            StepTitle, SupportSide, contact_id, one_contact_change)
 
 Index = Annotated[StrictInt, Field(ge=0)]
 Number = StrictFloat
@@ -15,18 +15,41 @@ Positive = Annotated[Number, Field(gt=0)]
 Side = Literal["R", "L"]
 XY = tuple[Number, Number]
 XYZ = tuple[Number, Number, Number]
+TrackScore = Annotated[Number, Field(ge=0, le=1)]
+TrackSample = tuple[Number, Number, TrackScore]
+GripSample = tuple[Index, Number, Number, Number, Number]
 Evidence = Annotated[str, Field(pattern=r"\S")]
 FINGERS = {f"{side}{i}" for side in "LR" for i in range(1,21)}
 PINS = FINGERS | {"Y0"}
 RELEASE_ANCHORS = PINS | {"L0", "R0"}
 
 
+class LineHint(Record):
+    use: Literal["fit", "review"] = Field("fit", description="fit 参与拟合，review 仅在验收时比较")
+    weight: Annotated[Number, Field(gt=0, le=1)] | None = None
+    span: Index | None = Field(None, description="从绳头起零基物理股序，不确定时省略")
+    evidence: Evidence | None = None
+
+
 class Observation(Record):
     frame: Index
     status: Literal["visible", "partial", "uncertain", "not_visible"]
     lines: list[Annotated[list[XY], Field(min_length=2)]]
+    lineHints: list[LineHint] | None = None
     limit: Positive | None = None
     masks: list[tuple[Number, Number, Positive]] | None = None
+
+    @model_validator(mode="after")
+    def check_hints(self):
+        if self.lineHints is not None:
+            if len(self.lineHints) != len(self.lines):
+                raise ValueError(f"第 {self.frame} 帧 lineHints 必须与 lines 一一对应")
+            for j,hint in enumerate(self.lineHints):
+                if hint.use == "review" and hint.weight is not None:
+                    raise ValueError(f"第 {self.frame} 帧标线 {j} 仅供复核，不能指定拟合权重")
+                if hint.span is not None and not hint.evidence:
+                    raise ValueError(f"第 {self.frame} 帧标线 {j} 指定股序需提供 evidence")
+        return self
 
 
 class ReleaseGuide(Record):
@@ -52,8 +75,21 @@ RouteNode = Annotated[str, Field(pattern=r"^[^~\s]\S*$")] | Annotated[
     ReleaseGuide | FingerSupport, Field(discriminator="type")]
 
 
+VisitId = Annotated[str, Field(pattern=r"^\S{1,64}$")]
+
+
+def visit_ref(node):
+    """Named arm contacts participate in editing, not in physical span numbering."""
+    if isinstance(node, str):
+        return node if node in PINS or node in ("CW", "arm") else None
+    if isinstance(node, dict):
+        return node.get("joint")
+    return node.joint if isinstance(node, FingerSupport) else None
+
+
 class RouteKey(Record):
     startFrame: Index
+    ids: list[VisitId] | None = Field(None, description="按材料顺序标识端点、手指、球轴和 arm 的每次经过")
     nodes: list[RouteNode] = Field(min_length=2, max_length=64,
         description="按材料经过顺序标注。中间手指名简写为 along=0、side=auto 的表面支点")
 
@@ -61,6 +97,9 @@ class RouteKey(Record):
     def check_ends(self):
         if not isinstance(self.nodes[0], str) or not isinstance(self.nodes[-1], str):
             raise ValueError("支点和释放点只能出现在绳路两端之间")
+        if self.ids is not None and (len(set(self.ids)) != len(self.ids)
+                                     or len(self.ids) != sum(visit_ref(n) is not None for n in self.nodes)):
+            raise ValueError(f"第 {self.startFrame} 帧 ids 必须与各次经过一一对应且互异")
         return self
 
 
@@ -70,6 +109,15 @@ class DepthKey(Record):
     rightZ: Number
     leftZ: Number
     ballZ: Number
+
+
+class DepthOrder(Record):
+    start: Index
+    end: Index
+    relativeTo: Literal["L", "R", "CW"] = Field(description="参照物为左、右握点或配重中心")
+    side: Literal["front", "back"] = Field(description="球心相对参照物的深度，front 朝镜头（+Z）")
+    minGapMm: Positive = Field(1., description="两点沿 Z 轴的最小间距，单位毫米")
+    evidence: Evidence
 
 
 class StepKey(Record):
@@ -112,19 +160,27 @@ class StraightSpan(Record):
     evidence: Evidence
 
 
-class CommonSpec(Record):
+class VideoClock(Record):
     sha256: str = Field(pattern="^[a-f0-9]{64}$")
-    name: MotionName
     fps: Positive = Field(le=240)
+
+
+def grip_joints(hand):
+    return [side + ("10" if side == hand else "7") for side in "RL"]
+
+
+class CommonSpec(VideoClock):
+    name: MotionName
     pixelsPerMeter: Positive
     cordLength: Positive = Field(le=5, description="整根材料长度（米），包括卷绕量")
     lengthMode: LengthMode = "adaptive"
     straightSpans: list[StraightSpan] = []
+    depthOrder: list[DepthOrder] = []
     axle: AxlePlan
     observations: list[Observation]
-    ball: list[tuple[Number, Number, Annotated[Number, Field(ge=0, le=1)]]] = Field(
+    ball: list[TrackSample] = Field(
         min_length=2, max_length=18001, description="逐帧 [x 像素, y 像素, 置信度]")
-    grips: list[tuple[Index, Number, Number, Number, Number]] = Field(
+    grips: list[GripSample] = Field(
         min_length=1, description="[帧, 右 x, 右 y, 左 x, 左 y]，单位像素")
     steps: list[StepKey] = Field(min_length=1, max_length=200)
     phases: list[PhaseKey] = Field(default_factory=lambda: [PhaseKey(endFrame=0, phase="normal", woundM=0)], min_length=1)
@@ -137,7 +193,7 @@ class CommonSpec(Record):
     def solver_input(self):
         data = self.model_dump(mode="json", exclude_none=True)
         # Retain the full directives until compaction, including evidence-only edits.
-        data["routes"] = [(r["startFrame"], r["nodes"]) for r in data["routes"]]
+        data["routes"] = [(r["startFrame"], r["nodes"], r.get("ids")) for r in data["routes"]]
         data["depth"] = [[r.frame, r.shoulderYawDeg, r.rightZ, r.leftZ, r.ballZ] for r in self.depth]
         data["phases"] = [[r.endFrame, r.phase, r.woundM] for r in self.phases]
         data["steps"] = [[r.startFrame, r.title, r.note] for r in self.steps]
@@ -174,7 +230,7 @@ class FreehandSpec(CommonSpec):
     division: Literal["5A"]
     depth: list[FreehandDepth] = Field(min_length=1)
     routes: list[RouteKey] = Field(min_length=1, description="从 CW 到 Y0，手指均为可释放支点")
-    weight: list[tuple[Number, Number, Annotated[Number, Field(ge=0, le=1)]]] = Field(
+    weight: list[TrackSample] = Field(
         min_length=2, max_length=18001, description="逐帧配重 [x 像素, y 像素, 置信度]，遮挡估计为 0")
 
     def solver_input(self):
@@ -202,9 +258,9 @@ def check_keys(name, rows, count, *, from_zero=False):
 def compact_routes(keys):
     """Remove only consecutive identical routes, preserving every material visit."""
     result = []
-    for i, nodes in keys:
-        if not result or result[-1][1] != nodes:
-            result.append((i, nodes))
+    for key in keys:
+        if not result or result[-1][1:] != key[1:]:
+            result.append(key)
     return result
 
 
@@ -232,10 +288,27 @@ class RopePlan:
         keys = compact_routes(spec["routes"])
         self.routes = []
         self.supports = []
-        for (start, nodes), (stop, _) in zip(keys, keys[1:]+[(count, None)]):
+        self.support_ids = []
+        previous = {}
+        for (start, nodes, ids), (stop, _, _) in zip(keys, keys[1:]+[(count, None, None)]):
             route, supports = split_route(nodes)
+            names = None
+            current = {}
+            if ids:
+                refs = [ref for node in nodes if (ref := visit_ref(node)) is not None]
+                # The permanent axle/tie and a later visit to the same object
+                # cannot exchange identities, even when their labels coincide.
+                current = {name: (contact_id(ref), i==0, i==len(ids)-1)
+                           for i,(name,ref) in enumerate(zip(ids,refs,strict=True))}
+                before = [(k,v) for k,v in previous.items() if k in current]
+                after = [(k,v) for k,v in current.items() if k in previous]
+                if before != after:
+                    raise ValueError(f"第 {start} 帧持续经过的 id 换指、换端或顺序改变")
+                names = [name for name,ref in zip(ids[1:],refs[1:]) if ref in FINGERS]
+            previous = current
             self.routes.extend([route] * (stop-start))
             self.supports.extend([supports] * (stop-start))
+            self.support_ids.extend([names] * (stop-start))
         self.tags, self.wound = phase_schedule(range(count), 0, spec["cordLength"], spec)
         self.budgets = spec["cordLength"] - self.wound
         self.traced = {}
@@ -294,12 +367,13 @@ class CalibrationPlan(Mapping):
     """Expose normalized input to existing numeric kernels and cache derived tracks."""
     def __init__(self, raw):
         from copycat.physics.fingers import finger_directions
-        from copycat.checks.linecheck import validate_observations
+        from copycat.checks.linecheck import fit_observation, validate_observations
 
         model = CALIBRATIONS.validate_python(raw)
         s = self.data = model.solver_input()
         n = len(s["ball"])
         validate_observations(s, n)
+        self.fit_observations = [fit_observation(row) for row in s["observations"]]
         self.axle = model.axle
         self.axes = model.axle.track(n)
         for key in ("grips", "depth", "steps", "armContact", "guideDepthMm"):
@@ -324,7 +398,22 @@ class CalibrationPlan(Mapping):
                 raise ValueError(f"导向点名称无效或与保留节点冲突 {name}")
         if not set(s["curves"]) <= guides:
             raise ValueError("curves 引用了未定义的导向点")
-        root = "CW" if s["division"] == "5A" else s["hand"]+"10"
+        freehand = DIVISIONS[s["division"]]["counterweight"]
+        self.grip_indices = {joint[0]: int(joint[1:]) for joint in grip_joints(s.get("hand"))}
+        self.depth_order = {}
+        for mark in model.depthOrder:
+            key = mark.relativeTo
+            if key == "CW" and not freehand:
+                raise ValueError("depthOrder 的 CW 只能用于有配重的组别")
+            if not mark.start <= mark.end < n:
+                raise ValueError(f"depthOrder 区间 {mark.start}–{mark.end} 越界或倒置")
+            gap = mark.minGapMm / 1000
+            for i in range(mark.start, mark.end+1):
+                orders = self.depth_order.setdefault(i, {})
+                if key in orders:
+                    raise ValueError(f"第 {i} 帧 depthOrder 对 {key} 的标注重叠")
+                orders[key] = gap if mark.side == "front" else -gap
+        root = "CW" if freehand else s["hand"]+"10"
         prior = None
         for i, route in enumerate(self.rope.routes):
             if route[0] != root or route[-1] != "Y0":
@@ -338,6 +427,9 @@ class CalibrationPlan(Mapping):
             if not self.rope.offsets.get(i, {}).keys() <= (guides & set(route)):
                 raise ValueError(f"第 {i} 帧 guideDepthMm 引用了不在本帧的导向点")
             pins = [key for key in route[1:-1] if key in PINS]
+            for j,hint in enumerate(s["observations"][i].get("lineHints", [])):
+                if hint.get("span", 0) > len(pins):
+                    raise ValueError(f"第 {i} 帧标线 {j} 的 span 超出本帧绳股范围")
             if prior is not None and not one_contact_change(prior, pins):
                 raise ValueError(f"第 {i} 帧接触顺序跳变")
             prior = pins

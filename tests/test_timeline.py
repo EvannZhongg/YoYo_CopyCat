@@ -1,0 +1,171 @@
+import hashlib
+import json
+import unittest
+
+from copycat.analysis.calibration_spec import CalibrationPlan
+from copycat.analysis.timeline import Timeline, compile_timeline, timelines
+from copycat.analysis.window import inspect_calibration
+from copycat.editing import compact_calibration, patch_data, patch_preview
+from copycat.motion import ROOT
+from copycat.physics.surface import match_wraps
+
+
+def marks(count=8):
+    return dict(sha256="a"*64, division="1A", fps=30, name="sample",
+                pixelsPerMeter=300, cordLength=1.1,
+                axle=dict(axis=[0,0,1], evidence="sample", turns=[]),
+                ball=[[100,200,1]]*count,
+                observations=[dict(frame=i, status="uncertain", lines=[]) for i in range(count)],
+                depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.1,leftZ=.2,ballZ=.3)],
+                grips=[[0,10,20,30,40]], steps=[dict(startFrame=0,title="start",note="watch")],
+                routes=[dict(startFrame=0,nodes=["R10","Y0"])])
+
+
+def support(joint="L7", along=.5):
+    return dict(type="support", joint=joint, along=along, side="front", evidence="折返随指移动")
+
+
+def apply(data, *ops):
+    raw = json.dumps(data).encode()
+    return patch_data(raw,dict(version="yoyo-patch/1",baseSha256=hashlib.sha256(raw).hexdigest(),
+                               operations=ops))
+
+
+def timeline():
+    return dict(op="setTimeline",start=1,end=6,visits=[dict(id="a",ref="R10"),dict(id="b",ref="Y0")],
+                events=[dict(frame=2,action="pickup",between=["a","b"],id="left",ref="L6"),
+                        dict(frame=3,action="slide",id="left",ref=support()),
+                        dict(frame=3,action="pickup",between=["a","left"],id="mount",ref="Y0"),
+                        dict(frame=4,action="release",id="mount"),
+                        dict(frame=5,action="release",id="left")],
+                shape=[dict(start=5,end=5,between=["a","b"],via=[dict(type="releaseGuide",anchor="L7")])])
+
+
+class TimelineEdits(unittest.TestCase):
+    def test_repeat_visits_cannot_silently_swap_or_inherit_the_released_side(self):
+        s = marks()
+        first = dict(startFrame=0,nodes=["R10","L7","Y0","L7","Y0"],ids=["tie","a","m","b","end"])
+        s["routes"] = [first,dict(first,startFrame=1,ids=["tie","b","m","a","end"])]
+        with self.assertRaisesRegex(ValueError,"id"):
+            CalibrationPlan(s)
+        s["routes"][1] = dict(startFrame=1,nodes=["R10","Y0","L6","Y0"],ids=["tie","m","b","end"])
+        p = CalibrationPlan(s).rope
+        states = match_wraps({(1,0):"front",(1,1):"back"}, *p.support_ids[:2], p.routes[1])
+        self.assertEqual(states,{(1,0):"back"})
+        self.assertEqual(match_wraps(states,["b"],["new"],p.routes[1]),{})
+
+    def test_inferred_names_stay_local_across_view_boundaries(self):
+        s = marks()
+        s["routes"] += [dict(startFrame=1,nodes=["R10","L7","Y0"]),
+                        dict(startFrame=4,nodes=["R10","Y0","L7","Y0"])]
+        first = timelines(s["routes"],2,3)[0]["visits"][1]["id"]
+        self.assertEqual(first,timelines(s["routes"],1,1)[0]["visits"][1]["id"])
+        with self.assertRaises(ValueError):
+            apply(s,dict(op="setShape",start=2,end=4,between=["start",first],via=[]))
+
+    def test_events_and_restoration(self):
+        data = apply(marks(),timeline())
+        plan = CalibrationPlan(data).rope
+        self.assertEqual(plan.routes, [s.split() for s in (
+            "R10 Y0","R10 Y0","R10 L6 Y0","R10 Y0 L7 Y0","R10 L7 Y0","R10 ~L7 Y0","R10 Y0","R10 Y0")])
+        self.assertEqual(plan.supports[3][0]["along"],.5)
+        self.assertEqual(data["routes"][-1],dict(startFrame=7,nodes=["R10","Y0"]))
+        self.assertEqual(data["routes"][3]["ids"],["a","mount","left","b"])
+        revised = apply(data,dict(op="setSupport",start=2,end=4,id="left",support=support("L6")))
+        self.assertEqual(CalibrationPlan(revised).rope.routes[3],["R10","Y0","L6","Y0"])
+        self.assertEqual(CalibrationPlan(compact_calibration(revised)).rope.routes[5:],plan.routes[5:])
+
+    def test_contact_identity_and_guide_preservation(self):
+        data = marks()
+        data["routes"] = [dict(startFrame=0,nodes=["R10","L7","Y0","L7","Y0"]),
+                          dict(startFrame=4,nodes=["R10","L7","g","Y0","L7","Y0"])]
+        data["guides"] = {"g":[[4,10,12]]}
+        changed = apply(data,dict(op="setSupport",start=2,end=5,id="v3",support=support()),
+                        dict(op="setShape",start=3,end=4,between=["v3","end"],via=["g"]))
+        rope = CalibrationPlan(changed).rope
+        self.assertEqual(rope.routes[4], ["R10","L7","g","Y0","L7","g","Y0"])
+        self.assertEqual(rope.routes[5], ["R10","L7","g","Y0","L7","Y0"])
+        self.assertEqual([r["along"] for r in rope.supports[4]],[0,.5])
+        self.assertEqual(rope.supports[6][1]["along"],0)
+        view = inspect_calibration(json.dumps(changed).encode(),"1:5")
+        self.assertEqual(view["segmentCount"],1)
+        self.assertEqual(view["timeline"][0]["events"][0]["frame"],2)
+        self.assertEqual([v["start"] for v in view["boundaries"]],[0,6])
+        self.assertEqual(apply(changed,dict(op="setTimeline", **view["timeline"][0]))["routes"][-1],
+                         changed["routes"][-1])
+
+    def test_invalid_events_and_targets(self):
+        for op in [
+            dict(op="setSupport", start=1,end=1,id="start",support=support()),
+            dict(op="setShape", start=1,end=1,between=["end","start"],via=[]),
+            dict(op="setShape", start=1,end=1,between=["start","end"],via=["L7"]),
+            dict(op="setShape", start=1,end=8,between=["start","end"],via=[]),
+            dict(op="setRoute",startFrame=1,nodes=["R10","Y0"],ids=["a","a"]),
+            timeline() | dict(end=4),
+            timeline() | dict(visits=[dict(id="a",ref="R10"),dict(id="a",ref="Y0")]),
+            timeline() | dict(shape=[dict(start=1,end=3,between=["a","b"],via=[])]),
+            timeline() | dict(shape=[timeline()["shape"][0]]*2),
+            timeline() | dict(events=[dict(frame=2,action="release",id="a")]),
+            timeline() | dict(events=[timeline()["events"][0],
+                                      dict(frame=3,action="slide",id="left",ref="R7")]),
+            timeline() | dict(events=[timeline()["events"][0],
+                                      dict(frame=2,action="release",id="left")])
+        ]:
+            with self.subTest(op=op), self.assertRaises(ValueError):
+                apply(marks(),op)
+
+    def test_observation_ledger_track_edit_and_preview(self):
+        s = marks()
+        ledger = {k:s[k] for k in ("observations","sha256","fps")}
+        ledger["observations"][2]["status"]="pending"
+        updated = apply(ledger,dict(op="setObservations", rows=[
+            dict(frame=2,status="partial",lines=[[[0,1],[10,12]]],lineHints=[dict(use="review")])]))
+        raw = json.dumps(ledger).encode()
+        self.assertEqual(inspect_calibration(raw,"1:4")["pending"],[2])
+        self.assertEqual(patch_preview(raw,updated)["changedKeys"],dict(observations=[2]))
+        with self.assertRaises(ValueError):
+            apply(ledger,timeline())
+        s.update(updated)
+        tracks = dict(op="setTracks",ball=[[2,11,12,0]],grips=[[5,2,4,6,8]],
+                      depth=[dict(s["depth"][0],frame=3,ballZ=.5)],guides={"depth":[[2,110,125]]})
+        out = apply(s,tracks)
+        self.assertEqual(out["ball"][2],[11,12,0])
+        view = inspect_calibration(json.dumps(out).encode(),"1:2","tracks")
+        self.assertEqual(view["grips"][-1][0],5)
+        self.assertEqual(view["depth"][-1]["frame"],3)
+        self.assertEqual(patch_preview(json.dumps(s).encode(),out)["changedKeys"]["ball"],[2])
+        for op in [dict(op="setTracks",weight=[[0,0,0,1]]),
+                   dict(op="setTracks",grips=[[0,1,1,1,1]]*2),
+                   dict(op="setTracks",ball=[[8,1,2,1]]),
+                   dict(op="setObservations",rows=[dict(frame=0,status="visible",lines=[])])]:
+            with self.assertRaises(ValueError):
+                apply(s,op)
+
+    def test_all_project_calibrations_roundtrip(self):
+        for p in (ROOT/"calibrations").glob("*.json"):
+            s = json.loads(p.read_bytes())
+            n = len(s["ball"])
+            segments = timelines(s["routes"],0,n-1)
+            keys = [r for window in segments for r in compile_timeline(Timeline.model_validate(window))]
+            original = CalibrationPlan(s).rope
+            restored = CalibrationPlan(dict(s,routes=keys)).rope
+            self.assertEqual(restored.routes,original.routes)
+            self.assertEqual(restored.supports,original.supports)
+            # Redundant adjacent keys intentionally disappear in an event-based view.
+            self.assertEqual([{k:v for k,v in r.items() if k!="ids"} for r in keys],
+                             compact_calibration(s)["routes"])
+
+    def test_window_guards(self):
+        raw = json.dumps(marks()).encode()
+        for bad in ("-1:1","1:8","2:1","1.2:2"):
+            with self.assertRaises(ValueError):
+                inspect_calibration(raw,bad)
+        with self.assertRaises(ValueError):
+            inspect_calibration(raw,"0:2","invalid")
+        with self.assertRaisesRegex(ValueError,"摘要"):
+            inspect_calibration(raw,"1:2",report={"calibrationSha256":"a"*64})
+        report = dict(calibrationSha256=hashlib.sha256(raw).hexdigest())
+        with self.assertRaisesRegex(ValueError,"不完整"):
+            inspect_calibration(raw,"1:2",report=report)
+        with self.assertRaisesRegex(ValueError,"顺序或数量"):
+            inspect_calibration(raw,"1:2",report=dict(report,sourceFrames=[{"frame":0}]))

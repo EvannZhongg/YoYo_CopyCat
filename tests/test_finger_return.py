@@ -67,7 +67,7 @@ class FingerReturn(unittest.TestCase):
         with self.assertRaises(ValueError):
             fit_return(self.frames[0], 0, .45, 0)
         event = dict(start=0, end=1, joint="R7", side=1, evidence="index")
-        marks = dict(cordLength=.45, routes=[[0, ["R10", "Y0", "R8", "Y0"]]], fingerReturns=[event])
+        marks = dict(cordLength=.45, routes=[[0, ["R10", "Y0", "R8", "Y0"], None]], fingerReturns=[event])
         with self.assertRaisesRegex(ValueError, "标定不符"):
             RopePlan(marks, len(self.frames))
         event["joint"] = "R8"

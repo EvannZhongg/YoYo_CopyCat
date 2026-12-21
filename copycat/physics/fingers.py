@@ -471,10 +471,10 @@ def finger_directions(paths,annotations):
             yield i,k,directions
 
 
-def articulate(frames):
+def articulate(frames, division):
     """Solve digit rotations at source times against the player's swept cord."""
     from copycat.physics.collision import ball_radius
-    guard = ball_radius("1A")+.013+.004
+    guard = ball_radius(division)+.013+.004
     rest = np.array([[f["L"][1:],f["R"][1:]] for f in frames]).reshape(len(frames),10,4,3)
     neighbors = [[] for _ in frames]
     for i,paths in intervals(frames):

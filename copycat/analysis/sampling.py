@@ -42,6 +42,19 @@ def sampled_frames(cap, plan):
         yield resize_frame(image)
 
 
+def frame_range(value, count):
+    """Zero-based, inclusive sampling window for calibration views and review comparisons."""
+    if value is None:
+        return 0, count-1
+    try:
+        lo, hi = map(int, value.split(":"))
+    except ValueError:
+        raise ValueError("查询须为整数帧号闭区间，例如 70:83") from None
+    if not 0 <= lo <= hi < count:
+        raise ValueError("查询范围超出采样时间轴或起止颠倒")
+    return lo,hi
+
+
 def presentation_rate(path, fps, total):
     """Recover a uniform presentation clock when container duration includes padding."""
     if fps.is_integer():

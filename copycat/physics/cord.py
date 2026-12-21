@@ -272,7 +272,7 @@ def fit_return(frame, index, budget, side, *, adaptive=False):
     return locked
 
 
-def fit_slack(frame,index,budget,transfer=False,arm=False,reserve=0,*,free_swing=False,
+def fit_slack(frame,index,budget,transfer=False,reserve=0,*,free_swing=False,
               adaptive=False, straight=()):
     """Remesh evidence without adding slack unless exact length was requested."""
     path = frame["strings"][index]
@@ -283,7 +283,7 @@ def fit_slack(frame,index,budget,transfer=False,arm=False,reserve=0,*,free_swing
     if budget-s[-1]<1e-7 or (adaptive and len(path)+reserve == 64):
         return set(range(len(path)))
     pinned = [j for j,k in enumerate(path) if j in (0,len(path)-1)
-              or isinstance(k,(str,tuple)) or transfer or (arm and j==1)]
+              or isinstance(k,(str,tuple)) or transfer]
     samples = min(32,64-len(path)-reserve)
     if samples<1 or s[-1]<1e-8:
         raise ValueError("缺少可用的自由绳段，请复核标定")
@@ -422,7 +422,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
     totals = _fit_material(frames,division,calibration,adaptive,cord_lengths)
     if refine_hands:
         from copycat.physics.fingers import articulate
-        articulate(frames)
+        articulate(frames, division)
     inferred = adaptive and calibration is None and not cord_lengths
     for index,total in enumerate(totals):
         wound = np.array([f["wound"][index] for f in frames])
@@ -493,7 +493,7 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
                 if adaptive and calibration and not transfer:
                     from copycat.checks.straight import match_straight
                     straight.update(match_straight(f,calibration,i))
-                locked = fit_slack(f,index,budget-wound[i],transfer,"arm" in route,
+                locked = fit_slack(f,index,budget-wound[i],transfer,
                                    free_swing=calibration is None,adaptive=adaptive,straight=straight)
                 if calibration and i in plan.straight:
                     fixed[i] = locked

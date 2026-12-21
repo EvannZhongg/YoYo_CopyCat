@@ -73,6 +73,11 @@ function main() {
       py('-m', 'uvicorn', 'server:app', '--host', '127.0.0.1', '--port', '8765', ...args)
       break
     case 'test':
+      if (args.length === 2 && args[0] === '-p') {
+        py('-m', 'unittest', 'discover', '-s', 'tests', ...args)
+        break
+      }
+      if (args.length) throw Error('指定 Python 测试文件请使用 test -p test_name.py')
       setupFrontend()
       py('-m', 'unittest', 'discover', '-s', 'tests')
       run(process.execPath, ['--test', ...readdirSync('tests').filter(f => f.endsWith('.test.js')).map(f => join('tests', f))])

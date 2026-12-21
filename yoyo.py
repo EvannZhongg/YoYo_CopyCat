@@ -24,8 +24,24 @@ def parser():
     p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/3")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("models").add_argument("--check", action="store_true", help="仅校验权重")
-    for name in ("demo", "schema", "calibration-schema", "patch-schema"):
+    for name in ("demo", "schema", "calibration-schema", "patch-schema", "timeline-schema"):
         sub.add_parser(name)
+    comparison = sub.add_parser("compare-reviews")
+    comparison.add_argument("before", type=Path)
+    comparison.add_argument("after", type=Path)
+    comparison.add_argument("--frames", help="仅对比该区间的线位，几何与覆盖仍统计全片")
+    comparison.add_argument("-o","--output", type=Path)
+    for name in ("inspect-calibration", "compile-calibration"):
+        cmd = sub.add_parser(name)
+        cmd.add_argument("file", type=Path, help="observe 观测表" + ("或标定" if name=="inspect-calibration" else ""))
+        cmd.add_argument("--candidates", type=Path)
+        if name == "compile-calibration":
+            cmd.add_argument("plan", type=Path)
+        else:
+            cmd.add_argument("--frames", help="零基闭区间，例如 70:83")
+            cmd.add_argument("--fields", help="timeline,tracks,guides,observations,constraints")
+            cmd.add_argument("--review", type=Path, help="同一标定的 review 报告")
+        cmd.add_argument("-o", "--output", type=Path, required=name=="compile-calibration")
     for name in ("validate", "validate-calibration", "summarize", "inspect", "apply-patch",
                  "compact-calibration", "normalize-axes"):
         cmd = sub.add_parser(name)
@@ -36,6 +52,10 @@ def parser():
             continue
         if name == "apply-patch":
             cmd.add_argument("patch", type=Path)
+            target = cmd.add_mutually_exclusive_group(required=True)
+            target.add_argument("--preview", action="store_true", help="只校验并列出变更")
+            target.add_argument("-o", "--output", type=Path)
+            continue
         if name == "summarize":
             cmd.add_argument("--geometry", action="store_true", help="附加源帧手指和绳臂检查")
         if name == "inspect":
@@ -76,8 +96,15 @@ def run(args):
     if command == "patch-schema":
         from copycat.editing import Patch
         return emit(Patch.model_json_schema())
+    if command == "timeline-schema":
+        from copycat.analysis.timeline import Timeline
+        return emit(Timeline.model_json_schema())
     if getattr(args, "output", None) and args.output.exists():
         raise ValueError(f"输出文件已存在，请使用新路径 {args.output}")
+    if command == "compare-reviews":
+        from copycat.checks.review import compare_reports
+        return emit(compare_reports(json.loads(args.before.read_bytes()),
+                                    json.loads(args.after.read_bytes()),args.frames),args.output)
     if command == "analyze":
         from copycat.analysis.analyze import analyze
         clip = analyze(args.video, args.division, args.video.stem,
@@ -88,6 +115,15 @@ def run(args):
     from copycat import editing
     raw = args.file.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
+    if command in ("inspect-calibration","compile-calibration"):
+        candidates = json.loads(args.candidates.read_bytes()) if args.candidates else None
+        if command == "inspect-calibration":
+            from copycat.analysis.window import inspect_calibration
+            report = json.loads(args.review.read_bytes()) if args.review else None
+            return emit(inspect_calibration(raw,args.frames,args.fields,candidates,report), args.output)
+        from copycat.analysis.draft import compile_calibration
+        return emit(compile_calibration(json.loads(raw), json.loads(args.plan.read_bytes()), candidates),
+                    args.output)
     if command == "validate-calibration":
         from copycat.analysis.calibration_spec import CalibrationPlan
         plan = CalibrationPlan(json.loads(raw))
@@ -100,7 +136,10 @@ def run(args):
         return emit(dict(valid=True, frameCount=len(plan.axes), baseSha256=digest,
                          videoChecked=bool(args.video)))
     if command == "apply-patch":
-        return emit(editing.patch_data(raw, json.loads(args.patch.read_bytes())), args.output)
+        updated = editing.patch_data(raw, json.loads(args.patch.read_bytes()))
+        if args.preview:
+            return emit(editing.patch_preview(raw, updated))
+        return emit(updated, args.output)
     if command == "normalize-axes":
         return emit(editing.normalize_axes(raw), args.output)
     if command == "compact-calibration":

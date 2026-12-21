@@ -2,8 +2,12 @@
 import numpy as np
 
 from copycat.physics.cord import anchor, arc, fit_trace
-from copycat.checks.linecheck import compare_lines, projection
+from copycat.checks.linecheck import compare_lines, line_targets, projection
 from copycat.rig.skeleton import normalize
+
+
+class ArmAnchor(tuple):
+    """A sliding sleeve contact. Retain its identity for remeshing after reach fitting."""
 
 
 def catch_volume(target, ball_xy, free):
@@ -39,7 +43,8 @@ def compress_guides(frame, budget):
         step = grad*((residual+.0001)/max(1e-12,(grad*grad).sum()))
         xyz[free] -= step/max(1,np.max(np.linalg.norm(step,axis=1))/.015)
     for j in np.flatnonzero(free):
-        path[j] = xyz[j].round(7).tolist()
+        point = xyz[j].round(7).tolist()
+        path[j] = ArmAnchor(point) if isinstance(path[j],ArmAnchor) else point
 
 
 def fit_depth(frames, spec, bounds):
@@ -58,6 +63,8 @@ def fit_depth(frames, spec, bounds):
     for i,(f,budget) in enumerate(zip(frames,budgets)):
         route = spec.rope.routes[i]
         path = f["strings"][0]
+        # Sleeve marks are estimates on a moving arm. Like other guides they
+        # may slide to meet the budget before swept arm clearance is solved.
         pins = [k for k in path if isinstance(k,str)]
         if i not in traced:
             crossings = {}
@@ -74,11 +81,12 @@ def fit_depth(frames, spec, bounds):
                                   adaptive=spec["lengthMode"]=="adaptive")
             except ValueError:
                 return False
-            marks = spec["observations"][i]
+            marks = spec.fit_observations[i]
             if marks["status"]=="visible":
                 xy = projection(g,np.asarray(spec["ball"][i][:2]),spec["pixelsPerMeter"])
-                errors,extra = compare_lines(xy,marks["lines"],marks["masks"])
-                if max(extra,*errors)>marks["limit"]:
+                errors,extra = compare_lines(xy,marks["lines"],marks["masks"],
+                                             line_targets(g["strings"][0],xy,marks))
+                if max(extra or 0.,*errors)>marks["limit"]:
                     return False
             crossings = order
             return True

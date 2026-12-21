@@ -16,7 +16,7 @@ class FreehandClearance(unittest.TestCase):
             frames = self.crossing(z)
             radius = ball_radius("5A")
             self.assertEqual(weight_track(frames,radius)["ball"]["reviewIntervals"],[0])
-            lo,hi = freehand_bounds(frames)
+            lo,hi = freehand_bounds(frames,"5A")
             self.assertGreater(weight_track(frames,radius)["ball"]["minClearanceMm"],0)
             for i,frame in enumerate(frames):
                 original = self.crossing(z)[i]
@@ -31,7 +31,7 @@ class FreehandClearance(unittest.TestCase):
     def test_clear_oblique_pass_survives_depth_fit(self):
         frames = self.crossing(.39)
         frames[1]["balls"][0][2] = .55
-        lo,hi = freehand_bounds(frames)
+        lo,hi = freehand_bounds(frames,"5A")
         self.assertEqual([f["balls"][0][2] for f in frames],[.39,.55])
         for bound in (lo,hi):
             for frame,z in zip(frames,bound):
@@ -43,5 +43,5 @@ class FreehandClearance(unittest.TestCase):
         for frame in frames:
             frame["weight"] = [.12,0.,.4]
             frame["balls"][0][0] = .12
-        freehand_bounds(frames)
+        freehand_bounds(frames,"5A")
         self.assertGreater(weight_track(frames,ball_radius("5A"))["ball"]["minClearanceMm"],0)

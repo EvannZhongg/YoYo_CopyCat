@@ -1,5 +1,7 @@
 # 增量修订
 
+优先查看[分段标注与局部修改](TIMELINE.md)。setObservations 支持尚未审完的观测表和正式标定，setTracks 按帧号覆盖轨迹。setTimeline、setSupport、setShape 分别用于整段动作、一次指面支撑和一股绳形。只需改一段时，闭区间操作会恢复下一帧原本生效的路线。使用 `--preview` 代替 `-o` 可先检查变化范围。
+
 `node yoyo.mjs patch-schema` 输出补丁结构。针对动作运行 summarize，针对标定运行 validate-calibration。复制结果中的 baseSha256，文件一旦变化即重新读取。下列占位符需换为 64 位小写摘要。
 
 ```json

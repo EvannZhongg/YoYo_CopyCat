@@ -19,7 +19,7 @@ node yoyo.mjs start
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、示范和播放器采样 | `motion`、`editing`、`assets`、`demo`、`playback` |
-| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、球位追踪和标定重建 | `sampling`、`analyze`、`calibration_spec`、`calibration` |
+| [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`draft`、`timeline`、`window`、`calibration_spec`、`calibration` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`fingers`、`surface` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
@@ -29,6 +29,32 @@ node yoyo.mjs start
 | `data/` | 本机回放和共享视频 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览 |
 
 项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。统一入口把工作目录设为项目根目录，外部文件可用绝对路径。
+
+## Agent 标注与验证
+
+1. [候选轨迹](../skills/yoyo-analysis/references/CANDIDATES.md)与自动分析共用 extract_pixels。observe 加 `--candidates -d 1A` 时独立存放逐帧估计和待标观测。inspect-calibration 使用文件原始字节生成 baseSha256，支持查询观测表和标定。setObservations 允许逐段填表。compile-calibration 只采纳计划显式选中的候选轨迹，再覆盖纠正行，拒绝未审阅的 pending。
+2. [时间线](../skills/yoyo-analysis/references/TIMELINE.md)将 visits、events 和 shape 编译为有序路线。显式 ids 区分同指和同轴的多次经过，指面求解在连续命名的帧间沿用同一次经过的绕行先验。未命名的分段窗口给出局部编号。绳形以实际经过之间的自由点表示。arm 在松圈展开时保留袖面锚点，不参与直股编号。apply-patch 使用完整基准摘要并校验整批修改，`--preview` 返回变化的存储键。补丁中 setTimeline 全区间替换，setSupport 和 setShape 只改指定经过或股，setTracks 覆盖轨迹行。关键帧之间会重新插值。
+3. 所有正式输入交给 CalibrationPlan。depthOrder 将球与握点或配重的有据前后关系转成允许的深度范围，手部拟合完成后再次核实。lineHints 把拟合权重、仅复核用途和物理股序附在原片折线上。只供复核的线不进入拟合。回放仍为 yoyo/3，不向播放器输出标注 id、证据或候选。
+4. [验收对照](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)将报告绑定到原片、采样轴、标定、观测和回放。compare-reviews 支持相同参考下的局部线位与整片几何比较。相邻帧的显示网格仍按原播放器的接触匹配规则生成，指定股的源帧误差与播放器整绳误差分开报告。
+
+下列命令可查看结构和定向运行 Python 测试。提交前仍运行完整 `node yoyo.mjs test`，包含 JavaScript 契约。
+
+```text
+node yoyo.mjs timeline-schema
+node yoyo.mjs patch-schema
+node yoyo.mjs test -p test_timeline.py
+node yoyo.mjs test -p test_candidates.py
+node yoyo.mjs test -p test_line_evidence.py
+node yoyo.mjs test -p test_depth_order.py
+node yoyo.mjs test -p test_compare_reports.py
+node yoyo.mjs test -p test_arm_anchor.py
+```
+
+### 时间线与直接编辑的对照
+
+在「绕臂、铁塔与三角」的 180 帧样片上，给两位 Agent 相同的缺口和搭线指示。要求在 70–83 帧恢复 R7 和三段 toss，在 75–80 帧独立描线。直接编辑组写入 4 个路线键和 6 行观测。时间线组首次提交 setTimeline、setObservations 两项操作，复核后另补一行观测。操作数与数据行数口径不同，不能据此估算耗时。
+
+两组使用同一个求解器。固定观测后，仅改变路线的表达方式，输出回放逐字节一致。两组各自描线时，用同一份原始标定运行 review，再用 compare-reviews 的 `--frames 75:80` 比较。六帧平均每帧最大线位误差分别为 4.03 像素和 6.04 像素。时间线组复核第 75 帧的拖影后降到 5.43 像素。两组均无支点不符。六帧都只部分可见，整片可完整双向验收的 34 帧均在区间外。这个案例验证了局部修改能表达给定约束，未证明自主识别接触或描线精度有提升。
 
 ## 分析与回放
 

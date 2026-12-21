@@ -6,19 +6,22 @@ support geometry. Never displace a named contact or use Z to correct length.
 import numpy as np
 
 from copycat.physics.cord import BUTTERFLY, RIM, THROAT, anchor, arc, throat_depth
-from copycat.motion import CORD_RADIUS, GEOMETRY
+from copycat.motion import CORD_RADIUS, GEOMETRY, reference
 
 # 7 mm finger capsule plus a small safety allowance and the physical cord.
 FINGER_CLEARANCE = GEOMETRY["fingerGuardMm"]/1000+CORD_RADIUS
 
 
-def closest(points, a, b):
+def closest(points, a, b, allowed=None):
     """Return segment indices, barycentric coordinates and closest points."""
     v = b-a
     rel = points[:,None]-a
     u = np.clip(np.einsum("nmd,md->nm",rel,v)/np.maximum(1e-12,(v*v).sum(1)),0,1)
     diff = rel-u[:,:,None]*v
-    j = np.einsum("nmd,nmd->nm",diff,diff).argmin(1)
+    distances = np.einsum("nmd,nmd->nm",diff,diff)
+    if allowed is not None:
+        distances[~allowed] = np.inf
+    j = distances.argmin(1)
     t = u[np.arange(len(j)),j,None]
     return j,t,a[j]+v[j]*t
 
@@ -151,13 +154,14 @@ def settle(frames,index,budgets,locks,calibration):
     arm_intervals = {i for a,b,*_ in (calibration or {}).get("armSide",[])
                      for i in range(max(0,a-1),min(len(frames),b+2))}
     for i,locked in locks.items():
-        strokes,scale = [],1
+        strokes,scale,hints = [],1,[]
         if calibration:
-            marks = calibration["observations"][i]
+            marks = calibration.fit_observations[i]
             ball = np.array(calibration["ball"][i][:2])
             strokes = [np.asarray(line)-ball for line in marks["lines"]]
+            hints = marks.get("lineHints", [])
             scale = calibration["pixelsPerMeter"]
-        records[i] = strokes,scale,budgets[i],locked
+        records[i] = strokes,scale,budgets[i],locked,hints
         if calibration:
             simulate(frames,i,index,*records[i])
     for order in (reversed(records),records):
@@ -166,7 +170,7 @@ def settle(frames,index,budgets,locks,calibration):
                 simulate(frames,i,index,*records[i],refine=True)
 
 
-def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
+def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), refine=False):
     """Fit inertia, measured ridges and contact within the exposed length.
 
     A bending energy couples neighbours so an isolated measurement cannot
@@ -191,12 +195,24 @@ def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
         p[free,:2] += .12*movement[free]
     prior = p[:,:2].copy()
     bones = digits(f)
+    forward = reverse = None
     if strokes:
         lines = [np.asarray(line)/[scale,-scale]+p[-1,:2] for line in strokes]
         a,b = (np.concatenate([line[part] for line in lines])
                for part in (slice(None,-1),slice(1,None)))
-        observed = np.concatenate([np.linspace(x,y,2+int(np.linalg.norm(x-y)*scale/5))
-                                   for x,y in zip(a,b)])
+        chunks = [np.linspace(x,y,2+int(np.linalg.norm(x-y)*scale/5)) for x,y in zip(a,b)]
+        observed = np.concatenate(chunks)
+        if hints:
+            # Match both directions within a material visit. Every observed
+            # edge and all of its samples inherit the same weight and span.
+            edges = np.repeat(np.arange(len(lines)),[len(line)-1 for line in lines])
+            edge_weights = np.array([h.get("weight",1.) for h in hints])[edges]
+            point_edges = np.repeat(np.arange(len(edges)),list(map(len,chunks)))
+            if any("span" in h for h in hints):
+                spans = np.array([h.get("span",-1) for h in hints])[edges]
+                path_spans = np.cumsum([reference(k) is not None for k in path])-1
+                reverse = (spans == -1) | (path_spans[:,None] == spans)
+                forward = reverse[:-1,point_edges].T
     n = len(p)
     eye = np.eye(n)
     # Second differences only within spans, never across an attachment.
@@ -250,13 +266,20 @@ def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
         if strokes:
             # Observation -> cord. Use both ends of the hit segment. No
             # constraint joins two separate strokes across an occlusion.
-            j,u,hit = closest(observed,xy[:-1],xy[1:])
+            j,u,hit = closest(observed,xy[:-1],xy[1:],forward)
             weights = eye[j]*(1-u)+eye[j+1]*u
-            force += measurement*weights.T@(observed-hit)
-            system += measurement*weights.T@weights
+            pull = measurement*weights.T
+            if hints:
+                pull *= edge_weights[point_edges]
+            force += pull@(observed-hit)
+            system += pull@weights
             # The reverse pull fades outside the measured neighbourhood.
-            _,_,near = closest(xy,a,b)
+            nearest,_,near = closest(xy,a,b,reverse)
             strength = .65/(1+(np.linalg.norm(xy-near,axis=1)/.046)**4)
+            if hints:
+                strength *= edge_weights[nearest]
+            if reverse is not None:
+                strength[~reverse.any(axis=1)] = 0.
             force += (near-xy)*strength[:,None]
             system += np.diag(strength)
         push = finger_push(p,*bones)

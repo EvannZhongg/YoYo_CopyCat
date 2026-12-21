@@ -9,7 +9,34 @@ def ball_radius(division):
     return np.hypot(spec["width"],spec["diameter"])/2000
 
 
-def freehand_bounds(frames):
+def _depth_limits(frames, spec):
+    """Resolve signed ball gaps against the current pose, including hand refinement."""
+    for i,orders in spec.depth_order.items():
+        f = frames[i]
+        for key,gap in orders.items():
+            point = f["weight"] if key == "CW" else f[key][spec.grip_indices[key]]
+            yield i,key,gap>0,point[2]+gap
+
+
+def _restrict_depth(lower, upper, limits):
+    for i,key,front,bound in limits:
+        # Round outwards to the depth grid used by fit_depth and export.
+        if front:
+            lower[i] = max(lower[i],np.ceil(bound*1e5-1e-8)/1e5)
+        else:
+            upper[i] = min(upper[i],np.floor(bound*1e5+1e-8)/1e5)
+        if lower[i]>upper[i]:
+            raise ValueError(f"第 {i} 帧 depthOrder 与 {key} 的相对深度和其他深度或避让约束冲突")
+
+
+def check_depth_order(frames, spec):
+    for i,key,front,bound in _depth_limits(frames,spec):
+        z = frames[i]["balls"][0][2]
+        if (z-bound if front else bound-z) < -1e-9:
+            raise ValueError(f"第 {i} 帧手部和绳路拟合后，球与 {key} 的相对深度违反 depthOrder")
+
+
+def freehand_bounds(frames, division, limits=()):
     """Keep the swept 5A axle outside the moving counterweight's envelope.
 
     At closest approach a separating plane bounds both relative endpoints,
@@ -18,9 +45,15 @@ def freehand_bounds(frames):
     """
     ball = np.array([f["balls"][0] for f in frames], float)
     weight = np.array([f["weight"] for f in frames], float)
-    delta = ball-weight
     lower, upper = ball[:,2]-.08, ball[:,2]+.08
-    radius = ball_radius("5A")+CATALOG["counterweight"]["diameterMm"]/2000+.0001
+    if limits:
+        # Measured depths are rounded to five decimals. Keep exact ±80 mm
+        # requests feasible even when binary addition rounds inwards.
+        lower,upper = lower.round(5),upper.round(5)
+        _restrict_depth(lower,upper,limits)
+        ball[:,2] = np.clip(ball[:,2],lower,upper)
+    delta = ball-weight
+    radius = ball_radius(division)+CATALOG["counterweight"]["diameterMm"]/2000+.0001
     for i, (a,b) in enumerate(zip(delta,delta[1:])):
         v = b-a
         xy = v[:2]
@@ -40,12 +73,19 @@ def freehand_bounds(frames):
             side = a[2]+t*v[2]
             bound = np.sqrt(need) if side>=0 else -np.sqrt(need)
         limit = weight[pair,2]+bound
+        # A single annotated endpoint may rule out the prior's crossing side.
+        # Try the opposite separating plane before declaring the sweep infeasible.
+        if limits and ((side>=0 and (limit>upper[pair]).any()) or
+                       (side<0 and (limit<lower[pair]).any())):
+            side = -1 if side>=0 else 1
+            limit = weight[pair,2]+side*np.sqrt(need)
         if side>=0:
             lower[pair] = np.maximum(lower[pair],limit)
         else:
             upper[pair] = np.minimum(upper[pair],limit)
     if (lower>upper).any():
-        raise ValueError(f"5A 配重与球体扫掠冲突，请复核前后层次，帧 {np.flatnonzero(lower>upper)}")
+        detail = "，请复核 depthOrder" if limits else "，请复核前后层次"
+        raise ValueError(f"{division} 配重与球体扫掠冲突{detail}，帧 {np.flatnonzero(lower>upper)}")
     for f,z in zip(frames,np.clip(ball[:,2],lower,upper)):
         f["balls"][0][2] = round(float(z),5)
     return lower,upper
@@ -203,14 +243,21 @@ def capsule_bounds(poses, behind, radius):
     return lower, upper
 
 
-def resolve_depth(frames, behind):
+def resolve_depth(frames, behind, spec):
     """Project the depth prior onto visibility constraints at subframe times."""
-    radius = ball_radius("1A")
+    division = spec["division"]
+    limits = list(_depth_limits(frames,spec))
+    if DIVISIONS[division]["counterweight"]:
+        # Overhead turns may pass behind the shoulders. Retain the calibrated
+        # working plane and constrain the swept pair of moving endpoints.
+        return freehand_bounds(frames,division,limits)
+    radius = ball_radius(division)
     poses = {k:np.array([f[k] for f in frames]) for k in ("body","L","R","balls")}
     target = poses["balls"][:,0,2]
     lower,upper = capsule_bounds(poses,behind,radius)
     if (lower>upper).any():
         raise ValueError(f"遮挡标定与骨架冲突，请检查帧 {np.flatnonzero(lower>upper)}")
+    _restrict_depth(lower,upper,limits)
     z = _smooth_depth(target,lower,upper)
     for f,value in zip(frames,z):
         f["balls"][0][2] = round(float(value),5)

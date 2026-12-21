@@ -1,7 +1,8 @@
 """Single-view reconstruction. All lengths in metres, Y up, Z towards camera."""
 import os
+from dataclasses import dataclass
 from itertools import islice
-from copycat.analysis.sampling import open_video
+from copycat.analysis.sampling import SamplingPlan, open_video
 from copycat.physics.collision import separate
 from copycat.rig.hand import hand_pose
 from copycat.rig.skeleton import estimate_pose, filtered, normalize
@@ -16,6 +17,8 @@ from copycat.motion import CATALOG, DIVISIONS, RIG, Motion, weights
 from copycat.physics.axle import fixed_axes
 
 BATCH = 8
+MIN_WEIGHT_SCORE = .56
+MIN_POSE_SCORE = .32
 norm = np.linalg.norm
 cv2.setNumThreads(2)
 
@@ -234,7 +237,7 @@ def counterweight_track(observed, confidence, fallback, times):
     Preserve measured positions and leave the confidence of every estimate
     at zero. Work in the same moving shoulder frame as the ball track.
     """
-    valid = np.flatnonzero(np.asarray(confidence) > .56)
+    valid = np.flatnonzero(np.asarray(confidence) > MIN_WEIGHT_SCORE)
     if not len(valid):
         return fallback
     t = np.asarray(times)
@@ -319,7 +322,7 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
         frames.append(dict(t=times[t],body=rounded(body),L=rounded(hands["L"]),R=rounded(hands["R"]),
                            balls=rounded(balls),axes=fixed_axes(division),strings=strings,confidence=quality,
                            weight=rounded(weight) if weight is not None else None,
-                           weightConfidence=(round(float(certainty[t]),3) if certainty[t]>.56 else 0.)
+                           weightConfidence=(round(float(certainty[t]),3) if certainty[t]>MIN_WEIGHT_SCORE else 0.)
                            if freehand else None))
     if division=="1A":
         # Smooth a common working plane across contact changes. Hand depth
@@ -370,7 +373,7 @@ def chapters(frames, fps):
 def filter_points(points, scores):
     """Repair unreliable samples before they touch neighbours or the shoulder origin."""
     pts = np.array(points, dtype=float, copy=True)
-    valid = (np.asarray(scores)>.32) & np.isfinite(pts).all(2)
+    valid = (np.asarray(scores)>MIN_POSE_SCORE) & np.isfinite(pts).all(2)
     for j in np.flatnonzero(~valid.all(0)):
         good = np.flatnonzero(valid[:,j])
         if len(good):
@@ -384,12 +387,21 @@ def filter_points(points, scores):
     return pts
 
 
-def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
-            calibration=None, automatic=True, length_mode=None, cord_lengths=None):
-    from copycat.analysis.calibration import lookup, reconstructed
-    validate_options(division, length_mode, cord_lengths)
-    spec_marks = lookup(file, division, calibration, length_mode=length_mode,
-                        cord_lengths=cord_lengths) if automatic or calibration else None
+@dataclass
+class PixelTracks:
+    plan: SamplingPlan
+    points: np.ndarray
+    scores: np.ndarray
+    times: list
+    spans: np.ndarray
+    paths: list
+    grip: str | None
+    rays: list
+    exposures: list
+
+
+def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, save_frame=None):
+    """Share the decoder and pre-lift tracks between analysis and candidate export."""
     spec = DIVISIONS[division]
     diameter = CATALOG["profiles"][spec["profile"]]["diameter"]/1000
     points,scores,times,records,spans = [],[],[],[],[]
@@ -423,9 +435,11 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
                         crop = (*center,np.clip(span*6,h*.4,h*1.23))
                 raw,conf = poses(images,crop)
                 for im,p,cf in zip(images,raw,conf):
+                    if save_frame is not None:
+                        save_frame(len(points), im)
                     span = max(20.,norm(p[5]-p[6]),norm(p[5]-p[11])*.69)
                     if spans:
-                        if min(cf[5],cf[6],cf[11])<=.32:
+                        if min(cf[5],cf[6],cf[11])<=MIN_POSE_SCORE:
                             span = spans[-1]
                         span = spans[-1]*.87+.13*span
                     if spec_marks is None:
@@ -446,24 +460,85 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
                     center = raw[:,[5,6,11,12]].mean((0,1))
                     crop = (*(.7*np.array(crop[:2])+.3*center),np.clip(spans[-1]*6,h*.4,h*1.3))
                 report(min(89,int(90*(first+len(images))/plan.count)))
-    if len(points)<2 or np.mean(np.array(scores)[:,5:11])<.32:
+    scores = np.asarray(scores)
+    if len(points)<2 or np.mean(scores[:,5:11])<MIN_POSE_SCORE:
         raise ValueError("没有识别到清晰的上半身，请使用人物居中、双手可见的视频")
     pts = filter_points(points,scores)
-    if spec_marks is not None:
-        report(92)
-        frames,steps = reconstructed(pts,scores,times,spec_marks)
-        return Motion(version="yoyo/3",source="agent",division=division,name=spec_marks["name"],
-                      frames=frames,duration=plan.time(len(points)),fps=plan.fps,
-                      steps=steps)
-    options,rays = zip(*records)
-    sparse,grip = tracks(options,pts[unique],np.array(spans)[unique],division,rays)
-    paths = [(x[source_frame],q[source_frame]) for x,q in sparse]
-    rays = [rays[i] for i in source_frame]
+    spans = np.asarray(spans)
+    paths,grip,rays,exposures = [],None,[],[]
+    if spec_marks is None:
+        options,cues = zip(*records)
+        sparse,grip = tracks(options,pts[unique],spans[unique],division,cues)
+        paths = [(x[source_frame],q[source_frame]) for x,q in sparse]
+        rays = [cues[i] for i in source_frame]
+        exposures = [unique[i] for i in source_frame]
+    return PixelTracks(plan,pts,scores,times,spans,paths,grip,rays,exposures)
+
+
+def annotation_candidates(data, division):
+    """Pixel-space estimates for human/agent review, before applying any 3D assumptions."""
+    from copycat.analysis.calibration_spec import grip_joints
+
+    freehand = DIVISIONS[division]["counterweight"]
+    joints = grip_joints(None if freehand else data.grip)
+    indices = [base+int(ref[1:]) for base,ref in zip((112,91),joints)]
+    # Repeated exposures keep their own clock but share one set of observations.
+    src = data.exposures
+    hands = data.points[:,indices][src]
+    scores = data.scores[:,indices][src]
+    scores = np.where(scores>MIN_POSE_SCORE, np.minimum(scores,1.), 0.)
+    draft = dict(source="estimate", division=division, exposureFrames=src,
+                 gripJoints=joints,
+                 grips=[[i,*p.flatten().round(2).tolist()] for i,p in enumerate(hands)],
+                 gripConfidence=scores.astype(float).round(3).tolist())
+    tracks_ = {"ball":data.paths[0]}
+    if freehand:
+        weight,q = data.paths[1]
+        origin = data.points[:,[5,6]].mean(1)
+        scale = data.spans[:,None]
+        hand = hands[:,0 if data.grip=="R" else 1]
+        local = counterweight_track((weight-origin)/scale,q,(hand-origin)/scale,data.times)
+        tracks_["weight"] = ((origin+local*scale)[src],np.where(q>MIN_WEIGHT_SCORE,q,0.))
+    for key,(xy,confidence) in tracks_.items():
+        draft[key] = np.column_stack((xy.round(2),confidence.round(3))).tolist()
+
+    queue = []
+    for i,first in enumerate(src):
+        if i != first:
+            continue
+        reasons = []
+        for key,(xy,confidence) in tracks_.items():
+            if confidence[i]<.6:
+                reasons.append(key+"Low")
+            if i and norm(xy[i]-xy[i-1])>.5*data.spans[i]:
+                reasons.append(key+"Jump")
+        for side,score in zip("RL",scores[i]):
+            if score<.5:
+                reasons.append(side+"GripLow")
+        if reasons:
+            queue.append(dict(frame=i, reasons=reasons))
+    draft["reviewQueue"] = sorted(queue, key=lambda row:-len(row["reasons"]))
+    return draft
+
+
+def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
+            calibration=None, automatic=True, length_mode=None, cord_lengths=None):
+    from copycat.analysis.calibration import lookup, reconstructed
+    validate_options(division, length_mode, cord_lengths)
+    spec_marks = lookup(file, division, calibration, length_mode=length_mode,
+                        cord_lengths=cord_lengths) if automatic or calibration else None
+    data = extract_pixels(file,division,report,spec_marks=spec_marks)
+    plan = data.plan
     report(92)
-    frames = lift(pts,scores,paths,spans,times,division,grip,rays,
+    if spec_marks is not None:
+        frames,steps = reconstructed(data.points,data.scores,data.times,spec_marks)
+        return Motion(version="yoyo/3",source="agent",division=division,name=spec_marks["name"],
+                      frames=frames,duration=plan.time(len(data.times)),fps=plan.fps,
+                      steps=steps)
+    frames = lift(data.points,data.scores,data.paths,data.spans,data.times,division,data.grip,data.rays,
                   length_mode=length_mode,cord_lengths=cord_lengths)
     return Motion(version="yoyo/3",source="estimate",division=division,name=name[:120],
-                  frames=frames,duration=plan.time(len(points)),fps=plan.fps,
+                  frames=frames,duration=plan.time(len(data.times)),fps=plan.fps,
                   steps=chapters(frames,plan.fps))
 
 

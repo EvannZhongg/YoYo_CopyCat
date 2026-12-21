@@ -44,6 +44,19 @@ node yoyo.mjs start
 
 ## 动作与标定格式
 
+1A、5A 可以分段标注。新片用 [observe 提取候选](skills/yoyo-analysis/references/CANDIDATES.md)，先在采样图记录可见绳芯，再确认球、配重、双手轨迹。保留遮挡处的零评分。用[时间线](skills/yoyo-analysis/references/TIMELINE.md)写初始绳路、搭脱、滑移与每股形状。程序编译出完整标定，统一校验后重算整段。
+
+已有标定可按闭区间读取、预览补丁。先用 `node yoyo.mjs scratch` 创建输出目录并替换下方示例路径。原始标定、补丁和验收报告均另存。
+
+```text
+node yoyo.mjs inspect-calibration original.json --frames 40:55
+node yoyo.mjs apply-patch original.json scratch/run-example/patch.json --preview
+node yoyo.mjs apply-patch original.json scratch/run-example/patch.json -o scratch/run-example/revised.json
+node yoyo.mjs validate-calibration scratch/run-example/revised.json --video practice.mp4
+```
+
+复杂接触可加[相对深度](skills/yoyo-analysis/references/DEPTH.md)，绳芯可指定[股序、拟合权重和留出复核](skills/yoyo-analysis/references/EVIDENCE.md)。两版动作使用同一观测基准重新 review，再用 [compare-reviews](skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告) 比较目标区间。
+
 当前仅接受 `yoyo/3`。绳头可系在中指，其余手指搭线沿指面绕行。标定记录支撑手指、沿指位置与绕行侧。求解器生成接触点和绕行弧，在持续折返时保持两股的绕行顺序。旧版动作需要用原片重新生成。详见[球、绳与手指的约束](docs/finger-contact.md)。
 
 每手存 20 个指节点，腕点从身体恢复。首帧给出球轴，后续只需写发生变化的球轴、收放状态和卷绕量。均匀采样可省略时间戳。标定使用具名的路线、步骤、深度和收放关键帧。

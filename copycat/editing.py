@@ -2,11 +2,15 @@
 import hashlib
 import json
 import math
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, StrictInt
 
-from copycat.analysis.calibration_spec import CalibrationPlan, RouteKey, compact_routes
+from copycat.analysis.calibration_spec import (
+    CalibrationPlan, DepthKey, FreehandDepth, GripSample, Index, Number, Observation, RouteKey, compact_routes,
+)
+from copycat.analysis.draft import TrackCorrection, replace_samples, validate_ledger
+from copycat.analysis.timeline import SetShape, SetSupport, SetTimeline, edit_routes
 from copycat.motion import DIVISIONS, Frame, MotionFile, StoredFrame, Record, StepNote, StepTitle, reference
 
 
@@ -93,10 +97,56 @@ class SetRoute(RouteKey):
     op: Literal["setRoute"]
 
 
+class SetObservations(Record):
+    op: Literal["setObservations"]
+    rows: list[Observation] = Field(min_length=1)
+
+
+class SetTracks(Record):
+    op: Literal["setTracks"]
+    ball: list[TrackCorrection] = []
+    weight: list[TrackCorrection] = []
+    grips: list[GripSample] = []
+    depth: list[DepthKey | FreehandDepth] = []
+    guides: dict[str, list[tuple[Index, Number, Number]]] = {}
+
+
+Operation = Annotated[
+    UpdateStep | SetRoute | SetTimeline | SetSupport | SetShape | SetObservations | SetTracks,
+    Field(discriminator="op")
+]
+
+
 class Patch(Record):
     version: Literal["yoyo-patch/1"]
     baseSha256: str = Field(pattern="^[0-9a-f]{64}$")
-    operations: list[UpdateStep | SetRoute] = Field(min_length=1)
+    operations: list[Operation] = Field(min_length=1)
+
+
+def _keys(old, rows, field):
+    def frame(row):
+        return row["frame"] if field == "depth" else row[0]
+    if not rows or any(frame(a) >= frame(b) for a,b in zip(rows, rows[1:])):
+        raise ValueError(f"{field} 修改行不能为空且帧号须严格递增")
+    values = {frame(r): r for r in [*old, *rows]}
+    return [values[k] for k in sorted(values)]
+
+
+def _tracks(data, op):
+    updates = op.model_dump(mode="json", exclude={"op"}, exclude_unset=True)
+    if not any(updates.values()):
+        raise ValueError("缺少轨迹修改内容")
+    for field, rows in updates.items():
+        if field in ("ball", "weight"):
+            if field not in data:
+                raise ValueError(f"标定没有 {field} 轨迹")
+            replace_samples(data[field], rows)
+        elif field == "guides":
+            guides = data.setdefault("guides", {})
+            for name, points in rows.items():
+                guides[name] = _keys(guides.get(name, []), points, f"guides.{name}")
+        else:
+            data[field] = _keys(data[field], rows, field)
 
 
 def patch_data(raw, changes):
@@ -107,32 +157,66 @@ def patch_data(raw, changes):
     if not isinstance(data, dict):
         raise ValueError("基准文件必须为 JSON 对象")
     motion = "version" in data
-    if motion:
-        MotionFile.model_validate(data)
+    ledger = not motion and "division" not in data
+    if ledger:
+        validate = validate_ledger
     else:
-        CalibrationPlan(data)
-        routes = {row["startFrame"]: row for row in data["routes"]}
+        validate = MotionFile.model_validate if motion else CalibrationPlan
+    validate(data)
     for op in patch.operations:
+        if ledger and not isinstance(op, SetObservations):
+            raise ValueError("空白观测表只支持 setObservations")
         if isinstance(op, UpdateStep):
             if op.index >= len(data["steps"]) or (op.title is None and op.note is None):
                 raise ValueError("步骤索引越界或缺少修改内容")
-            step = data["steps"][op.index]
             for field in ("title","note"):
                 value = getattr(op, field)
                 if value is not None:
-                    step[field] = value
+                    data["steps"][op.index][field] = value
+        elif motion:
+            raise ValueError("几何修改需要标定文件，请更新标定后重新求解")
+        elif isinstance(op, SetObservations):
+            previous = -1
+            for row in op.rows:
+                if not previous < row.frame < len(data["observations"]):
+                    raise ValueError("观测帧号越界、重复或乱序")
+                data["observations"][row.frame] = row.model_dump(mode="json", exclude_none=True)
+                previous = row.frame
+        elif isinstance(op, SetTracks):
+            _tracks(data, op)
+        elif isinstance(op, SetRoute):
+            routes = {row["startFrame"]: row for row in data["routes"]}
+            routes[op.startFrame] = op.model_dump(mode="json", exclude={"op"}, exclude_none=True)
+            data["routes"] = [routes[i] for i in sorted(routes)]
         else:
-            if motion:
-                raise ValueError("setRoute 需要标定文件，请更新标定后重新求解")
-            routes[op.startFrame] = op.model_dump(exclude={"op"})
+            data["routes"] = edit_routes(data["routes"], op, len(data["ball"]))
     if motion:
         data["source"] = "agent"
-        MotionFile.model_validate(data)
-    else:
-        if any(isinstance(op, SetRoute) for op in patch.operations):
-            data["routes"] = [routes[i] for i in sorted(routes)]
-        CalibrationPlan(data)
+    validate(data)
     return data
+
+
+def patch_preview(raw, updated):
+    """Summarize exact stored differences. Neighboring interpolants may also change."""
+    original = json.loads(raw)
+    result = {}
+    for key in sorted(original.keys() | updated.keys()):
+        old, new = original.get(key), updated.get(key)
+        if old == new:
+            continue
+        if key in ("grips", "depth", "routes"):
+            def by_frame(rows):
+                return {(r[0] if key == "grips" else r["frame" if key == "depth" else "startFrame"]): r
+                        for r in rows}
+            a,b = by_frame(old),by_frame(new)
+            result[key] = [i for i in sorted(a.keys() | b.keys()) if a.get(i) != b.get(i)]
+        elif isinstance(old,list) and isinstance(new,list) and len(old) == len(new):
+            result[key] = [i for i,(a,b) in enumerate(zip(old,new)) if a != b]
+        elif key == "guides":
+            result[key] = sorted(name for name in new if (old or {}).get(name) != new[name])
+        else:
+            result[key] = new
+    return dict(baseSha256=hashlib.sha256(raw).hexdigest(), changedKeys=result)
 
 
 def normalize_axes(raw):
@@ -154,8 +238,7 @@ def normalize_axes(raw):
 
 def compact_calibration(data):
     plan = CalibrationPlan(data)
-    keys = compact_routes(plan["routes"])
-    keep = {i for i, _ in keys}
+    keep = {i for i,_,_ in compact_routes(plan["routes"])}
     result = dict(data, routes=[row for row in data["routes"] if row["startFrame"] in keep])
     if plan["phases"] == [[0, "normal", 0]]:
         result.pop("phases", None)

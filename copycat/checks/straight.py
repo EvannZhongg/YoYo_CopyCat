@@ -56,11 +56,14 @@ def _project(points, spec, i):
     return np.asarray(spec["ball"][i][:2]) + (points[:, :2]-points[-1, :2])*[scale, -scale]
 
 
-def _matches(chords, marks):
+def _matches(chords, marks, *, fitting=False):
     """Yield each plausible (stroke, span), including ambiguous alternatives."""
     edges = chords[:,1]-chords[:,0]
     length = np.linalg.norm(edges, axis=1)
     for j, stroke in enumerate(marks["lines"]):
+        hint = marks["lineHints"][j] if marks.get("lineHints") else {}
+        if fitting and (hint.get("use") == "review" or hint.get("weight",1.) < 1):
+            continue
         line = np.asarray(stroke, float)
         direction = line[-1]-line[0]
         run = np.linalg.norm(direction)
@@ -79,6 +82,9 @@ def _matches(chords, marks):
         limit = min(CHORD_PX, marks["limit"]) if marks["status"] == "visible" else CHORD_PX
         plausible = errors <= limit
         ambiguous = np.count_nonzero(errors <= max(CHORD_PX, errors.min()+STROKE_PX)) > 1
+        if "span" in hint:
+            plausible &= np.arange(len(errors)) == hint["span"]
+            ambiguous = False
         for k in np.flatnonzero(plausible & (coverage >= MIN_COVERAGE)):
             yield int(k), dict(line=j, status=marks["status"], spanPx=float(length[k]),
                                coverage=float(coverage[k]), chordErrorPx=float(errors[k]),
@@ -98,7 +104,7 @@ def match_straight(frame, spec, i):
     points = np.array([anchor(frame,k) for k in path])
     _,bounds = _spans(frame,points)
     best = {}
-    for span, row in _matches(_project(points, spec, i)[bounds], marks):
+    for span, row in _matches(_project(points, spec, i)[bounds], marks, fitting=True):
         if row["ambiguous"]:
             continue
         if span not in best or row["coverage"] > best[span]["coverage"]:

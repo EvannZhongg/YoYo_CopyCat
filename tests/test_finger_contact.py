@@ -68,7 +68,7 @@ class FingerContact(unittest.TestCase):
             f["balls"][0] = [.3,.2,.3]
         initial, = finger_report(frames[0])["otherStrandNear"]
         before = deepcopy(frames)
-        articulate(frames)
+        articulate(frames, "1A")
         for a,b in zip(before,frames,strict=True):
             self.assertEqual(a["R"][:11],b["R"][:11])
             self.assertEqual(a["strings"],b["strings"])

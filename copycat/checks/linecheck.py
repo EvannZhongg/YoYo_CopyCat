@@ -1,6 +1,7 @@
 """Image-space checks for single-cord calibrations. All distances in pixels."""
 import numpy as np
 
+from copycat.motion import reference
 from copycat.physics.cord import anchor
 
 
@@ -27,12 +28,39 @@ def distances(points, lines):
     return np.sqrt(((delta-u[:,:,None]*v)**2).sum(2).min(1))
 
 
-def compare_lines(xy, strokes, occluded):
+def fit_observation(row):
+    """A held-out stroke must not attract the solution or leave a false gap."""
+    hints = row.get("lineHints")
+    if not hints or all(h["use"] == "fit" for h in hints):
+        return row
+    keep = [j for j,h in enumerate(hints) if h["use"] == "fit"]
+    # In a mixed visible row the remaining strokes still have a forward
+    # tolerance. Only the original, complete observation permits a reverse test.
+    return dict(row, status=row["status"] if keep else "not_visible", masks=None,
+                lines=[row["lines"][j] for j in keep], lineHints=[hints[j] for j in keep])
+
+
+def line_targets(path, xy, row):
+    """One target per stroke, including the full contact arcs on either side."""
+    hints = row.get("lineHints")
+    if not hints:
+        return [xy] * len(row["lines"])
+    pins = [j for j,k in enumerate(path) if reference(k) is not None]
+    return [xy if "span" not in hint else xy[pins[hint["span"]]:pins[hint["span"]+1]+1]
+            for hint in hints]
+
+
+def compare_lines(xy, strokes, occluded, targets=None):
     # Each visible stroke gets its own test. A short missing side should
     # fail even when most of the much longer sides are correct.
     if not strokes:
         raise ValueError("缺少可见线段")
-    errors = [float(distances(samples(line),[xy]).max()) for line in strokes]
+    if targets is None:
+        targets = [xy]*len(strokes)
+    errors = [float(distances(samples(line),[target]).max())
+              for line,target in zip(strokes,targets,strict=True)]
+    if occluded is None:
+        return errors, None
     points = samples(xy)
     for x,y,radius in occluded:
         if radius<=0:
@@ -43,12 +71,14 @@ def compare_lines(xy, strokes, occluded):
     return errors, float(distances(points,strokes).max())
 
 
-def validate_observations(spec, count):
+def validate_observations(spec, count, *, draft=False):
     rows = spec["observations"]
     if len(rows)!=count:
         raise ValueError("须逐帧标定，观测数量与时间轴不符")
     for i,row in enumerate(rows):
         state = row["status"]
+        if draft and state == "pending" and row["frame"] == i:
+            continue
         if row["frame"]!=i or state not in ("visible","partial","uncertain","not_visible"):
             raise ValueError(f"第 {i} 帧观测缺失或状态无效")
         lines = row["lines"]
@@ -76,31 +106,59 @@ def validate_observations(spec, count):
             raise ValueError("配对线段或遮挡数量不一致")
 
 
-def check_frames(frames, spec):
+def check_frames(frames, spec, *, enforcing=False):
     results = []
-    for i,row in enumerate(spec["observations"]):
+    for i,original in enumerate(spec["observations"]):
+        row = fit_observation(original) if enforcing else original
         strokes = row["lines"]
         item = dict(frame=i,t=frames[i]["t"],status=row["status"],passed=None)
         results.append(item)
-        if not strokes:
+        visible = row["status"] == "visible"
+        if not strokes or (enforcing and not visible):
             continue
         xy = projection(frames[i],np.array(spec["ball"][i][:2]),spec["pixelsPerMeter"])
-        if row["status"]=="visible":
-            errors,extra = compare_lines(xy,strokes,row["masks"])
-            item.update(limit=row["limit"],extra=round(extra,3),
-                        passed=max(*errors,extra)<=row["limit"])
-        else:
-            errors = [distances(samples(line),[xy]).max() for line in strokes]
+        path = frames[i]["strings"][0]
+        hints = row.get("lineHints", [])
+        same_route = True
+        if any("span" in h for h in hints):
+            from copycat.analysis.calibration_spec import PINS
+            expected = [k for k in spec.rope.routes[i] if k in PINS or k == "CW"]
+            same_route = expected == [r for k in path if (r := reference(k))]
+        targets = line_targets(path,xy,row) if same_route else None
+        errors,extra = compare_lines(xy,strokes,row["masks"] if visible else None,targets)
+        if visible:
+            item.update(limit=row["limit"],extra=None if extra is None else round(extra,3),
+                        passed=same_route and max(*errors,extra or 0.)<=row["limit"])
         item["edges"] = [round(float(e),3) for e in errors]
+        if hints and not enforcing:
+            item["lineEvidence"] = []
+            for j,hint in enumerate(hints):
+                detail = dict(hint, line=j, pathErrorPx=item["edges"][j],
+                              passed=errors[j] <= row["limit"] if visible else None)
+                if hint["use"] == "fit":
+                    detail.setdefault("weight",1.)
+                if "span" in hint:
+                    if same_route:
+                        detail["spanErrorPx"] = item["edges"][j]
+                        detail["pathErrorPx"] = round(float(distances(samples(strokes[j]),[xy]).max()),3)
+                    else:
+                        detail.update(spanErrorPx=None, passed=None, reason="routeMismatch")
+                item["lineEvidence"].append(detail)
     return results
 
 
 def enforce(frames,spec):
-    for row in check_frames(frames,spec):
+    for row in check_frames(frames,spec,enforcing=True):
         if row["passed"] is False:
             worst = int(np.argmax(row["edges"]))
-            raise ValueError(f'第 {row["frame"]} 帧线位超限，线段 {worst+1} 偏离 '
-                             f'{row["edges"][worst]} px，回投多余线段偏离 {row["extra"]} px')
+            original = spec["observations"][row["frame"]]
+            if original.get("lineHints"):
+                line = [j for j,h in enumerate(original["lineHints"]) if h["use"]=="fit"][worst]
+            else:
+                line = worst
+            reverse = "" if row["extra"] is None else f'，回投多余线段偏离 {row["extra"]} px'
+            raise ValueError(f'第 {row["frame"]} 帧线位超限，标线 {line} 偏离 '
+                             f'{row["edges"][worst]} px{reverse}')
 
 
 def weak_span(image, xy, masks):

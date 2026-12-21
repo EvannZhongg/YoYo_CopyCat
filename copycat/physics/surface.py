@@ -533,7 +533,7 @@ def registration_candidates(frame,index,calibrated,transfer,visible=True):
 def guard_grip(trial,spec,i,previous):
     """Keep the swept hand on its measured side of the moving ball."""
     from copycat.physics.collision import ball_radius, finger_midpoints
-    radius = ball_radius("1A")
+    radius = ball_radius(spec["division"])
     for side in "LR":
         back = any(a<=i<=b and key==side for a,b,key in spec.get("behind",()))
         sign = 1 if back else -1
@@ -574,15 +574,16 @@ def crossing_penalty(points):
 
 def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
     """Find an exterior route within the measured length and line tolerance."""
-    from copycat.checks.linecheck import compare_lines, distances, projection, samples
+    from copycat.checks.linecheck import compare_lines, distances, line_targets, projection, samples
     from copycat.physics.armcord import body_gaps
 
-    row = spec["observations"][i] if spec else {}
+    row = spec.fit_observations[i] if spec else {}
     visible = row.get("status")=="visible"
     failure = None
     best = None
     target = row["limit"]*.6 if visible else 5.
     strokes = [samples(line) for line in row.get("lines",[])] if row.get("status")=="partial" else []
+    weights = [h.get("weight",1.) for h in row.get("lineHints",[])] or [1.]*len(strokes)
     # Until the axle intercepts the strand, both the measured wrist and
     # the pickup guide in its local frame are independent observations.
     locked = ()
@@ -594,7 +595,7 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
         if best and (best[0]<=target or attempt>=(12 if visible else 7)):
             break
         try:
-            if spec and spec["division"]=="1A" and not transfer:
+            if spec and "hand" in spec and not transfer:
                 guard_grip(trial,spec,i,previous)
             path,state = project(trial,index,marks,prior,budget=budget,adaptive=adaptive,locked=locked,
                                  preserve_depth=bool(spec and i in spec.rope.traced))
@@ -613,13 +614,15 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
             error = 0.
             if visible or strokes:
                 xy = projection(trial,np.asarray(spec["ball"][i][:2]),spec["pixelsPerMeter"])
+                targets = line_targets(path,xy,row)
             if visible:
-                errors,extra = compare_lines(xy,row["lines"],row["masks"])
-                error = max(*errors,extra)
+                errors,extra = compare_lines(xy,row["lines"],row["masks"],targets)
+                error = max(*errors,extra or 0.)
                 if error>row["limit"]:
                     raise ValueError(f'线位超限 {error:.2f} px')
             elif strokes:
-                error = max(distances(line,[xy]).max() for line in strokes)
+                error = max(w*distances(line,[target]).max()
+                            for line,target,w in zip(strokes,targets,weights,strict=True))
             if spec:
                 points = np.array([anchor(trial,k) for k in path])
                 if body_gaps(np.array(trial["body"]),points)[0].min()<0:
@@ -638,6 +641,20 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
     return best[2]
 
 
+def match_wraps(prior, previous, current, route):
+    """Preserve a continuing visit's wrap when an earlier visit to the same finger drops."""
+    if previous is None or current is None or previous == current:
+        return prior
+    named = dict(zip(previous, prior.values(), strict=True))
+    ordinal = Counter()
+    result = {}
+    for name, digit in zip(current,(k for j,_,k in visits(route) if j),strict=True):
+        if name in named:
+            result[digit,ordinal[digit]] = named[name]
+        ordinal[digit] += 1
+    return result
+
+
 def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True):
     prior = {}
     for i,f in enumerate(frames):
@@ -645,6 +662,8 @@ def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True):
         budget = budgets[i] if budgets is not None else None
         try:
             if calibration and prior and marks:
+                names = calibration.rope.support_ids
+                prior = match_wraps(prior,names[i-1],names[i],f["strings"][index])
                 reserve_folds(frames,i,marks,prior,calibration["division"])
             prior = register(f,index,marks,prior,budget,adaptive,calibration,i,frames[i-1] if i else None)
         except ValueError as exc:

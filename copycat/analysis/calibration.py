@@ -10,7 +10,7 @@ from copycat.rig.hand import hand_pose
 from copycat.rig.skeleton import arm_scale, filtered, normalize, reconstruct_body, solve_arm
 from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.physics.cord import anchor, constrain
-from copycat.physics.reach import catch_volume, fit_depth
+from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
 
 
@@ -118,7 +118,8 @@ def round_loops(frame,route,curves):
     result = []
     for i,key in enumerate(route):
         if key not in curves:
-            result.append(path[i])
+            # A bight can insert many samples before any visit to the sleeve.
+            result.append(ArmAnchor(path[i]) if key == "arm" else path[i])
             continue
         a,tip,b = [anchor(frame,k) for k in path[i-1:i+2]]
         axis = tip-(a+b)/2
@@ -147,13 +148,11 @@ def release_guides(frame,route):
             path[j] = tuple((.92*points[j]+.04*(left+right)).round(5))
 
 
-def projected_depth(f,route):
+def projected_depth(f):
     """Free loops are measured in the image only. Interpolate depth along
     their projected arc between supports, never extrapolate towards camera."""
     path = f["strings"][0]
     pins = [j for j,k in enumerate(path) if isinstance(k,(str,tuple))]
-    if "arm" in route:
-        pins.insert(1,route.index("arm"))
     for a,b in zip(pins,pins[1:]):
         if b==a+1:
             continue
@@ -164,7 +163,7 @@ def projected_depth(f,route):
 
 
 def reconstructed(points, scores, times, spec):
-    from copycat.physics.collision import freehand_bounds, resolve_depth
+    from copycat.physics.collision import check_depth_order, resolve_depth
 
     indices = np.arange(len(times))
     if len(spec["ball"]) != len(times) or not np.allclose(times,indices/spec["fps"],atol=1e-6):
@@ -193,7 +192,7 @@ def reconstructed(points, scores, times, spec):
     routes = spec.rope.routes
     hands = {}
     for key,side,base,pixels,z in (("R",1,112,grips[:,:2],rz),("L",-1,91,grips[:,2:],lz)):
-        index = 10 if key==spec.get("hand") else 7
+        index = spec.grip_indices[key]
         target = np.c_[.8*project(pixels)+.2*filtered(project(pixels)),z]
         catch = catch_volume(target,balls[:,:2],budgets) if key==spec.get("hand") else None
         hand = hand_pose(xy[:,base:base+21],side,scores[:,base:base+21],
@@ -240,20 +239,17 @@ def reconstructed(points, scores, times, spec):
         for f,w,q in zip(frames,np.c_[project(weights[:,:2]),wz],weights[:,2]):
             f["weight"] = rounded(w)
             f["weightConfidence"] = q
-        # During an overhead turn the working plane can pass behind the
-        # shoulders. Use the calibrated camera depth, not a front-only bound.
-        bounds = freehand_bounds(frames)
-    else:
-        bounds = resolve_depth(frames,behind)
+    bounds = resolve_depth(frames,behind,spec)
     for i,f in enumerate(frames):
         route = routes[i]
         release_guides(f,route)
         round_loops(f,route,spec.get("curves",[]))
-        projected_depth(f,route)
+        projected_depth(f)
     for event in spec.get("armTransfers",[]):
         arm_transfer(frames,spec["hand"],**event)
     fit_depth(frames,spec,bounds)
     constrain(frames,spec["division"],spec,refine_hands=True)
+    check_depth_order(frames,spec)
     enforce(frames,spec)
     steps = [dict(t=times[i],title=title,note=note) for i,title,note in spec["steps"]]
     return frames,steps

@@ -9,6 +9,10 @@ description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Copy
 
 | 任务 | 按需读取 |
 | --- | --- |
+| 新片提取球、配重、握点候选和补标 | [候选与观测表](references/CANDIDATES.md) |
+| 按事件标注搭脱、滑移、松圈，或只改几帧 | [时间线与局部编辑](references/TIMELINE.md) |
+| 指定某条线的股归属、拟合权重或留出复核 | [逐线证据](references/EVIDENCE.md) |
+| 标注球相对手或配重的深度 | [相对深度](references/DEPTH.md) |
 | 导入导出、坐标和整绳约束 | [动作协议与 API](references/PROTOCOL.md) |
 | 逐帧标注、改变接触、重解 1A 或 5A | [标定格式](references/CALIBRATION.md) 与 [指面标注示例](references/CALIBRATION.md#指面标注) |
 | 比较两个解、检查穿插、抽检某秒 | [几何诊断与原片验收](references/DIAGNOSTICS.md) |
@@ -39,6 +43,12 @@ node yoyo.mjs analyze practice.mp4 -d 1A -o scratch/run-example/motion.json
 
 默认按原片摘要和组别匹配标定，1A 系绳端由首条绳路确定。用 `--raw` 跳过标定，或用 `--calibration 路径` 试算独立标定，两者互斥。自动 1A、3A 主要判断直连、对侧食指搭绳和再搭轴，自动收放只在片头片尾识别。自动 5A 在配重与球之间估计接触并约束整绳，收放保持常态。配重误追、脱手和接回需按[5A 标定](references/FREEHAND.md)复核。
 
+## 制作或修订标定
+
+1. 新片按[候选与观测表](references/CANDIDATES.md)先在原片描线，再核对候选。已有标定用 inspect-calibration 读局部，保留有效的支点、形状和关键帧。
+2. 按[时间线](references/TIMELINE.md)从绳头到绳尾命名每次经过，记录搭脱、滑移和弯折变化。有遮挡次序才补相对深度。用 compile-calibration 合成新片标定，已有标定用局部补丁。
+3. 用同一候选标定运行 validate-calibration、analyze 和 review。用 compare-reviews 比较两版时另选同一份参考标定重新 review，检查修改区间的 edgeWindow 和同股误差。复核范围包含边界两侧，避免短暂的误搭或穿指。
+
 ## 分清系绳、搭绳和擦过
 
 从绳头逐股追到末端。1A 只有开头的 R10 或 L10 是系绳端，5A 从 CW 起绳。其余手指接触都要绕指面，包括同一根系绳指上的回股。先跟踪绳在遮挡两侧的出线口和转折，再判断哪一指托起了哪一股。只有投影交叉时保留自由绳段。
@@ -63,7 +73,7 @@ node yoyo.mjs inspect scratch/run-example/motion.json --time 1.5:2.0 --fields L,
 
 范围包含两端，帧号从 0 开始。摘要的 `segments` 按接触顺序、指面标注和收放状态分段。看 `orderedRefs` 追踪每一股，查同序的 `supports` 确认各绳的指节、位置与绕行侧。`--geometry` 增加源帧检查。用 `inspect --fields fingers` 查看接触坐标、相对指骨的偏移和穿透明细，必要时加 `strings` 展开全部折点。
 
-只改文字用 updateStep，核对 frames 保持不变。修改接触用 setRoute 更新标定并重新求解。补丁的 baseSha256 从 summarize 或 validate-calibration 获取，指目标 JSON 的原始字节摘要。详细格式见 [补丁说明](references/PATCHES.md)。
+标定修订先用 `node yoyo.mjs inspect-calibration original.json --frames 40:55` 读取局部状态并取得 baseSha256。优先用[分段标注](references/TIMELINE.md)表达动作，按支点顺序写 visits，再补 events 和 shape，局部修正用 setSupport、setShape、setObservations 和 setTracks。预览变更后另存，重算整段。只改文字用 updateStep 并核对 frames 保持不变。见[补丁说明](references/PATCHES.md)。
 
 ## 验收和交付
 
