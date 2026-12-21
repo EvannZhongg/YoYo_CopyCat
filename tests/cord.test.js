@@ -3,7 +3,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync,readFileSync} from 'node:fs'
 import manifest from '../models/manifest.json' with {type:'json'}
-import {sampleCord,fingerContacts} from '../web/cord.js'
+import {sampleCord as sample,fingerContacts} from '../web/cord.js'
+
+const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['1A'].profile])
+const sampleWeightCord=sample.bind(null,manifest.profiles[manifest.divisions['5A'].profile])
 
 test('all grips are labeled in order but only a tied knuckle is highlighted',()=>{
   const support=(joint,along=0)=>({joint,along,side:'auto',point:[0,0,.011]})
@@ -42,9 +45,9 @@ test('slack correction preserves both visits to a moving measured junction',()=>
   }
   const a=pose(-1),b=pose(1)
   for(const u of [.25,.5,.75,.875]){
-    const p=sampleCord(a,b,0,u),junction=[.04*(2*u-1),.03,.4]
+    const p=sampleWeightCord(a,b,0,u),junction=[.04*(2*u-1),.03,.4]
     assert.equal(p.filter(q=>distance(q,junction)<1e-10).length,2)
-    const target=(1-u)*length(sampleCord(a,b,0,0))+u*length(sampleCord(a,b,0,1))
+    const target=(1-u)*length(sampleWeightCord(a,b,0,0))+u*length(sampleWeightCord(a,b,0,1))
     assert.ok(Math.abs(length(p)-target)<1e-7)
   }
 })
@@ -147,13 +150,13 @@ test('adaptive straight spans rotate with their anchors even at zero unresolved 
     strings:[['CW','L7','Y0']],unresolved:[0]}
   const b={...a,weight:[0,-.2,.4],balls:[[0,.4,.4]]}
   for(const u of [.25,.5,.75]){
-    const path=sampleCord(a,b,0,u)
+    const path=sampleWeightCord(a,b,0,u)
     assert.equal(path.length,3)
     assert.deepEqual(path[1],a.L[7])
     assert.ok(distance(path[0],[-.2*(1-u),-.2*u,.4])<1e-12)
     assert.ok(distance(path[2],[.4*(1-u),.4*u,.4])<1e-12)
     assert.ok(Math.abs(length(path)-.6*Math.hypot(1-u,u))<1e-10)
-    const fixed=sampleCord({...a,unresolved:null},{...b,unresolved:null},0,u)
+    const fixed=sampleWeightCord({...a,unresolved:null},{...b,unresolved:null},0,u)
     assert.ok(Math.abs(length(fixed)-.6)<1e-7)
   }
 })

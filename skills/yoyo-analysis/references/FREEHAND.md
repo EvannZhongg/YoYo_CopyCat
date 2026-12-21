@@ -1,37 +1,39 @@
 # 5A 配重与单绳标定
 
-[候选提取](CANDIDATES.md)使用 `--candidates -d 5A`，球和配重分别核对。可用[时间线](TIMELINE.md)表达配重脱手与再握，CW 始终是端点，搭脱发生在中间经过的手指。配重过球有前后遮挡证据时，用 [depthOrder](DEPTH.md) 的 CW 参照。逐股标线见 [逐线证据](EVIDENCE.md)。
+新片按[候选与观测](CANDIDATES.md)提取，组别换成 `-d 5A`。沿用[分层字段表](CALIBRATION.md)，下表列出 5A 需要特别核对的内容。
 
-从[采样与逐帧观测](CALIBRATION.md)生成空表。先独立追踪球杯与配重，按连续运动核对身份。握持、遮挡、出画时保留估计位置，评分写 0。重复曝光保留原有帧号。不要把第二个球杯算作配重。
-
-| 字段 | 5A 约束 |
+| 文件 | 5A 标注要点 |
 | --- | --- |
-| division | 固定为 `5A` |
-| ball、weight | 逐帧实测值写在观测行，用 `[x,y,评分]`。候选修正或估计用假设中的 `[帧,x,y,评分]`，遮挡时评分为 0。输出分别为 `confidence[0]`、`weightConfidence` |
-| depth | 每个关键帧均给出 frame、shoulderYawDeg、rightZ、leftZ、ballZ 和 weightZ。转身角度连续展开，深度以肩中点为原点，单位米。球和配重各自保留标注的运动极值，绳长不可达时球深度可在估计值附近修正 |
-| grips | 按 `[帧,Rx,Ry,Lx,Ly]` 跟踪两侧食指 7。手离绳后仍跟踪，交叉或转身时沿肘腕确认身份。实际接触以 routes 为准 |
-| routes | 从 CW 到 Y0，配重仅出现一次。每次搭轴按材料顺序保留中间 Y0。相邻帧最多增减一处接触。5A 没有固定系绳指，所有指节均按[指面标注](CALIBRATION.md#指面标注)处理 |
-| phases | 与 1A 相同。松开配重时若球轴没有放绳，继续 normal。仅在明确发球或收球时改卷绕量 |
+| `observations.json` | 保留原片 sha256、fps、observations。逐帧分开识别 ball 与 weight，直接看清时才填 `[x,y,评分]`。不要把两个球杯当成两个物体 |
+| `hypotheses.json` | 用 observationsSha256 绑定复核后的观测表，division 为 5A。用 cases 表达不同脱手和接回时刻，selected 可指定默认项。takeCandidates 可选 weight。补遮挡点用 `[帧,x,y,0]`。每个 depth 键均含 weightZ。grips 始终跟踪两侧食指 7，按 R、L 顺序记录，即使手已脱绳 |
+| `constraints.json` | 用 pixelsPerMeter 和 cordLength 表达尺度与单绳总长。limitPx、limits、lines 的用法与 1A 相同。straightSpans 用 between 指定两个经过 id，股序由编译器解析 |
 
-其余共用字段有 sha256、name、fps、pixelsPerMeter、cordLength、axle、observations、steps，以及可选的 lengthMode、straightSpans、guides、curves、paired、elbows 和 handYaw。直股从 CW 开始编号。对 Y0 到手指再回 Y0 的两股，只有明确归属时才分别指定直股。1A 的绕臂转搭、实测绳路及绕指回股专用参数不用于 5A。
+省略[分层字段表](CALIBRATION.md)里标为仅 1A 的字段。配重与球有遮挡依据时，在对应 case 的 [depthOrder](DEPTH.md) 中用 CW 作参照。放开配重不代表轴上放绳，只有确实发生收放才改 phases。
 
-例如配重端脱手，另一手保留双股支撑，随后接回，可依次记录以下路线。示例里 `"R7"` 是标定简写，表示关节 7 附近、绕行侧自动估计。仅在双手确实均已脱离、且没有中间搭轴时使用 `["CW","Y0"]`。
+## 配重脱手和接回
+
+从 CW 沿材料顺序追到 Y0。CW 始终是唯一绳头。手指托住的每一股均为可释放的[指面支点](CALIBRATION.md#指面标注)。下例为 15 帧片段的 timeline 值。右食指在第 8 帧脱离，第 14 帧重新接绳，使用新的 id。左食指持续托绳，只写一次。
 
 ```json
-[
-  {"startFrame":0,"nodes":["CW","R7","Y0",{"type":"support","joint":"L7","along":0.3,"side":"up","evidence":"0–7 帧双股在左食指上缘折返"},"Y0"]},
-  {"startFrame":8,"nodes":["CW","Y0",{"type":"support","joint":"L7","along":0.3,"side":"up","evidence":"8–13 帧左食指仍托住双股"},"Y0"]},
-  {"startFrame":14,"nodes":["CW","R7","Y0",{"type":"support","joint":"L7","along":0.3,"side":"up","evidence":"14 帧右手接回时左食指未脱绳"},"Y0"]}
-]
+{
+  "start":0,"end":14,
+  "visits":[
+    {"id":"weight","ref":"CW"},
+    {"id":"right","ref":"R7"},
+    {"id":"mount","ref":"Y0"},
+    {"id":"left","ref":{"type":"support","joint":"L7","along":0.3,"side":"up","evidence":"0–14 帧双股在左食指上缘折返"}},
+    {"id":"end","ref":"Y0"}
+  ],
+  "events":[
+    {"frame":8,"action":"release","id":"right"},
+    {"frame":14,"action":"pickup","id":"catch","between":["weight","mount"],"ref":"R7"}
+  ]
+}
 ```
 
-在项目根目录运行下列命令，替换技能准备步骤中的示例路径，显式选分支时三条命令加同一个 --hypothesis 名称。
+两次经过球轴分别叫 mount 和 end。若第 9 帧搭轴到左食指这股确实绷直，可以在 constraints.json 的 straightSpans 中写 `{"start":9,"end":9,"between":["mount","left"],"evidence":"9 帧搭轴出线至食指连续绷直"}`。另一股是 `["left","end"]`。局部可见时只描线，按需写[股归属](EVIDENCE.md)。
 
-```text
-node yoyo.mjs validate-calibration "scratch/run-example/project" --video practice.mp4
-node yoyo.mjs analyze practice.mp4 -d 5A --calibration "scratch/run-example/project" -o scratch/run-example/motion.json
-node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration "scratch/run-example/project" --substeps 16 --report "scratch/run-example/review.json"
-```
+按[试算步骤](CALIBRATION.md#试算)校验和分析，使用 `-d 5A`。选分支时在校验、分析和复核命令中指定同一个 `--hypothesis 名称`。
 
 ## 配重过球与换手
 

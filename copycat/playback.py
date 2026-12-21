@@ -4,12 +4,12 @@ import subprocess
 
 import numpy as np
 
-from copycat.motion import ROOT
+from copycat.motion import ROOT, ball_profile
 
 
-def sample(frames,queries,*,surface=False):
+def sample(frames,queries,*,division,surface=False):
     script = ROOT/"skills/yoyo-analysis/scripts/sample.mjs"
-    data = json.dumps(dict(frames=frames,queries=queries,surface=surface))
+    data = json.dumps(dict(frames=frames,queries=queries,profile=ball_profile(division),surface=surface))
     try:
         result = subprocess.run(["node",str(script)],input=data,
                                 capture_output=True,check=True,text=True)
@@ -18,12 +18,12 @@ def sample(frames,queries,*,surface=False):
     return json.loads(result.stdout)
 
 
-def intervals(frames,steps=8):
+def intervals(frames,division,steps=8):
     span = max(1,1024//steps)
     for first in range(0,len(frames)-1,span):
         block = frames[first:first+span+1]
         queries = [(i,i+1,a["t"]+(b["t"]-a["t"])*j/steps)
                    for i,(a,b) in enumerate(zip(block,block[1:])) for j in range(1,steps)]
-        paths = iter(sample(block,queries))
+        paths = iter(sample(block,queries,division=division))
         for j in range(len(block)-1):
             yield first+j,[np.asarray(next(paths)["path"]) for _ in range(steps-1)]

@@ -1,11 +1,11 @@
 """Contact guards for the parametric rig. Shoulder midpoint is the origin."""
 import numpy as np
-from copycat.motion import CATALOG, DIVISIONS, RIG
+from copycat.motion import CATALOG, DIVISIONS, RIG, ball_profile
 from copycat.rig.skeleton import filtered
 
 
 def ball_radius(division):
-    spec = CATALOG["profiles"][DIVISIONS[division]["profile"]]
+    spec = ball_profile(division)
     return np.hypot(spec["width"],spec["diameter"])/2000
 
 

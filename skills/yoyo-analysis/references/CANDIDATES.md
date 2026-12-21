@@ -12,10 +12,10 @@ node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 
 ## 先观察再核对
 
-1. 按采样画面记录绳芯、遮挡和接触变化，保留原片方向。独立记录后再读取候选，避免把算法估计当作画面证据。
+1. 按采样画面记录绳芯、遮挡和可见转折，保留原片方向。独立记录后再读取候选，避免把算法估计当作画面证据。
 2. 检查 `sha256`、`fps`、`division` 和 `gripJoints`。系绳端判断来自起手估计，若与原片不一致，需要按正确关节重新定位两侧握点。交叉和转身时保留骨架身份。
 3. 先看 `reviewQueue` 给出的独立曝光，再检查其余帧。高评分也可能跟错对象。确认后才能使用候选坐标。遮挡、插值或画面外估计的球和配重评分应为 0。手上配重及短暂重合尤其需要核对。
-4. 逐帧完成观测状态、真实绳路和其余[标定字段](CALIBRATION.md)。不得把空观测批量改成不可见。生成正式标定后再校验、重建和[验收](DIAGNOSTICS.md)。
+4. 逐帧完成观测状态与可见描线，再在假设中解释绳路。不得把空观测批量改成不可见。生成正式标定后再校验、重建和[验收](DIAGNOSTICS.md)。
 
 ## 字段与队列
 
@@ -30,22 +30,40 @@ node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 | exposureFrames | 逐帧指向本次独立曝光在采样序列中的首帧。重复曝光共用候选位置，保留各自帧号，需回看原片确认 |
 | reviewQueue | 按触发原因数量降序列出 frame 和 reasons，同分按帧号升序。ballLow 与 weightLow 表示评分小于 0.6，RGripLow 与 LGripLow 表示小于 0.5。ballJump 与 weightJump 表示相邻采样位移超过当前肩宽估计的一半。这些提示只用于排序 |
 
-## 同一份观测，两种解释
+## 同一份观测两种解释
 
-先查观测与候选。以下三帧示例用于说明数据关系，实际标注覆盖整片。用 [setObservations](PATCHES.md) 逐段填入原片所见，新文件另存。观测表只含 sha256、fps、observations。pending 行的 lines 是空对象，不能用于正式求解。
+以下示例假定整片只有三帧，不能把示例内容直接套到实际视频。先对原片独立描线。检查空表时取得 `baseSha256`，这时它只用作补丁基准。仅在核对候选时加 `--candidates scratch/run-example/frames/candidates.json`。
 
 ```text
-node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --candidates scratch/run-example/frames/candidates.json --frames 0:2
+node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --frames 0:2
+```
+
+把下面内容写入 `scratch/run-example/observations-patch.json`。把占位符替换为上一步返回的摘要。setObservations 按帧号替换整行，修订已有行时保留仍有效的球心、配重、遮挡圆和备注。线名描述位置即可，暂不指定股归属。
+
+```json
+{
+  "version":"yoyo-patch/1",
+  "baseSha256":"<frames/observations.json 的 baseSha256>",
+  "operations":[{
+    "op":"setObservations",
+    "rows":[
+      {"frame":0,"status":"partial","lines":{"edge":[[125,280],[150,327]]}},
+      {"frame":1,"status":"partial","lines":{"upper":[[135,280],[162,341]]},"note":"指尖左侧有短线，右侧被遮挡"},
+      {"frame":2,"status":"uncertain","lines":{},"note":"拖影重叠，无法分离绳芯"}
+    ]
+  }]
+}
+```
+
+```text
+node yoyo.mjs apply-patch scratch/run-example/frames/observations.json scratch/run-example/observations-patch.json --preview
+node yoyo.mjs apply-patch scratch/run-example/frames/observations.json scratch/run-example/observations-patch.json -o scratch/run-example/reviewed.json
 node yoyo.mjs inspect-calibration scratch/run-example/reviewed.json
 ```
 
-例如第 1 帧的观测行如下。像素原点在分析画面左上角。线名不需要暗示它属于哪一股。球和配重有直接观测时用 [x,y,评分]，评分大于 0 且不超过 1。
+长片可分批补标。每轮以最新文件和对应摘要为基准，输出到新路径。全片摘要中 `pending` 为空数组后，将**最终观测表的 baseSha256** 写入 `hypotheses.json` 的 `observationsSha256`。原片 sha256 和起始空表的摘要都不能用于这个字段。后续编译必须使用取摘要的同一份文件，重新格式化也会改变摘要。
 
-```json
-{"frame":1,"status":"partial","lines":{"upper":[[135,280],[162,341]]},"note":"指尖左侧有短线，右侧被遮挡"}
-```
-
-将 reviewed.json 的 baseSha256 填到下方 hypotheses.json。它绑定观测文件原始字节，和原片摘要不同。顶层写共同估计和[事件时间线](TIMELINE.md)。free 沿用直连。pickup 只替换第 1 帧，第 2 帧自动恢复。若需要另一种解释，增加同级 case，所有分支都从共同输入开始。
+顶层写共同估计和[事件时间线](TIMELINE.md)。free 沿用直连。pickup 只替换第 1 帧，第 2 帧自动恢复。若需要另一种解释，增加同级 case，所有分支都从共同输入开始。
 
 ```json
 {
@@ -72,7 +90,7 @@ node yoyo.mjs inspect-calibration scratch/run-example/reviewed.json
 }
 ```
 
-在 constraints.json 里指定相同的物理条件和验收策略。这里将 upper 留出，仅检查回投。先确定留出集，再根据其他证据构造假设。看过留出线才形成的假设不能据此声称通过了独立验证。
+在 constraints.json 里指定相同的物理条件和验收策略。这里将 upper 留出，仅检查回投。该例的解释参考了这条线，误差只能用于复核。做独立验证须事先划定留出集，并依据其他证据形成假设。
 
 ```json
 {
@@ -82,7 +100,7 @@ node yoyo.mjs inspect-calibration scratch/run-example/reviewed.json
 ```
 
 - case 的 evidence 必填。edits 依次应用，assignments 在最终路线上解析。可独立给出 depthOrder、phases、axle、steps，后三者替换对应的共同设置。只写一个 case 时默认选它。多个 case 用 selected 指定默认项，命令行 --hypothesis 优先。
-- takeCandidates 只写核对过的轨迹。候选的握点关节必须与该假设首条路线相符。ball、weight 修订行统一用 [帧,x,y,评分]，grips 用 [帧,Rx,Ry,Lx,Ly]。重复曝光要逐帧确认。球、配重的实测位置不能被假设覆盖。
+- 上述示例使用候选。takeCandidates 只写核对过的轨迹。候选的握点关节必须与该假设首条路线相符。ball、weight 修订行统一用 [帧,x,y,评分]，grips 用 [帧,Rx,Ry,Lx,Ly]。重复曝光要逐帧确认。球、配重的实测位置不能被假设覆盖。
 - 未取候选的球或配重，逐帧用观测值或假设位置补齐，遮挡估计评分为 0。握点可只给关键帧。全手工时省略 takeCandidates 和 --candidates。配重组另见 [5A](FREEHAND.md)。
 - 如果三份输入及被选用的 candidates.json 已同目录且文件名标准，可直接用该目录。否则按下列命令组装。compile-calibration 校验指定假设并保留全部分支，输出目录须尚不存在。不会修改 selected。
 
@@ -92,9 +110,6 @@ node yoyo.mjs validate-calibration scratch/run-example/project --video practice.
 node yoyo.mjs validate-calibration scratch/run-example/project --video practice.mp4 --hypothesis pickup
 node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project --hypothesis free -o scratch/run-example/free.json
 node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project --hypothesis pickup -o scratch/run-example/pickup.json
-node yoyo.mjs review practice.mp4 scratch/run-example/free.json --calibration scratch/run-example/project --hypothesis free --report scratch/run-example/free-review.json
-node yoyo.mjs review practice.mp4 scratch/run-example/pickup.json --calibration scratch/run-example/project --hypothesis pickup --report scratch/run-example/pickup-review.json
-node yoyo.mjs compare-reviews scratch/run-example/free-review.json scratch/run-example/pickup-review.json --frames 0:2
 ```
 
-按[诊断说明](DIAGNOSTICS.md)查看边界和全片。检查误差时先看 edgeWindow.target，wholePath 只能说明整绳投影位置。不要自动把误差较小的解释当成唯一真值。
+接着按[报告对照说明](DIAGNOSTICS.md#比较两版原片验收报告)为两份动作分别运行 review，再对两份报告运行 compare-reviews。检查误差时先看 edgeWindow.target，wholePath 只能说明整绳投影位置。不要自动把误差较小的解释当成唯一真值。

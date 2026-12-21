@@ -1,8 +1,12 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from copycat.checks.diagnostics import weight_track
+from copycat.checks.ballcheck import clearance
+from copycat.checks.diagnostics import player_checks, weight_track
+from copycat.motion import CATALOG, DIVISIONS, ball_profile
+from copycat.playback import sample
 from copycat.physics.collision import ball_radius, freehand_bounds
 
 
@@ -37,6 +41,27 @@ class FreehandClearance(unittest.TestCase):
             for frame,z in zip(frames,bound):
                 frame["balls"][0][2] = z
             self.assertGreater(weight_track(frames,ball_radius("5A"))["ball"]["minClearanceMm"],0)
+
+    def test_player_and_shell_use_the_selected_profile(self):
+        frames = [dict(t=t, body=[[0.,1.,0.]]*17, axes=[[0.,0.,1.]], balls=[[0.,0.,0.]],
+                       L=[[1.,1.,1.]]*21, R=[[-1.,1.,1.]]*21,
+                       weight=[.1,0.,.06], strings=[["CW","Y0"]]) for t in (0.,.1)]
+        def draw():
+            return sample(frames,[(0,1,.05)],division="5A",surface=True)[0]["surface"]
+
+        original = draw()
+        row, = player_checks(frames,[.05],division="5A")
+        # The production divisions share a profile. Give just one of them a
+        # wider cup to catch a fixed profile in either Python or the JS sampler.
+        alternate = dict(ball_profile("5A"), diameter=76, width=54)
+        segment = [[.032,0.,.018],[.033,0.,.018]]
+        center, axis = frames[0]["balls"][0],frames[0]["axes"][0]
+        self.assertGreater(clearance(segment,center,axis,ball_profile("5A"))[0],0)
+        with patch.dict(CATALOG["profiles"],trial=alternate), patch.dict(DIVISIONS["5A"],profile="trial"):
+            self.assertNotEqual(draw(),original)
+            self.assertLess(clearance(segment,center,axis,ball_profile("5A"))[0],0)
+            changed, = player_checks(frames,[.05],division="5A")
+            self.assertLess(changed["ballHeadClearanceMm"],row["ballHeadClearanceMm"])
 
     def test_repeated_exposure(self):
         frames = self.crossing(.39)

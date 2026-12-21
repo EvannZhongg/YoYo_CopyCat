@@ -5,7 +5,7 @@ import numpy as np
 
 from copycat.physics.armcord import LIMBS, body_gaps, head_gaps
 from copycat.physics.collision import ball_radius
-from copycat.motion import CATALOG, DIVISIONS, RIG
+from copycat.motion import CATALOG, DIVISIONS, RIG, ball_profile
 from copycat.checks.ballcheck import audit_ball, inspect_surface
 from copycat.physics.cord import anchor
 from copycat.physics.length import path_length
@@ -66,9 +66,11 @@ def source_frame(i, frame, radius):
                 fingers=finger_report(frame))
 
 
-def player_checks(frames, times, *, annotate=None):
+def player_checks(frames, times, *, division, annotate=None):
     if not times:
         return []
+    profile = ball_profile(division)
+    radius = ball_radius(division)
     stamps = [f["t"] for f in frames]
     queries = []
     for t in times:
@@ -77,7 +79,7 @@ def player_checks(frames, times, *, annotate=None):
         j = bisect_left(stamps, t)
         queries.append((j if stamps[j] == t else j-1, j, t))
     rows = []
-    for (i, j, t), item in zip(queries, sample(frames, queries, surface=True), strict=True):
+    for (i, j, t), item in zip(queries, sample(frames, queries, division=division, surface=True), strict=True):
         a, b = frames[i], frames[j]
         u = item["u"]
         body = (1-u)*np.asarray(a["body"]) + u*np.asarray(b["body"])
@@ -85,13 +87,13 @@ def player_checks(frames, times, *, annotate=None):
         drawn = np.asarray(item["surface"])
         surface = head_gaps(body,drawn)[0].min() if len(drawn)>=2 else None
         balls = (1-u)*np.asarray(a["balls"])+u*np.asarray(b["balls"])
-        shell, bearing = inspect_surface(a, b, item)
+        shell, bearing = inspect_surface(a, b, item, profile)
         row = dict(t=t, between=[i, j], fraction=u, length=item["length"],
                          penetrations=sampled_penetrations(a,b,u,item["surface"]),
                          armClearanceMm=dict(zip(LIMBS, (gaps[:-1]*1000).round(3).tolist())),
                          cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
                          surfaceHeadClearanceMm=round(float(surface)*1000,3) if surface is not None else None,
-                         ballHeadClearanceMm=ball_head_mm(body,balls,ball_radius("1A")),
+                         ballHeadClearanceMm=ball_head_mm(body,balls,radius),
                          shellClearanceMm=round(shell*1000, 3) if shell is not None else None,
                          bearingClearanceMm=round(bearing*1000, 3) if bearing is not None else None)
         if a.get("unresolved") is not None:
@@ -113,7 +115,7 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
         raise ValueError("--substeps 须在 2 至 128 之间")
     if frames is None:
         frames = clip.model_dump()["frames"]
-    player = player_checks(frames, at, annotate=annotate)
+    player = player_checks(frames, at, division=clip.division, annotate=annotate)
     radius = ball_radius(clip.division)
     rows = [source_frame(i, f, radius) for i, f in enumerate(frames)]
     report = dict(metrics(clip, frames), division=clip.division, source=clip.source,
@@ -128,8 +130,8 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
     if spec["counterweight"]:
         report["weightTrack"] = weight_track(frames, radius)
     if substeps is not None:
-        report.update(substeps=substeps, subframes=audit(frames, substeps),
-                      ballSurface=audit_ball(frames, substeps))
+        report.update(substeps=substeps, subframes=audit(frames, clip.division, substeps),
+                      ballSurface=audit_ball(frames, clip.division, substeps))
     if at:
         report["player"] = player
     return report

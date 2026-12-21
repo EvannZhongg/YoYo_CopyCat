@@ -55,7 +55,7 @@ node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/proje
 node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration scratch/run-example/project --hypothesis pickup --report scratch/run-example/review.json
 ```
 
-复杂接触可加[相对深度](skills/yoyo-analysis/references/DEPTH.md)，绳芯可指定[股序、拟合权重和留出复核](skills/yoyo-analysis/references/EVIDENCE.md)。两版动作使用同一观测基准重新 review，再用 [compare-reviews](skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告) 比较目标区间。
+复杂接触可加[相对深度](skills/yoyo-analysis/references/DEPTH.md)，绳芯可按经过 id 指定[股归属、拟合权重和留出复核](skills/yoyo-analysis/references/EVIDENCE.md)。两版动作使用同一观测基准，各自用 `review --report` 生成报告，再将两份报告传给 [compare-reviews](skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告) 比较目标区间。
 
 当前仅接受 `yoyo/3`。绳头可系在中指，其余手指搭线沿指面绕行。标定记录支撑手指、沿指位置与绕行侧。求解器生成接触点和绕行弧，在持续折返时保持两股的绕行顺序。旧版动作需要用原片重新生成。详见[球、绳与手指的约束](docs/finger-contact.md)。
 

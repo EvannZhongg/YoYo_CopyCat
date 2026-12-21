@@ -70,7 +70,7 @@ class RedRecording(unittest.TestCase):
         times = [ms/1000 for ms in range(3200,3234)]+[b["t"]]
         queries = [(96,97,t) for t in times]
         reference = None
-        for t,row in zip(times,sample(frames,queries,surface=True),strict=True):
+        for t,row in zip(times,sample(frames,queries,division=self.spec["division"],surface=True),strict=True):
             u = row["u"]
             hand = (1-u)*np.array(a["L"])+u*np.array(b["L"])
             axis = hand[8]-hand[6]

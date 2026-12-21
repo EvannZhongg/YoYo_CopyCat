@@ -4,7 +4,7 @@ import manifest from '../models/manifest.json' with {type:'json'}
 import {axleRadius,bearingAngles,bearingAt,cordRadius,surfaceCord} from '../web/groove.js'
 import {approach,fitSurfaceLength} from '../web/contact.js'
 
-const spec=manifest.profiles.butterfly
+const spec=manifest.profiles[manifest.divisions["1A"].profile]
 const center=[0,0,0], axis=[0,0,1]
 const radians=degrees=>degrees*Math.PI/180
 const ray=(degrees,z)=>[.1*Math.cos(radians(degrees)),.1*Math.sin(radians(degrees)),z]

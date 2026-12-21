@@ -1,37 +1,41 @@
 # 增量修订
 
-优先查看[分段标注与局部修改](TIMELINE.md)。setObservations 单独用于观测表，setTracks 按帧号覆盖轨迹。setTimeline、setSupport、setShape 分别用于整段动作、一次指面支撑和一股绳形。只需改一段时，闭区间操作会恢复下一帧原本生效的路线。使用 `--preview` 代替 `-o` 可先检查变化范围。
+先选择补丁目标。每份补丁的 `baseSha256` 必须来自相同目标和同一假设。换文件、换假设或更新输入后重新取摘要。用 `node yoyo.mjs patch-schema` 查看结构，先用 `--preview` 检查影响，再用 `-o` 写入新路径。
 
-`node yoyo.mjs patch-schema` 输出补丁结构。针对动作运行 summarize，针对标定目录或观测表运行 inspect-calibration。复制结果中的 baseSha256，文件一旦变化即重新读取。下列占位符需换为对应命令返回的 64 位小写摘要。
+| 目标 | 取摘要 | 操作与输出 |
+| --- | --- | --- |
+| 观测表 | inspect-calibration 读取观测表文件 | 仅 [setObservations](CANDIDATES.md#同一份观测两种解释)，另存观测表，再核对线名与 observationsSha256 |
+| 标定工程 | inspect-calibration 读取目录及目标假设 | 用 [setTimeline、setSupport、setShape、setTracks](TIMELINE.md) 或 updateStep。操作追加到所选 case 的 edits，输出新目录，原始观测与约束字节保持不变 |
+| 动作文件 | summarize 读取 motion.json | 仅 updateStep，输出新动作文件并将 source 置为 agent |
+
+## 修改标定
+
+整段搭脱变化用 setTimeline，只改一次接触用 setSupport，只改某股弯折用 setShape。区间结束后恢复原路线。局部编辑示例、预览和重解命令见[时间线与局部编辑](TIMELINE.md)。已有路线键需要整键替换时才用 setRoute，保留对应的经过 id。该修改持续到下一条路线键。
+
+修改工程中的教学文字也可以使用下方的 updateStep，索引以所选假设生效的步骤为准。必须用工程摘要并另存工程，再执行 analyze 生成新动作。选择非默认假设时，检查、补丁、校验、分析和复核都要指定相同的 `--hypothesis 名称`。
+
+## 只修改已有动作的步骤文字
+
+```text
+node yoyo.mjs summarize scratch/run-example/motion.json
+```
+
+将下例保存为 scratch/run-example/patch.json。填入上一步的摘要，并根据实际步骤选择从 0 开始的 index。title 和 note 至少提供一项。
 
 ```json
 {
   "version":"yoyo-patch/1",
-  "baseSha256":"<目标的 baseSha256>",
-  "operations":[{"op":"updateStep","index":2,"title":"左食指托绳","note":"左食指从下方挑起靠近身体的一股绳。"}]
+  "baseSha256":"<动作的 baseSha256>",
+  "operations":[{"op":"updateStep","index":0,"title":"左食指托绳","note":"左食指从下方挑起靠近身体的一股绳。"}]
 }
 ```
 
-updateStep 支持动作或标定，index 从 0 开始。title 和 note 至少提供一项。动作修改后 source 置为 agent。
-
-标定可用 `setRoute` 插入或替换完整路线，持续到下一条路线。按[指面标注](CALIBRATION.md#指面标注)修订一个支点时保留同路的其他支点、导向点和球轴。只改一帧时，在下一帧恢复原路线。按顺序执行全部操作后统一校验。下例是 `operations` 中的一项。
-
-```json
-{"op":"setRoute","startFrame":46,"nodes":["R10","Y0",{"type":"support","joint":"L7","along":0.25,"side":"front","evidence":"46 帧回股覆盖左食指近镜头一侧"},"Y0"]}
-```
-
 ```text
-node yoyo.mjs apply-patch scratch/run-example/motion.json "scratch/run-example/patch.json" -o "scratch/run-example/edited.json"
-node yoyo.mjs validate "scratch/run-example/edited.json"
+node yoyo.mjs apply-patch scratch/run-example/motion.json scratch/run-example/patch.json --preview
+node yoyo.mjs apply-patch scratch/run-example/motion.json scratch/run-example/patch.json -o scratch/run-example/edited.json
+node yoyo.mjs validate scratch/run-example/edited.json
 ```
 
-修改几何时用 inspect-calibration 返回的 baseSha256。该摘要绑定所有输入和假设名。补丁会追加到对应 case 的 edits，输出到新目录，观测和约束字节不变。选择非默认假设时在查看、修改、校验、分析和复核命令中加同一个 --hypothesis 名称。
+确认预览的 changedKeys 只涉及 steps 和可能变化的 source，动作的 frames 应保持不变。该操作不会修改工程或修正几何问题。
 
-```text
-node yoyo.mjs apply-patch scratch/run-example/project "scratch/run-example/route-patch.json" -o "scratch/run-example/revised-project"
-node yoyo.mjs validate-calibration "scratch/run-example/revised-project" --video practice.mp4
-```
-
-随后按[标定文档](CALIBRATION.md)传入原片和修订标定重新运行 analyze，再用同一份标定运行 review。只改步骤文案不能修正碰撞、接触或球位。
-
-若明确发现球轴舍入误差，运行 `node yoyo.mjs normalize-axes 输入 -o 新文件`。仅处理未通过单位向量检查且长度偏差不超过 0.001 的球轴，较大偏差、翻转或零向量需回看原始依据。
+若明确发现球轴舍入误差，可用 `node yoyo.mjs normalize-axes scratch/run-example/motion.json -o scratch/run-example/normalized.json`。仅修正长度偏差不超过 0.001 的非单位向量。较大偏差、翻转或零向量需回看原片。

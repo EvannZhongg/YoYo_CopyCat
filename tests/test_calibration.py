@@ -6,7 +6,7 @@ import numpy as np
 from copycat.analysis import calibration
 from copycat.analysis.analyze import analyze, discard_detours
 from copycat.physics.cord import track_contacts, fit_slack, fit_trace, phase_schedule
-from copycat.motion import ROOT, RIG, Motion, CORD_RADIUS, reference
+from copycat.motion import ROOT, RIG, Motion, CORD_RADIUS, reference, ball_profile
 from copycat.checks.linecheck import check_frames, compare_lines, enforce, validate_observations, weak_span
 from copycat.physics.fingers import audit, closest_pairs, contacts, finger_report
 from copycat.physics.dynamics import closest, length_gradient, predict
@@ -48,10 +48,10 @@ class Tracking(unittest.TestCase):
     def test_butterfly_shell_and_bearing(self):
         self.assertAlmostEqual(CORD_RADIUS,.00055)
         for z,collision in [(0,False),(.004,True),(-.004,True)]:
-            shell,axle = clearance([[.032,0,z],[.006,0,z]],[0,0,0],[0,0,1])
+            shell,axle = clearance([[.032,0,z],[.006,0,z]],[0,0,0],[0,0,1],ball_profile("1A"))
             self.assertEqual(shell<0,collision)
             self.assertGreater(axle,0)
-        _,axle = clearance([[-.03,0,0],[.03,0,0]],[0,0,0],[0,0,1])
+        _,axle = clearance([[-.03,0,0],[.03,0,0]],[0,0,0],[0,0,1],ball_profile("1A"))
         self.assertLess(axle,0)
     def test_arm_clearance_uses_whole_segments(self):
         body = np.zeros((17,3))
@@ -228,7 +228,7 @@ class RecordedMotion(unittest.TestCase):
             for side in ("L","R"):
                 bones = np.diff(np.array(f[side][1:]).reshape(5,4,3),axis=1)
                 np.testing.assert_allclose(np.linalg.norm(bones,axis=2),RIG["fingers"],atol=.00004)
-        report = audit(frames)
+        report = audit(frames,self.clip.division)
         self.assertEqual(report["samples"],179*7)
         self.assertGreater(report["minArmClearanceMm"],0)
         self.assertLess(report["maxLengthErrorMm"],.001)
@@ -243,7 +243,7 @@ class RecordedMotion(unittest.TestCase):
         for ms in range(900,1201):
             i = np.searchsorted(stamps,ms/1000,side="right").item()-1
             queries.append((i,i+1,ms/1000))
-        for (i,j,t),result in zip(queries,sample(frames,queries),strict=True):
+        for (i,j,t),result in zip(queries,sample(frames,queries,division=self.clip.division),strict=True):
             u = result["u"]
             body = self.poses[i]["body"]*(1-u)+self.poses[j]["body"]*u
             xyz = np.asarray(result["path"])
@@ -291,11 +291,11 @@ class RecordedMotion(unittest.TestCase):
         for ms in range(2850,3201):
             i = np.searchsorted(stamps,ms/1000,side="right").item()-1
             queries.append((i,i+1,ms/1000))
-        for (i,j,t),result in zip(queries,sample(frames,queries,surface=True),strict=True):
+        for (i,j,t),result in zip(queries,sample(frames,queries,division=self.clip.division,surface=True),strict=True):
             u = result["u"]
             # The material path still visits the hub. Verify the routed tube
             # against both halves, including the new finger arc samples.
-            shell,bearing = inspect_surface(frames[i],frames[j],result)
+            shell,bearing = inspect_surface(frames[i],frames[j],result,ball_profile(self.clip.division))
             self.assertGreater(shell,0,t)
             self.assertGreaterEqual(bearing,-1e-9,t)
             self.assertAlmostEqual(result["length"],1.16,delta=.00001)
@@ -303,7 +303,7 @@ class RecordedMotion(unittest.TestCase):
                 self.assertEqual((i,j),(88,89))
                 self.assertAlmostEqual(u,.5)
                 self.assertGreater(shell,.001)
-        report = audit_ball(frames)
+        report = audit_ball(frames,self.clip.division)
         self.assertEqual(report["samples"],1433)
         self.assertFalse(report["failedSeconds"])
         self.assertFalse(report["penetrations"])
@@ -320,11 +320,11 @@ class RecordedMotion(unittest.TestCase):
             i = int(np.searchsorted(stamps,ms/1000,side="right"))-1
             queries.append((i,i+1,ms/1000))
         turns = []
-        for (i,j,t),item in zip(queries,sample(frames,queries,surface=True),strict=True):
+        for (i,j,t),item in zip(queries,sample(frames,queries,division=self.clip.division,surface=True),strict=True):
             def blend(key):
                 return (1-item["u"])*np.array(frames[i][key][0])+item["u"]*np.array(frames[j][key][0])
             center,axis = blend("balls"),blend("axes")
-            shell,bearing = inspect_surface(frames[i],frames[j],item)
+            shell,bearing = inspect_surface(frames[i],frames[j],item,ball_profile(self.clip.division))
             self.assertGreater(shell,0,t)
             self.assertGreaterEqual(bearing,-1e-9,t)
             self.assertAlmostEqual(item["length"],1.16,delta=.00001)
@@ -428,7 +428,7 @@ class RecordedMotion(unittest.TestCase):
         # Check the moving strand against the tapered left forearm.
         for i in range(43,48):
             a,b = frames[i]["t"],frames[i+1]["t"]
-            for row in sample(frames,[(i,i+1,a+u*(b-a)) for u in np.arange(8)/8]):
+            for row in sample(frames,[(i,i+1,a+u*(b-a)) for u in np.arange(8)/8],division=self.clip.division):
                 p,u = np.asarray(row["path"]),row["u"]
                 body = self.poses[i]["body"]*(1-u)+self.poses[i+1]["body"]*u
                 arm = np.linspace(body[7],body[9],61)

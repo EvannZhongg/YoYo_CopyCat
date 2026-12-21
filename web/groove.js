@@ -53,7 +53,7 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
   const hub=axleRadius+cordRadius+.00022
   const rim=radius+cordRadius+margin, cap=half+.0011+cordRadius+margin
   const slot=gap-cordRadius-margin
-  const flare=Math.min(.55,(half*.32-gap)/(radius*(.66-throatRatio)))
+  const flare=Math.min(.55,(half*.32-gap)/(radius*(spec.wallMidRatio-throatRatio)))
   const start=radius*throatRatio+margin, mouth=slot+(rim-start)*flare
   const bound=Math.hypot(rim,cap)
   const n=axis.map(v=>v/Math.hypot(...axis))

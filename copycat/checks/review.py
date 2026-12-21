@@ -57,7 +57,7 @@ def line_annotation(spec):
 
 
 def player_checks(frames, spec, times):
-    return geometry_checks(frames, times, annotate=line_annotation(spec))
+    return geometry_checks(frames, times, division=spec["division"], annotate=line_annotation(spec))
 
 
 def line_coverage(rows):

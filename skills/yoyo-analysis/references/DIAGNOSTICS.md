@@ -31,7 +31,7 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 | 帧间 | `subframes.penetrations` | 映射球槽前每个区间、每指最深的样本。另看 `transitionReview` 定位搭脱 |
 | 实际绘制 | `ballSurface.penetrations`、`player[].penetrations` | 含球槽绕行，前者包括源帧和帧间样本，后者按 `--at` 指定时刻检查。`failedSeconds` 只反映球壳与轴承 |
 
-`cord`、`segment` 分别是从 0 开始的绳序和绳段起点下标。`bone` 给出被测指骨两端。`distanceMm` 是指骨轴到整段绳芯的最小距离，减去指半径和绳半径即为 `clearanceMm`。当前拇指半径 11 毫米，食指、中指、无名指各 9.5 毫米，小指 8 毫米，绳半径 0.55 毫米。负净距超过 `fingerTimeline.toleranceMm` 时报告穿透。重采样会改变绳段下标，比较两个版本时按绳序、指名、接触顺序和时间定位。
+`cord`、`segment` 分别是从 0 开始的绳序和绳段起点下标。`bone` 给出被测指骨两端。`distanceMm` 是指骨轴到整段绳芯的最小距离，减去指半径和绳半径即为 `clearanceMm`。半径从项目根目录的 `models/manifest.json` 读取。`geometry.fingerRadiiMm` 按拇指到小指排列，绳半径是 `cordDiameterMm` 的一半。负净距超过 `fingerTimeline.toleranceMm` 时报告穿透。重采样会改变绳段下标，比较两个版本时按绳序、指名、接触顺序和时间定位。
 
 出现异常先复核球心、指姿、接触前后帧和绳的绕行面。检查脱线后是否误留支点，重合股是否漏记一次经过，再核对弧长、松圈和卷绕量。重新求解后同时查原片回投。即使没有穿透，遮挡处的前后顺序仍需注明证据和不确定性。
 
@@ -56,7 +56,7 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 2. **从肩到指尖。** 对齐肩中心，查看正面肘腕和手掌，侧面查前臂穿躯干、球穿手。用 `rig.shinMm`、左右手的 `knuckleSpacingMm`、`fingerLengthErrorMm`、`tipStepMm` 检查骨长、指根和相对手腕的跳变。优先修正尺度、手侧、肘腕和掌向，再调指节。出画脚步采用站姿估计。
 3. **沿整绳追踪。** 对照 `fingerTimeline.digits` 和 `events`，逐次核实拾取、支撑、滑移、释放。查看 `sourceFrames` 中的 `fingers.contacts`。查两手不同出线口、三角短边、松圈弧顶、入槽股与球后股。交叉或近距本身不足以新增接触。跨过 180° 时检查绕轴是否突然换边。
 4. **检查穿插。** 按[手指与绳股](#手指与绳股)逐项检查，再核对绳臂净距、`ballSurface.failedSeconds`、球壳与轴承净距。负值提示穿插，轴承允许相切。`substeps=N` 每段取 N−1 个内点，无法排除采样之间的碰撞。若 `subframes.minArmClearanceMm` 为负，在一个 `--at` 后列出多个时刻，加密抽检可疑区间，在 `player[].armClearanceMm` 定位具体手臂和时间。
-5. **同时检查平滑和保真。** 用 `node yoyo.mjs quality before.json scratch/run-example/motion.json` 比较同片、同时间轴的两版。看每根 `ropes` 的 `turnsOver140`、`secondDifferenceMm` 和接触稳定时的 `stableSecondDifferenceMm`。二阶差分按三帧共同放出的弧长采样，也受真实加速影响。保留有证据的翻绳与接触，优先调整自由绳段。分别核对 `subframes.maxLengthErrorMm` 与 `ballSurface.maxAbsDrawnLengthDeltaMm`、`worstDeltaAt`，后者包含绘制时绕开球壳产生的额外路径。
+5. **同时检查平滑和保真。** 用 `node yoyo.mjs quality scratch/run-example/free.json scratch/run-example/pickup.json` 比较同片、同时间轴的两份动作 JSON。看每根 `ropes` 的 `turnsOver140`、`secondDifferenceMm` 和接触稳定时的 `stableSecondDifferenceMm`。二阶差分按三帧共同放出的弧长采样，也受真实加速影响。保留有证据的翻绳与接触，优先调整自由绳段。分别核对 `subframes.maxLengthErrorMm` 与 `ballSurface.maxAbsDrawnLengthDeltaMm`、`worstDeltaAt`，后者包含绘制时绕开球壳产生的额外路径。
 6. **有标线才验收线位。** 确认 `axle.mismatchedFrames` 为空。记录双向覆盖 `checked/frames`，看 `failed`、每条标线到回投的偏差 `edges`、遮挡外多余线段的偏差 `extra` 和 `player[].passed`。`null` 表示未判定。`reviewQueue` 的弱对比只用于排序。命令成功退出仍可能有超限和穿插。投影误差只度量对标注的拟合。
 
 
@@ -64,16 +64,19 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 ## 比较两版原片验收报告
 
-先用同一原片、组别和时间轴对两份动作运行 review，核对支点时使用各自假设，建议使用相同的 `--substeps`。用 `node yoyo.mjs scratch` 创建输出目录，将示例目录替换为实际路径。省略 `-o` 可在终端直接看对照结果。
+compare-reviews 的两个输入都必须是 `review --report` 写出的完整报告。直接传入动作 JSON、diagnose 几何报告或对照视频会失败。两份动作须对应同一原片、组别和时间轴。核对支点时用各自的假设，建议两版使用相同的 --substeps。
+
+以下接续[双假设试算](CANDIDATES.md#同一份观测两种解释)。用 free.json 和 pickup.json 分别生成报告。如果两份报告已生成，直接执行最后一条命令，避免覆盖输出。
 
 ```text
-node yoyo.mjs compare-reviews scratch/run-example/before.json scratch/run-example/after.json -o scratch/run-example/changes.json
-node yoyo.mjs compare-reviews scratch/run-example/before.json scratch/run-example/after.json --frames 75:80
+node yoyo.mjs review practice.mp4 scratch/run-example/free.json --calibration scratch/run-example/project --hypothesis free --substeps 8 --report scratch/run-example/free-review.json
+node yoyo.mjs review practice.mp4 scratch/run-example/pickup.json --calibration scratch/run-example/project --hypothesis pickup --substeps 8 --report scratch/run-example/pickup-review.json
+node yoyo.mjs compare-reviews scratch/run-example/free-review.json scratch/run-example/pickup-review.json --frames 0:2 -o scratch/run-example/changes.json
 ```
 
-指定 `--frames` 时，lines 和 edgeWindow 只取区间内样本，其余几何和覆盖仍为全片。`edgeWindow.meanWorstEdgePx` 对每个可测帧取所有标线的最大正向误差，再按帧平均。包含无法唯一匹配直股的短线、松圈和局部可见线，排除指定股与实际路线不符的帧。`largestIncreases` 列出误差上升最多的十条标线。直股统计稳定时也应查这里是否漏了长股。重看原片与邻近独立曝光，保留无法确认的部分。
+按实际争议区间替换帧号，省略 `--frames` 比较全片，省略 `-o` 在终端查看结果。指定 `--frames` 时，lines 和 edgeWindow 只取区间内样本，其余几何和覆盖仍为全片。`edgeWindow.meanWorstEdgePx` 对每个可测帧取所有标线的最大正向误差，再按帧平均。包含无法唯一匹配直股的短线、松圈和局部可见线，按相同股归属比较时排除指定股与实际路线不符的帧。`largestIncreases` 列出误差上升最多的十条标线。直股统计稳定时也应查这里是否漏了长股。重看原片与邻近独立曝光，保留无法确认的部分。
 
 - `before` 和 `after` 包含覆盖率、失败帧、支点不一致数量和前十帧、三层穿指及净距、材料余量。先查 `sameSubsteps`，采样密度不同会改变检出的穿插数。支点审计分别相对于各自的参考标定。
 - `hypothesis` 是复核所选解释，`sourceSha256.observations` 绑定原始观测表字节。若 `projectionSha256` 一致但指定股归属有变，`lines.status` 为 `assignmentsDiffer`，`edgeWindow.target` 为 `wholePath`，只比较到整绳的距离。使用相同的参考假设重新复核可比较相同归属下的误差。
-- `videoSha256` 绑定原片。`observationsSha256` 绑定标线、状态、遮挡、容差、指定股序及对应支点顺序、球心 XY 与投影尺度，忽略拟合用途、权重和说明。若 `lines.status` 是 `observationsDiffer`，请用同一份参考标定复核两版动作，不比较这两份报告的拟合误差。
+- `videoSha256` 绑定原片。报告内的 `observationsSha256` 绑定标线、状态、遮挡、容差、指定股序及对应支点顺序、球心 XY 与投影尺度，忽略拟合用途、权重和说明。填写 hypotheses.json 时请使用观测表的 baseSha256，勿复制报告的同名字段。若 `lines.status` 是 `observationsDiffer`，请用同一份参考标定复核两版动作，不比较这两份报告的拟合误差。
 - `lines.matched` 只统计同帧、同标线、同股的共同样本。优先使用[指定股](EVIDENCE.md)的源帧误差，其他只取两版均唯一匹配且两端引用相同的直股。没有共同样本时为 `noCommonSpans`。中位数和 P95 的 `delta` 均为后版减前版。`worse` 按误差增幅列出增大至少 2 px 的前十项，此值用于排序复核，不改变验收容差。结合覆盖率查看，避免忽略失去匹配的股。参与求解的线只能衡量拟合，不是独立真值。

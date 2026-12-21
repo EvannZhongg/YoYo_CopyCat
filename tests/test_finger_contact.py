@@ -80,7 +80,7 @@ class FingerContact(unittest.TestCase):
         for a,b in zip(before,frames,strict=True):
             self.assertEqual(a["R"][:11],b["R"][:11])
             self.assertFalse(finger_report(b)["penetrations"])
-        self.assertFalse(audit(frames)["otherStrandReview"])
+        self.assertFalse(audit(frames,"1A")["otherStrandReview"])
 
     def test_free_digit_keyframes_keep_the_wrist_and_rigid_links(self):
         frames = [frame(i*.1,["R10","Y0"]) for i in range(3)]
@@ -178,21 +178,21 @@ class FingerContact(unittest.TestCase):
 
     def test_rendered_paths_check_the_final_exposure_even_when_the_shell_clears(self):
         frames = [dict(frame(t,["R10","Y0"]),axes=[[0,0,1]]) for t in (0.,.1)]
-        result = audit_ball(frames,2)
+        result = audit_ball(frames,"1A",2)
         self.assertFalse(result["failedSeconds"])
         last = result["penetrations"][-1]
         self.assertEqual((last["between"],last["digit"]),([1,1],"LIndex"))
-        row, = player_checks(frames,[.1])
+        row, = player_checks(frames,[.1],division="1A")
         hit, = row["penetrations"]
         self.assertEqual(hit["clearanceMm"],-10.05)
         self.assertEqual(hit["clearanceMm"],last["clearanceMm"])
 
     def test_hidden_catch_is_reported_as_unmeasurable(self):
         frames = [dict(frame(t,["R10","Y0"]),axes=[[0,0,1]],balls=[[.003,0.,0.]]) for t in (0.,.1)]
-        result = audit_ball(frames,2)
+        result = audit_ball(frames,"1A",2)
         self.assertEqual(result["missingSurfaceSeconds"],[0.,.05,.1])
         self.assertIsNone(result["minShellClearanceMm"])
-        row, = player_checks(frames,[.05])
+        row, = player_checks(frames,[.05],division="1A")
         self.assertIsNone(row["bearingClearanceMm"])
         self.assertIsNone(row["surfaceHeadClearanceMm"])
         json.dumps(result,allow_nan=False)
@@ -200,7 +200,7 @@ class FingerContact(unittest.TestCase):
     def test_player_remeshing_and_unnamed_return_to_pin(self):
         a = frame(0,["R10",[.12,0.,0.],front(),"Y0"])
         b = frame(.1,["R10",[.04,0.,0.],[.14,0.,0.],front(),"Y0"])
-        result = audit([a,b])
+        result = audit([a,b],"1A")
         self.assertFalse(result["otherStrandReview"])
         self.assertFalse(result["transitionReview"])
         path = ["R10",front(),[.2,0.,.1],[.2,0.,0.],"Y0"]
@@ -216,8 +216,8 @@ class FingerContact(unittest.TestCase):
         # the digit even though both source frames are clear.
         xyz = np.array([[0.,0.,0.],[.2,0.,0.],[.3,0.,0.]])
         with patch("copycat.physics.fingers.intervals",return_value=[(0,[xyz])]):
-            result = audit([a,b],steps=2)
-            retained = audit([a,frame(.1,["R10",front(),"Y0"])],steps=2)
+            result = audit([a,b],"1A",steps=2)
+            retained = audit([a,frame(.1,["R10",front(),"Y0"])],"1A",steps=2)
         self.assertEqual(retained["otherStrandReview"],retained["penetrations"])
         self.assertFalse(retained["transitionReview"])
         self.assertFalse(result["otherStrandReview"])

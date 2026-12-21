@@ -231,7 +231,7 @@ function figure(scene) {
   }}
 }
 
-function yoyo(spec,profile,index) {
+function yoyo(spec,index) {
   const obj=new T.Group()
   const r=spec.diameter/2000, w=spec.width/2000, gap=spec.gap/2000
   const color=index?material(0x7439dd,.42):blue
@@ -240,8 +240,7 @@ function yoyo(spec,profile,index) {
   for(const side of [-1,1]){
     const half=new T.Group()
     obj.add(half);half.rotation.z=side<0?Math.PI:0
-    const mid=profile==='loop'?.94:profile==='wide'?.52:.66
-    const wall=turn([[.003,gap],[r*throatRatio,gap],[r*mid,w*.32],[r*.91,w*.55],
+    const wall=turn([[.003,gap],[r*throatRatio,gap],[r*spec.wallMidRatio,w*.32],[r*.91,w*.55],
       [r*.99,w*.7],[r,w*.89],[r*.96,w],[r*.81,w],[r*.76,w*.94],[r*.73,w*.73],
       [r*.55,w*.55],[r*.32,w*.43],[r*.22,w*.78],[.003,w*.78],[.003,gap]])
     mesh(half,wall,color)
@@ -340,7 +339,7 @@ export function studio(container,models){
   weight.visible=false
   const pool={}
   for(const profile in models.profiles)
-    pool[profile]=[0,1].map(i=>yoyo(models.profiles[profile],profile,i))
+    pool[profile]=[0,1].map(i=>yoyo(models.profiles[profile],i))
   const settings={rig:true,trail:true,cord:true,grid:true}
   const controls=new OrbitControls(camera,renderer.domElement)
   controls.minDistance=.15;controls.maxDistance=6
@@ -433,7 +432,7 @@ export function studio(container,models){
     for(const k of ['body','L','R','balls','axes']){
       if(a[k])f[k]=a[k].map((p,i)=>blend(p,b[k]?.[i]))
     }
-    f.strings=a.strings.map((_,j)=>sampleCord(a,b,j,x).map(vec))
+    f.strings=a.strings.map((_,j)=>sampleCord(models.profiles[division.profile],a,b,j,x).map(vec))
     return [f,lo]
   }
   function show(t){

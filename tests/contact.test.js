@@ -1,6 +1,10 @@
+import manifest from '../models/manifest.json' with {type:'json'}
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {position,sampleCord} from '../web/cord.js'
+import {position,sampleCord as sample} from '../web/cord.js'
+
+const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['1A'].profile])
+const sampleWeightCord=sample.bind(null,manifest.profiles[manifest.divisions['5A'].profile])
 
 const distance=(a,b)=>Math.hypot(...a.map((v,k)=>v-b[k]))
 const length=path=>path.slice(1).reduce((l,p,i)=>l+distance(p,path[i]),0)
@@ -106,10 +110,10 @@ test('a rolling 5A strand slides across a knuckle without cutting the finger',()
     const a=frame(0,6),b=frame(Math.PI/2,7)
     if(adaptive)a.unresolved=b.unresolved=[.01]
     const original=structuredClone([a,b])
-    assert.deepEqual(sampleCord(a,b,0,0),raw(a))
-    assert.deepEqual(sampleCord(a,b,0,1),raw(b))
+    assert.deepEqual(sampleWeightCord(a,b,0,0),raw(a))
+    assert.deepEqual(sampleWeightCord(a,b,0,1),raw(b))
     for(let i=1;i<32;i++){
-      const u=i/32,curve=sampleCord(a,b,0,u)
+      const u=i/32,curve=sampleWeightCord(a,b,0,u)
       const expected=[.0102*Math.cos(u*Math.PI/2),.0102*Math.sin(u*Math.PI/2),.04*u]
       assert.ok(curve.some(p=>distance(p,expected)<1e-9))
       assert.ok(radialGap(curve)>=.010049)
@@ -143,7 +147,7 @@ test('releasing one of two visits retains the other station across a remesh',()=
     strings:[['CW',early,[.035,0,.02],retained,'Y0']]}
   const b={...a,t:1,strings:[['CW',retained,[.03,0,.06],[.06,0,.06],[.13,0,.06],'Y0']]}
   for(const u of [.25,.5,.75]){
-    const curve=sampleCord(a,b,0,u)
+    const curve=sampleWeightCord(a,b,0,u)
     assert.ok(curve.some(p=>distance(p,retained.point)<1e-10))
     assert.ok(radialGap(curve)>=.010049)
   }

@@ -133,7 +133,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
     raise BodyProjectionError(f'{frame["t"]:.3f} 秒头部、手臂避让与绳长约束未收敛，请复核绳路')
 
 
-def swept_contacts(frames,active,steps=12):
+def swept_contacts(frames,active,division,steps=12):
     """Return each affected interval's worst hit in normalized material coordinates."""
     worst = {}
     for start in range(0,len(active),64):
@@ -141,7 +141,7 @@ def swept_contacts(frames,active,steps=12):
         block = [frames[j] for i in ids for j in (i,i+1)]
         queries = [(2*k,2*k+1,frames[i]["t"]*(1-h/steps)+frames[i+1]["t"]*(h/steps))
                    for k,i in enumerate(ids) for h in range(1,steps)]
-        for (k,_,_),result in zip(queries,sample(block,queries),strict=True):
+        for (k,_,_),result in zip(queries,sample(block,queries,division=division),strict=True):
             i = ids[k//2]
             u = result["u"]
             body = (1-u)*np.asarray(frames[i]["body"])+u*np.asarray(frames[i+1]["body"])
@@ -185,7 +185,7 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None):
     # sides of the same fold. Recheck only intervals changed by a push.
     max_passes = 20
     for iteration in range(max_passes+1):
-        hits = swept_contacts(frames,active)
+        hits = swept_contacts(frames,active,spec["division"])
         if not hits:
             return
         if iteration==max_passes:

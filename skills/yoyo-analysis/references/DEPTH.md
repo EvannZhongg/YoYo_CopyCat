@@ -28,7 +28,7 @@
 按[标定流程](CALIBRATION.md)先检查字段和区间，再用原片试算。求解将相对深度与避让、绳长可达范围共同处理，并在手部精调后逐帧复核。冲突时按报错帧检查握点、遮挡顺序、初始深度和可用绳长。
 
 ```text
-node yoyo.mjs inspect scratch/run-example/candidate.json --frames 12:16 --fields balls,L,R
+node yoyo.mjs inspect scratch/run-example/motion.json --frames 12:16 --fields balls,L,R
 ```
 
 带配重时把 `weight` 加入字段列表。报告中分开说明前后关系的原片依据和求解所得的具体深度。

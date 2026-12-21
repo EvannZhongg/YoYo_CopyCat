@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import onnxruntime as ort
-from copycat.motion import CATALOG, DIVISIONS, RIG, Motion, weights
+from copycat.motion import CATALOG, DIVISIONS, RIG, Motion, ball_profile, weights
 from copycat.physics.axle import fixed_axes
 
 BATCH = 8
@@ -402,8 +402,7 @@ class PixelTracks:
 
 def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, save_frame=None):
     """Share the decoder and pre-lift tracks between analysis and candidate export."""
-    spec = DIVISIONS[division]
-    diameter = CATALOG["profiles"][spec["profile"]]["diameter"]/1000
+    diameter = ball_profile(division)["diameter"]/1000
     points,scores,times,records,spans = [],[],[],[],[]
     unique,source_frame = [],[]
     prev = crop = None

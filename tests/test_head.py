@@ -62,7 +62,7 @@ class HeadContact(unittest.TestCase):
         # Both the axle strand and the span between the hands cross the
         # face in projection. Inspect the actual bearing-adjusted player.
         times = [ms/1000 for ms in range(4400,4867)]
-        rows = player_checks(frames,times)
+        rows = player_checks(frames,times,division=clip.division)
         self.assertEqual(rows[100]["between"],[135,135])
         for row in rows:
             self.assertGreater(row["cordHeadClearanceMm"],0,row)

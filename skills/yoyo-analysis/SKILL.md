@@ -62,12 +62,12 @@ node yoyo.mjs analyze practice.mp4 -d 1A -o scratch/run-example/motion.json
 
 从绳头逐股追到末端。1A 只有开头的 R10 或 L10 是系绳端，5A 从 CW 起绳。其余手指接触都要绕指面，包括同一根系绳指上的回股。先跟踪绳在遮挡两侧的出线口和转折，再判断哪一指托起了哪一股。只有投影交叉时保留自由绳段。
 
-在假设的 visits、pickup、slide 或 `routes[].nodes` 中为每次搭线写 [support](references/CALIBRATION.md#指面标注)，用 `joint` 与 `along` 定位，`side` 指定绳经过的指面，`evidence` 写可见依据。看不清绕行侧用 `auto`，看不清是否搭线则分别试算并注明疑点。脱绳后移除该支点。由求解器生成接触坐标和绕行弧，勿把关节中心直接填进动作文件。
+在 timeline 的 visits、pickup 或 slide 的 `ref` 中为每次搭线写 [support](references/CALIBRATION.md#指面标注)，用 `joint` 与 `along` 定位，`side` 指定绳经过的指面，`evidence` 写可见依据。看不清绕行侧用 `auto`，看不清是否搭线则分别试算并注明疑点。脱绳后移除该支点。由求解器生成接触坐标和绕行弧，勿把关节中心直接填进动作文件。
 
 ## 先判断直股，再分配绳长
 
 1. 先核对球、手和配重的位置与置信度。高速段回看前后独立曝光，遮挡估计写 0。保持原片坐标，避免用绳长补偿错跟。
-2. 在 `observations.lines` 分开画各条可见绳芯。按从绳头到球轴的顺序数股。清楚的直股可用 [straightSpans](references/CALIBRATION.md) 指定。真实翻圈保留弧顶和两侧导向点，重合股保持各自的经过顺序。局部可见标为 partial。
+2. 在 `observations[].lines` 分开画各条可见绳芯。沿材料顺序识别相邻支点。清楚的直股可用 [straightSpans](references/CALIBRATION.md#直股和配对) 指定。真实翻圈保留弧顶和两侧导向点，重合股保持各自的经过顺序。局部可见标为 partial。
 3. 1A、3A、5A 默认按画面求解，标定可指定模式。已知总长时用 `--cord-length 0.95`，3A 可按右、左给两个值。用 `summarize` 查看 `cordLengthsM`、`maxUnresolvedM`，再用 `inspect --fields balls,strings,wound,unresolved` 定位余量大的帧。逐股复核漏边、摄像尺度、支点和深度，不把未知余量填成卷绕量。
 4. 怀疑直线被拉弯时，保持原片、标定和整绳长度相同，分别加 `--length-mode adaptive` 与 `--length-mode fixed` 输出到不同文件。按[诊断说明](references/DIAGNOSTICS.md)比较同股线位、帧间、球槽和真实松圈。使用过的标线只能说明拟合程度。
 
@@ -82,7 +82,8 @@ node yoyo.mjs inspect scratch/run-example/motion.json --time 1.5:2.0 --fields L,
 
 范围包含两端，帧号从 0 开始。摘要的 `segments` 按接触顺序、指面标注和收放状态分段。看 `orderedRefs` 追踪每一股，查同序的 `supports` 确认各绳的指节、位置与绕行侧。`--geometry` 增加源帧检查。用 `inspect --fields fingers` 查看接触坐标、相对指骨的偏移和穿透明细，必要时加 `strings` 展开全部折点。
 
-标定修订先用 `node yoyo.mjs inspect-calibration scratch/run-example/project --frames 40:55` 读取局部状态并取得 baseSha256。优先用[分段标注](references/TIMELINE.md)表达动作，按支点顺序写 visits，再补 events 和 shape，局部修正用 setSupport、setShape 和 setTracks。原片补描单独对 observations.json 使用 setObservations。预览变更后另存，重算整段。只改文字用 updateStep 并核对 frames 保持不变。见[补丁说明](references/PATCHES.md)。
+- **修订标定**。按[时间线](references/TIMELINE.md)读取目标假设的局部窗口，预览补丁后另存工程。用新目录重新分析和复核。原片补描只改[观测表](references/CANDIDATES.md)，再核对引用和摘要。
+- **只改已有动作的步骤文字**。对 motion.json 使用 [updateStep](references/PATCHES.md)，校验并核对动作的 frames 保持不变。要让下次求解也采用新文案，另行修订假设中的步骤。
 
 ## 验收和交付
 

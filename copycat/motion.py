@@ -39,6 +39,10 @@ def weights():
 Division = Literal["1A", "2A", "3A", "4A", "5A"]
 
 
+def ball_profile(division: Division):
+    return CATALOG["profiles"][DIVISIONS[division]["profile"]]
+
+
 def resolve_node(body_left, body_right, balls, weight, key):
     """Resolve one protocol node for both model instances and solver arrays."""
     if isinstance(key, dict):

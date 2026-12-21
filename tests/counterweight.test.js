@@ -1,8 +1,11 @@
+import manifest from '../models/manifest.json' with {type:'json'}
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PerspectiveCamera,Raycaster,Vector3} from 'three'
 import {counterweight,poseCounterweight,freehandView} from '../web/scene.js'
-import {sampleCord} from '../web/cord.js'
+import {sampleCord as sample} from '../web/cord.js'
+
+const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['5A'].profile])
 
 test('5A bead has a 20 mm spherical shell and an open 2 mm cylindrical bore',()=>{
   const bead=counterweight()

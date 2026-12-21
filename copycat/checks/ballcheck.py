@@ -1,22 +1,19 @@
-"""Conservative clearance checks for the 1A and 5A butterfly in metres."""
+"""Conservative clearance checks for the current division’s rendered cord in metres."""
 import numpy as np
 
-from copycat.motion import BUTTERFLY, CORD_RADIUS, GEOMETRY
+from copycat.motion import CORD_RADIUS, GEOMETRY, ball_profile
 from copycat.physics.fingers import sampled_penetrations
 
-R = BUTTERFLY["diameter"]/2000
-W = BUTTERFLY["width"]/2000
-GAP = BUTTERFLY["gap"]/2000
 AXLE = GEOMETRY["axleRadiusMm"]/1000
-# Meridional profile from web/scene.js. Fill the outer cup up to the
-# outermost trim ring so the test also protects the rim and hub covers.
-WALL = np.array([[.003,GAP],[R*GEOMETRY["throatRatio"],GAP],[R*.66,W*.32],[R*.91,W*.55],
-                 [R*.99,W*.7],[R,W*.89],[R,W+.0011],[.003,W+.0011]])
 STEP = .0002
 
 
-def clearance(points,center,axis):
+def clearance(points,center,axis,profile):
     """Lower bounds on clearance for the full tube, including segment interiors."""
+    # Use the same inner wall as web/scene.js, filling the cup to its trim ring.
+    R, W, gap = (profile[key]/2000 for key in ("diameter","width","gap"))
+    wall = np.array([[.003,gap],[R*GEOMETRY["throatRatio"],gap],[R*profile["wallMidRatio"],W*.32],
+                     [R*.91,W*.55],[R*.99,W*.7],[R,W*.89],[R,W+.0011],[.003,W+.0011]])
     p = np.asarray(points)-center
     axis = np.asarray(axis)/np.linalg.norm(axis)
     v = np.diff(p,axis=0)
@@ -41,11 +38,11 @@ def clearance(points,center,axis):
     z = abs(q@axis)
     radius = np.sqrt(np.maximum(0,np.sum(q*q,axis=1)-z*z))
     xy = np.column_stack((radius,z))
-    edge = np.roll(WALL,-1,axis=0)-WALL
-    delta = xy[:,None]-WALL
+    edge = np.roll(wall,-1,axis=0)-wall
+    delta = xy[:,None]-wall
     t = np.clip(np.einsum('ijk,jk->ij',delta,edge)/np.sum(edge*edge,axis=1),0,1)
     gap = np.linalg.norm(delta-t[:,:,None]*edge,axis=2).min(1)
-    inner = np.interp(radius,WALL[:6,0],WALL[:6,1])
+    inner = np.interp(radius,wall[:6,0],wall[:6,1])
     inside = (radius>=.003)&(radius<=R)&(z>=inner)&(z<=W+.0011)
     shell = min(.002,np.where(inside,-gap,gap).min()-CORD_RADIUS-STEP/2)
     # Project analytically onto the bearing's radial plane for the
@@ -63,19 +60,20 @@ def clearance(points,center,axis):
     return float(shell),float(bearing)
 
 
-def inspect_surface(a,b,result):
+def inspect_surface(a,b,result,profile):
     if len(result["surface"])<2:
         # During a close catch, the entire path can be hidden inside the cup.
         return None,None
     u = result["u"]
     def blend(key):
         return (1-u)*np.array(a[key][0])+u*np.array(b[key][0])
-    return clearance(result["surface"],blend("balls"),blend("axes"))
+    return clearance(result["surface"],blend("balls"),blend("axes"),profile)
 
 
-def audit_ball(frames,steps=8):
+def audit_ball(frames,division,steps=8):
     """Check every recorded pose and the interior samples of each interval."""
     from copycat.playback import sample
+    profile = ball_profile(division)
     minimum = np.full(2,np.inf)
     failed,missing = [],[]
     deepest = {}
@@ -94,8 +92,8 @@ def audit_ball(frames,steps=8):
                    for a,b in [block[i:i+2]] for h in range(steps)]
         if first+span>=len(frames):
             queries.append((len(block)-1,len(block)-1,block[-1]["t"]))
-        for (i,j,t),result in zip(queries,sample(block,queries,surface=True),strict=True):
-            gaps = inspect_surface(block[i],block[j],result)
+        for (i,j,t),result in zip(queries,sample(block,queries,division=division,surface=True),strict=True):
+            gaps = inspect_surface(block[i],block[j],result,profile)
             # The bearing and rim can change a span beside the hand. Check the
             # exact path drawn by the viewer too, including source timestamps.
             u = result["u"]

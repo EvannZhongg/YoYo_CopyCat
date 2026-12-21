@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import manifest from '../models/manifest.json' with {type:'json'}
-import {position,sampleCord} from '../web/cord.js'
+import {position,sampleCord as sample} from '../web/cord.js'
 import {axleRadius,bearingAngles,bearingAt,cordRadius,surfaceCord} from '../web/groove.js'
+
+const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['1A'].profile])
 
 const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]))
 const length=path=>path.slice(1).reduce((s,p,i)=>s+distance(p,path[i]),0)
@@ -43,7 +45,7 @@ test('2.31 s and its neighbouring samples keep a visible, rounded return to the 
     assert.ok(distance(path[1],ball)<1e-12 && distance(path.at(-1),ball)<1e-12)
     assert.ok(path.slice(1).every(p=>Math.abs(p[2]-ball[2])<1e-12))
     assert.ok(Math.abs(length(path)-((1-u)*length(raw(a))+u*length(raw(b))))<1e-6)
-    const drawn=surfaceCord(path,ball,a.axes[0],manifest.profiles.butterfly,bearingAt(turns,0,u))
+    const drawn=surfaceCord(path,ball,a.axes[0],manifest.profiles[manifest.divisions['1A'].profile],bearingAt(turns,0,u))
     const local=drawn.map(p=>p.map((x,i)=>x-ball[i]))
     assert.ok(Math.abs(radius(local.at(-1))-axleRadius-cordRadius)<1e-9)
     const mount=local.findIndex(p=>radius(p)<.005)

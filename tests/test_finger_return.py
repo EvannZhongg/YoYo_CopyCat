@@ -7,7 +7,7 @@ from copycat.physics.cord import anchor, arc, fit_return
 from copycat.analysis.calibration_spec import RopePlan
 from copycat.physics.fingers import DISPLAY, closest_pairs, sampled_penetrations
 from copycat.physics.surface import project
-from copycat.motion import CORD_RADIUS
+from copycat.motion import CORD_RADIUS, ball_profile
 from copycat.playback import sample
 
 
@@ -42,7 +42,7 @@ class FingerReturn(unittest.TestCase):
             self.assertAlmostEqual(arc(xyz)[-1], budget, delta=1e-6)
         a, b = self.frames
         times = [2.31, *np.linspace(a["t"], b["t"], 33)]
-        for result in sample(self.frames, [(0, 1, t) for t in times], surface=True):
+        for result in sample(self.frames, [(0, 1, t) for t in times], division="1A", surface=True):
             u = result["u"]
             def blend(key):
                 return (1-u)*anchor(a, key)+u*anchor(b, key)
@@ -57,7 +57,7 @@ class FingerReturn(unittest.TestCase):
             second = path[j+1:near[near > j][0]+1]
             p, q = closest_pairs(first[:-1], first[1:], second[:-1], second[1:])
             self.assertGreater(np.linalg.norm(p-q, axis=1).min(), 2*CORD_RADIUS)
-            shell, bearing = inspect_surface(a, b, result)
+            shell, bearing = inspect_surface(a, b, result, ball_profile("1A"))
             self.assertGreaterEqual(shell, 0.)
             self.assertAlmostEqual(bearing, 0., delta=1e-8)
 

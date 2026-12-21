@@ -1,8 +1,6 @@
 // Metres. Inflate the displayed phalanges by the cord radius.
 import manifest from '../models/manifest.json' with {type:'json'}
 const radii=manifest.geometry.fingerRadiiMm.map(mm=>(mm+manifest.cordDiameterMm/2)/1000)
-const throat=manifest.profiles.butterfly.diameter*manifest.geometry.throatRatio/2000
-  +manifest.geometry.grooveMarginMm/1000
 const headGuard=manifest.rig.headRadius+manifest.cordDiameterMm/2000+.001
 const headCenter=body=>lerp(body[3],body[4],.5)
 const lerp=(a,b,t)=>a.map((v,i)=>v+t*(b[i]-v))
@@ -137,7 +135,7 @@ function contacts(path,digits,pad=0){
 
 // Reserve the ball's entry guides and the existing gap outside the tapered
 // arm capsules. Each endpoint may move by at most the whole edge's margin.
-function limits(path,pins,from,to,x,walls,reach){
+function limits(path,pins,from,to,x,walls,reach,throat){
   const cap=reach*clamp(Math.min(x,1-x)*16)
   const balls=(from.balls??[]).map((p,i)=>lerp(p,to.balls[i],x))
   // Keep the bearing and throat fixed. Outside the throat the subsequent
@@ -428,9 +426,9 @@ function subdivide(path,pins,hits,digits){
   return {path,pins,hits}
 }
 
-function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach){
+function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat){
   const walls=path.map(()=>[])
-  const free=limits(path,pins,from,to,x,walls,reach)
+  const free=limits(path,pins,from,to,x,walls,reach,throat)
   const p=path.map(v=>v.slice())
   function move(i,d,amount){
     if(!free[i])return
@@ -499,11 +497,11 @@ function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach){
 
 // Resolve a unilateral contact without changing a source frame. All
 // constraints are reconstructed for this time, independent of play order.
-export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact){
+export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat){
   const collisions=contacts(curve,digits)
   const excess=p=>exact?Math.abs(length(p)-limit):Math.max(0,length(p)-limit)
   if(!collisions.length && excess(curve)<1e-7)return curve
-  const solve=(c,h,reach)=>solveDigits(c,anchors,from,to,digits,x,limit,exact,excess,h,reach)
+  const solve=(c,h,reach)=>solveDigits(c,anchors,from,to,digits,x,limit,exact,excess,h,reach,throat)
   let best=solve(curve,collisions,.022)
   let hits=contacts(best,digits)
   if(!hits.length)return best
@@ -523,7 +521,7 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact){
   const {j,t,normal}=collisions[0],center=lerp(curve[j],curve[j+1],t)
   const dot=n=>n[0]*normal[0]+n[1]*normal[1]+n[2]*normal[2]
   for(const n of [...exits].sort((a,b)=>dot(b)-dot(a))){
-    const {p,move}=lengthConstraint(curve,anchors,from,to,x,limit,exact,excess,.022)
+    const {p,move}=lengthConstraint(curve,anchors,from,to,x,limit,exact,excess,.022,throat)
     for(let i=1;i<p.length-1;i++){
       const w=Math.exp(-((distance(p[i],center)/.043)**2))
       move(i,n,.022*w)
@@ -536,9 +534,9 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact){
 
 const score=rows=>rows.reduce((s,h)=>s+h.depth**2,0)
 
-function solveDigits(curve,anchors,from,to,digits,x,limit,exact,excess,collisions,reach){
+function solveDigits(curve,anchors,from,to,digits,x,limit,exact,excess,collisions,reach,throat){
   const {path,pins,hits}=subdivide(curve,anchors,collisions,digits)
-  const {free,p,move,restore}=lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach)
+  const {free,p,move,restore}=lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat)
   let active=hits,best=path,cost=score(active)
   if(excess(path)>1e-7 && restore()){
     best=p.map(v=>v.slice())

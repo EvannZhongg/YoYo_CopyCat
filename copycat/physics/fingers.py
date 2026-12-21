@@ -477,7 +477,7 @@ def articulate(frames, division):
     guard = ball_radius(division)+.013+.004
     rest = np.array([[f["L"][1:],f["R"][1:]] for f in frames]).reshape(len(frames),10,4,3)
     neighbors = [[] for _ in frames]
-    for i,paths in intervals(frames):
+    for i,paths in intervals(frames,division):
         bound = contacts(frames[i]["strings"][0]) | contacts(frames[i+1]["strings"][0])
         neighbors[i].append((i+1,bound,paths))
         neighbors[i+1].append((i,bound,paths[::-1]))
@@ -510,10 +510,10 @@ def articulate(frames, division):
 
     refine_display(frames,neighbors,guard)
     refine_supports(frames,neighbors,guard)
-    refine_fast_passes(frames,guard)
+    refine_fast_passes(frames,guard,division)
 
 
-def refine_fast_passes(frames,guard):
+def refine_fast_passes(frames,guard,division):
     """Recheck interpolated free digits at four times the normal density.
 
     Only revisit the ends of a close pass. Keep the current pose in the
@@ -521,7 +521,7 @@ def refine_fast_passes(frames,guard):
     """
     neighbors = [[] for _ in frames]
     affected = set()
-    for i,paths in intervals(frames,32):
+    for i,paths in intervals(frames,division,32):
         bound = contacts(frames[i]["strings"][0]) | contacts(frames[i+1]["strings"][0])
         near = set(np.flatnonzero(swept_gaps(frames[i],frames[i+1],paths)<RADIUS))-bound
         for k in near:
@@ -716,13 +716,13 @@ def refine_supports(frames,neighbors,guard):
         targets.reverse()
 
 
-def audit(frames,steps=8):
+def audit(frames,division,steps=8):
     """Sample the single-cord player. Separate handoffs from other near passes."""
     from copycat.physics.armcord import body_gaps
     arm_min = head_min = np.inf
     count,exceptions,drift = 0,[],0.
     other,transitions,collisions = [],[],[]
-    for i,paths in intervals(frames,steps):
+    for i,paths in intervals(frames,division,steps):
         a,b = frames[i:i+2]
         bound,changed,rows = interval_contacts(a,b,paths)
         attached = {NAMES[k] for k in bound}

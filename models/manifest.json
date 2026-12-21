@@ -15,9 +15,9 @@
     "headRadius":0.121,
     "fingers":[[0.039,0.031,0.026],[0.041,0.026,0.019],[0.045,0.029,0.021],[0.042,0.027,0.019],[0.033,0.021,0.017]]},
   "profiles": {
-    "butterfly":{"diameter":56,"width":44.4,"gap":4.7,"source":"https://yoyofactory.com/products/shutter-yoyo"},
-    "loop":{"diameter":58.79,"width":33.9,"gap":1.95,"source":"https://yoyofactory.com/en-ca/products/loop-720-yoyo"},
-    "wide":{"diameter":77.09,"width":59.05,"gap":2.5,"source":"https://yoyofactory.com/products/flight-yoyo"}
+    "butterfly":{"diameter":56,"width":44.4,"gap":4.7,"wallMidRatio":0.66,"source":"https://yoyofactory.com/products/shutter-yoyo"},
+    "loop":{"diameter":58.79,"width":33.9,"gap":1.95,"wallMidRatio":0.94,"source":"https://yoyofactory.com/en-ca/products/loop-720-yoyo"},
+    "wide":{"diameter":77.09,"width":59.05,"gap":2.5,"wallMidRatio":0.52,"source":"https://yoyofactory.com/products/flight-yoyo"}
   },
   "divisions":{
     "1A":{"label":"单手线上","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibration":true,"surfacePlayback":true},

@@ -355,7 +355,7 @@ function correspond(a,b,adaptive) {
   return [left,right]
 }
 
-export function sampleCord(from,to,index,x) {
+export function sampleCord(profile,from,to,index,x) {
   const {points:p,keys,length:before}=sourceCord(from,index)
   if(x<=0)return p.slice()
   const {points:q,keys:nextKeys,length:after}=sourceCord(to,index)
@@ -397,6 +397,7 @@ export function sampleCord(from,to,index,x) {
   const curve=adaptive||!constrained ? path : conserveNetwork(path,pins,deployed)
   const limit=adaptive ? deployed+(1-x)*from.unresolved[index]+x*to.unresolved[index]
     : constrained ? deployed : Infinity
-  return avoidDigits(curve,pins,from,to,digits,x,limit,constrained&&!adaptive)
+  const throat=profile.diameter*manifest.geometry.throatRatio/2000+manifest.geometry.grooveMarginMm/1000
+  return avoidDigits(curve,pins,from,to,digits,x,limit,constrained&&!adaptive,throat)
 }
 
