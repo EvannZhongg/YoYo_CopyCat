@@ -2,24 +2,24 @@
 
 先用 `& $py -X utf8 yoyo.py validate $motion` 检查待复核文件。按任务选择检查，输出使用新文件名。
 
-**仅凭动作 JSON 检查几何。** 第一个命令适用于全部组别，检查源帧、逐球位移、十指接触与绳臂间距。第二个命令用于 1A 快速交接或穿插复核，同时检查帧间与指定秒数。按任务选一条，替换示例时刻。
+**仅凭动作 JSON 检查几何。** 第一个命令适用于全部组别，检查源帧、逐球位移、十指接触与绳臂间距。第二个命令用于 1A、5A 快速交接或穿插复核，同时检查帧间与指定秒数。按任务选一条，替换示例时刻。
 
 ```powershell
 & $py -X utf8 "$skill\scripts\diagnose.py" $motion --report "$out\geometry.json"
 & $py -X utf8 "$skill\scripts\diagnose.py" $motion --substeps 32 --at 0.05 --report "$out\playback.json"
 ```
 
-**用原片验收 1A 线位。** 原片、标定、回放共用采样时间轴。高帧率原片自动按分析步长抽帧。标定由原片摘要匹配，试算时在下方命令中明确传入同一份候选标定。插帧或修改时间轴后使用纯几何检查。
+**用原片验收 1A、5A 线位。** 原片、标定、回放共用采样时间轴。高帧率原片自动按分析步长抽帧。标定由原片摘要匹配，试算时在下方命令中明确传入同一份候选标定。插帧或修改时间轴后使用纯几何检查。
 
 ```powershell
 & $py -X utf8 review.py $video $motion --calibration "$out\calibration.json" --substeps 32 --report "$out\review.json" -o "$out\projection.mp4"
 ```
 
-使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，三栏依次为原片、观测和回投。两种工具在 1A 下均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
+使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，三栏依次为原片、观测和回投。两种工具在 1A、5A 下均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
 
 ### 按顺序定位问题
 
-1. **先对时间和球心。** 在几何检查结果中看 `ballTracks` 的 `between`、`maxStepMm`、`zeroConfidenceFrames`，核对首尾、出入画、重复帧和高速段。高评分也可能错跟。回投按球心对齐，线位吻合仍需单独核对球心。
+1. **先对时间和球心。** 在几何检查结果中看 `ballTracks` 的 `between`、`maxStepMm`、`zeroConfidenceFrames`，核对首尾、出入画、重复帧和高速段。5A 另看 `weightTrack`，其中 `head`、`ball` 给出相邻帧线性扫掠的配重到头部、球体包围球净距。负值需要复核，`reviewIntervals` 存起帧号。高评分也可能错跟。回投按球心对齐，线位吻合仍需单独核对球心。
 2. **从肩到指尖。** 对齐肩中心，查看正面肘腕和手掌，侧面查前臂穿躯干、球穿手。用 `rig.shinMm`、左右手的 `knuckleSpacingMm`、`fingerLengthErrorMm`、`tipStepMm` 检查骨长、指根和相对手腕的跳变。优先修正尺度、手侧、肘腕和掌向，再调指节。出画脚步采用站姿估计。
 3. **沿整绳追踪。** 对照 `fingerTimeline.digits` 和 `events`，逐次核实拾取、支撑、滑移、释放。查看 `sourceFrames` 中的 `fingers.contacts`。查两手不同出线口、三角短边、松圈弧顶、入槽股与球后股。交叉或近距本身不足以新增接触。跨过 180° 时检查绕轴是否突然换边。
 4. **检查穿插。** `fingerReview` 为未挂指，`otherStrandReview` 为挂指靠近其他绳段。8 毫米是指骨与绳中心线的复核阈值。另查 `subframes` 同名项和 `transitionReview`。源帧与帧间分开计数。检查绳臂净距、`ballSurface.failedSeconds`、球壳与轴承净距。负值提示穿插，轴承允许相切。`substeps=N` 每段取 N−1 个内点，无法排除采样之间的碰撞。若 `subframes.minArmClearanceMm` 为负，在一个 `--at` 后列出多个时刻，加密抽检可疑区间，在 `player[].armClearanceMm` 定位具体手臂和时间。

@@ -17,7 +17,7 @@ class RedRecording(unittest.TestCase):
         video = ROOT/"video_test"/"0eb6db2d04c503ee2de0a668c50bf137.mp4"
         if not video.is_file():
             self.skipTest("Red-ball take absent")
-        spec = calibration.lookup(video,"1A","R")
+        spec = calibration.lookup(video,"1A")
         if not spec:
             self.skipTest("Recording changed or calibration absent")
         with patch.object(calibration,"reconstructed",wraps=calibration.reconstructed) as solve:

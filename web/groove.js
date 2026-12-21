@@ -31,6 +31,10 @@ export function bearingAngles(frames){
     const b=sub(position(f,route[j+1]),f.balls[0])
     const angle=Math.atan2(dot(n,cross(a,b)),dot(a,b)-dot(a,n)*dot(b,n))
     prior=unwrap(angle,prior)
+    // A flying counterweight can orbit the axle without storing line on
+    // the bearing. Keep the signed side across the ±π cut, but do not
+    // accumulate complete revolutions for a single freehand mount.
+    if(route[0]==='CW' && Math.abs(prior)>=tau)prior=angle
     return prior
   })
 }
@@ -41,7 +45,7 @@ export function bearingAt(angles,i,u){
   return a==null || b==null ? a : a+(b-a)*u
 }
 
-// Conservative meridian for the 1A butterfly. The straight cone lies
+// Conservative meridian for the 1A and 5A butterfly. The straight cone lies
 // inside the open gap, with margins for cord thickness and chord error.
 export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
   const source=path

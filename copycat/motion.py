@@ -80,6 +80,7 @@ class FrameData(Record):
     balls: list[Point] = Field(min_length=1, max_length=2)
     strings: list[Cord] = Field(min_length=1, max_length=2)
     weight: Point | None = None
+    weightConfidence: Score | None = None
     confidence: list[Score] | None = None
     phase: list[Literal["normal","throw","return"]] | None = Field(None, description="按绳序，省略沿用上一帧，首次声明前视作 normal")
     wound: list[Annotated[float, Field(ge=0,le=5)]] | None = Field(None, description="轴上卷绕米数。如使用，首帧必填，省略沿用上一帧")
@@ -131,7 +132,7 @@ class Motion(MotionHeader):
                 raise ValueError(f"第 {j} 帧卷绕量需要整段提供或整段省略")
             if len(f.balls) != count or len(f.strings) != count:
                 raise ValueError(f"{d} 需要 {count} 球、{count} 根绳")
-            if (f.weight is not None) != (d == "5A"):
+            if (f.weight is not None) != (d == "5A") or (d != "5A" and f.weightConfidence is not None):
                 raise ValueError("仅 5A 必须提供配重")
             if len(f.axes) != count or any(abs(sum(x*x for x in a)-1)>1e-5 for a in f.axes):
                 raise ValueError(f"第 {j} 帧每个球须有一个单位球轴向量")
@@ -151,8 +152,8 @@ class Motion(MotionHeader):
                     raise ValueError("绳子引用了不存在的物体")
                 start = path[0]
                 if d == "5A":
-                    if start != "CW":
-                        raise ValueError("5A 起点必须是配重")
+                    if start != "CW" or "CW" in path[1:]:
+                        raise ValueError("5A 配重只能作为绳路的唯一起点")
                 elif start not in (["R10", "L10"] if count == 1 else [["R10"], ["L10"]][i]):
                     raise ValueError("绳头必须系在对应手的中指")
                 if d == "4A":
@@ -227,7 +228,7 @@ class MotionFile(MotionHeader):
                 wound = f.wound
             frames.append(Frame(t=f.t if f.t is not None else nominal_time(i,self.fps),
                                 body=f.body, L=[f.body[9], *f.L], R=[f.body[10], *f.R],
-                                weight=f.weight, balls=f.balls, strings=f.strings,
+                                weight=f.weight, weightConfidence=f.weightConfidence, balls=f.balls, strings=f.strings,
                                 axes=axes, confidence=f.confidence, phase=phase, wound=wound))
         return Motion(**self.model_dump(exclude={"frames"}), frames=frames)
 

@@ -26,6 +26,7 @@
         <button class="selected" data-view="home">自由</button>
         <button data-view="front">正面</button><button data-view="side">侧面</button>
         <button data-view="back">背面</button><button data-view="top">俯视</button>
+        <button id="mirror" aria-pressed="false" aria-label="模型镜像" title="左右翻转三维模型，原片与步骤保持原方向"><i data-lucide="flip-horizontal"></i>镜像</button>
       </div>
     </div>
     <canvas class="axis" width="160" height="160"></canvas>
@@ -61,7 +62,7 @@
 </section>
 <aside>
   <section class="steps panel">
-    <div class="panelTitle"><h2><i data-lucide="list-video"></i>动作拆解</h2><span id="count"></span></div>
+    <div class="panelTitle"><h2><i data-lucide="list-video"></i>动作拆解</h2><span id="stepDirection" hidden>按原片方向</span><span id="count"></span></div>
     <div id="steps"></div>
     <div class="repeatStep"><button id="segment"><i data-lucide="repeat-1"></i>循环当前步骤</button></div>
   </section>

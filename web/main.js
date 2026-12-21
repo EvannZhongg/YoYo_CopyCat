@@ -2,9 +2,9 @@ import {expandMotion} from './motion.js'
 import {studio} from './scene.js'
 import {createIcons,Box,FolderOpen,CircleHelp,Upload,Mouse,Scan,Plus,Minus,RotateCcw,
   StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
-  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo} from 'lucide'
+  Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal} from 'lucide'
 const icons={Box,FolderOpen,CircleHelp,Upload,Mouse,Scan,Plus,Minus,RotateCcw,StepBack,Play,Pause,
-  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo}
+  StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal}
 const paint=()=>createIcons({icons})
 const $=s=>document.querySelector(s)
 const all=s=>[...document.querySelectorAll(s)]
@@ -110,6 +110,11 @@ function step(dir){
 function selectView(mode){
   all('[data-view]').forEach(el=>el.classList.toggle('selected',el.dataset.view===mode))
 }
+function mirror(enabled){
+  $('#mirror').setAttribute('aria-pressed',String(enabled))
+  $('#stepDirection').hidden=!enabled
+  viewer.mirror(enabled)
+}
 async function load(key='demo',original=false,at=0){
   pause()
   const data=expandMotion(await api('clips/'+key))
@@ -135,6 +140,7 @@ async function load(key='demo',original=false,at=0){
     return '<span style="left:'+100*i/ticks+'%">'+(clip.duration<5?t.toFixed(1)+'s':time(t))+'</span>'
   }).join('')
   const start=key==='demo'?3.63:Math.min(clip.duration,Math.max(0,at))
+  mirror(false)
   viewer.load(clip,start);render(start);selectView('home')
   $('#player').removeAttribute('aria-busy')
 }
@@ -155,9 +161,9 @@ function upload(){
     <small>建议正面拍摄，双手和球保持在画面内</small>
     <input id="file" type="file" accept="video/*" hidden></label>
     <div class="fields">
-    <label>组别<select id="group">${Object.entries(models.divisions).map(([d,s])=>'<option value="'+d+'">'+d+' · '+s.label+'</option>').join('')}</select></label>
-    <label>出球手<select id="hand"><option value="R">右手</option><option value="L">左手</option></select></label></div>
-    <p>限 120 秒、256 MB 以内。原片和结果保存在本机。单目深度、遮挡和绕绳关系为估算。</p>
+    <label>组别<select id="group">${Object.entries(models.divisions).map(([d,s])=>'<option value="'+d+'">'+d+' · '+s.label+'</option>').join('')}</select></label></div>
+    <p>按原片方向解析，练习时可开启模型镜像。遮挡、深度和绕绳关系为估算。</p>
+    <p>限 120 秒、256 MB 以内。原片和结果保存在本机。</p>
     <button class="primary" id="submit">开始解析</button>
     <footer><button class="link" id="import">导入 Agent JSON</button><a href="/api/schema" download="yoyo.schema.json">下载协议</a></footer>
     <input type="file" id="json" accept=".json" hidden>`)
@@ -166,7 +172,6 @@ function upload(){
   $('#file').onchange=e=>pick(e.target.files[0])
   $('#drop').ondragover=e=>e.preventDefault()
   $('#drop').ondrop=e=>{e.preventDefault();pick(e.dataTransfer.files[0])}
-  $('#group').onchange=e=>$('#hand').disabled=['2A','3A'].includes(e.target.value)
   click('import',()=>$('#json').click())
   $('#json').onchange=async e=>{
     const file=e.target.files[0]
@@ -180,7 +185,7 @@ function upload(){
     if(!file)return $('#file').click()
     if(file.size>256*1024**2)return showError(Error('请选择 256 MB 以内的视频'))
     const body=new FormData()
-    body.set('video',file);body.set('division',$('#group').value);body.set('hand',$('#hand').value)
+    body.set('video',file);body.set('division',$('#group').value)
     
     dialog('正在解析','<p id="phase">准备视频和模型…</p><progress max="100" value="0"></progress><p>可关闭窗口继续练习，完成后在「我的招式」中查看。</p>')
     const task=$('#phase'),bar=$('progress')
@@ -218,6 +223,7 @@ async function library(){
 click('desk',()=>{modal.close();viewer.view();selectView('home')})
 click('help',()=>dialog('使用指南',`
   <p><b>观察动作</b><br>拖动旋转，右键拖动平移，滚轮缩放。触屏可双指缩放和平移。点击取景框聚焦双手，点击回转箭头复位。</p>
+  <p><b>镜像练习</b><br>点击「镜像」左右翻转模型、球、配重、绳和轨迹。左上角的手指提示跟随模型。原片、步骤和导出数据保持原方向。打开另一条回放时恢复原方向。</p>
   <p><b>慢放练习</b><br>点击步骤跳转，按空格播放或暂停，方向键逐帧查看。开启步骤循环可反复练习一个动作。</p>
   <p><b>阅读结果</b><br>橙色绳线和指节标出当前帧的系绳与托绳位置，左上角按绳序列出接触手指。蓝色虚线是球的历史轨迹。遮挡处的指位、深度、球轴与绕法为估计，可打开原片核对。</p>
   <p><b>接入 Agent</b><br>在「我的招式」导出动作 JSON，在上传窗口导入修订版。协议版本为 yoyo/2。</p>
@@ -226,6 +232,11 @@ click('upload',upload);click('library',library);click('close',()=>modal.close())
 click('prev',()=>step(-1));click('next',()=>step(1));click('play',toggle)
 click('loop',()=>repeat('all'));click('segment',()=>repeat('step'))
 click('compare',()=>{video.hidden=!video.hidden;$('#compare').classList.toggle('on',!video.hidden);if(video.hidden)video.pause();else sync(true)})
+click('mirror',()=>{
+  if(!clip)return
+  mirror($('#mirror').getAttribute('aria-pressed')!=='true')
+  viewer.show(now)
+})
 click('expand',async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await $('#player').requestFullscreen()})
 seek.oninput=()=>{pause();render(Number(seek.value))}
 all('[data-view]').forEach(el=>el.onclick=()=>{selectView(el.dataset.view);viewer.view(el.dataset.view)})
@@ -236,6 +247,7 @@ click('reset',()=>{selectView('home');viewer.view()})
 $('#stage').addEventListener('pointermove',e=>{if(e.buttons&&e.target.tagName==='CANVAS')selectView('home')})
 window.addEventListener('keydown',e=>{
   if(!clip||modal.open||e.target.tagName==='SELECT'||e.altKey||e.ctrlKey)return
+  if(e.code==='Space'&&e.target.id==='mirror')return
   if(['Space','ArrowRight','ArrowLeft'].includes(e.code)){
     e.preventDefault()
     if(e.code==='Space')toggle()

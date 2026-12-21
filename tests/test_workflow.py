@@ -24,7 +24,7 @@ def route(i, refs="R10 Y0"):
 
 
 def marks():
-    return dict(sha256="a"*64, division="1A", hand="R", fps=30, name="sample",
+    return dict(sha256="a"*64, division="1A", fps=30, name="sample",
                 pixelsPerMeter=300, cordLength=1.1,
                 axle=dict(axis=[0,0,1], evidence="sample", turns=[]),
                 ball=[[100,200,1]]*3,
@@ -40,6 +40,31 @@ def apply(data, *ops):
 
 
 class CalibrationWorkflow(unittest.TestCase):
+    def test_freehand_requires_independent_weight_and_ordered_release(self):
+        s = marks()
+        s.update(division="5A", weight=[[25,120,1],[32,136,0],[50,145,.8]],
+                 depth=[dict(s["depth"][0],weightZ=.32)],
+                 routes=[route(0,"CW R7 Y0"), route(1,"CW Y0"), route(2,"CW L7 Y0")])
+        plan = CalibrationPlan(s)
+        self.assertNotIn("hand",plan)
+        self.assertEqual(plan.rope.routes[1],["CW","Y0"])
+        self.assertEqual(plan["depth"][0][-1],.32)
+        for update in [dict(weight=s["weight"][:2]),dict(depth=marks()["depth"]),
+                       dict(routes=[route(0,"CW R7 CW Y0")]),dict(routes=[route(0)]),
+                       dict(routes=[route(0,"CW R7 Y0"),route(1,"CW L7 Y0")]),
+                       dict(division="1A"),dict(armTransfers=[])]:
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                CalibrationPlan(s | update)
+
+    def test_tie_is_derived_from_the_route(self):
+        self.assertNotIn("hand", CalibrationSpec.model_json_schema()["properties"])
+        for side in "LR":
+            plan = CalibrationPlan(marks() | dict(routes=[route(0, side+"10 Y0")]))
+            self.assertEqual(plan["hand"], side)
+        for rows in ([route(0,"R7 Y0")], [route(0), route(1,"L10 Y0")]):
+            with self.assertRaises(ValueError):
+                CalibrationPlan(marks() | dict(routes=rows))
+
     def test_schema_and_named_fields(self):
         self.assertIn("routes", CalibrationSpec.model_json_schema()["required"])
         s = marks()
@@ -96,6 +121,23 @@ class MotionWorkflow(unittest.TestCase):
     def setUpClass(cls):
         data = demonstration().model_dump(mode="json", exclude_none=True)
         cls.data = dict(data, frames=data["frames"][:3], steps=data["steps"][:1], duration=.05)
+
+    def test_weight_sweep_and_persistence(self):
+        data = copy.deepcopy(self.data)
+        data["division"] = "5A"
+        for i,f in enumerate(data["frames"]):
+            f.update(weight=[(-1)**i*.2,0,.4], weightConfidence=1 if i else 0,
+                     balls=[[0,0,.4]], strings=[["CW","Y0"]], wound=[0],phase=["normal"])
+        motion = Motion.model_validate(data)
+        restored = MotionFile.model_validate_json(motion_json(motion)).expanded
+        self.assertEqual(restored, motion)
+        self.assertEqual(summary(restored)["issues"]["zeroWeightConfidenceFrames"],[0])
+        report = diagnose(restored)
+        self.assertEqual(report["weightTrack"]["ball"]["reviewIntervals"],[0,1])
+        self.assertEqual(report["weightTrack"]["ball"]["fraction"],.5)
+        data["frames"][1]["strings"] = [["CW","R7","CW","Y0"]]
+        with self.assertRaisesRegex(ValueError,"配重"):
+            Motion.model_validate(data)
 
     def test_partial_phase_still_checks_every_transition(self):
         for division in ("2A","4A","5A"):

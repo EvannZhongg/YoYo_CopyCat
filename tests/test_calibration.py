@@ -178,7 +178,7 @@ class Tracking(unittest.TestCase):
         if marks is None:
             self.skipTest("No local calibration")
         with self.assertRaisesRegex(ValueError,"视频内容"):
-            calibration.lookup(ROOT/"copycat"/"motion.py","1A","R",marks)
+            calibration.lookup(ROOT/"copycat"/"motion.py","1A",marks)
 
 
 class RecordedMotion(unittest.TestCase):
@@ -187,7 +187,7 @@ class RecordedMotion(unittest.TestCase):
         video = ROOT/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
         if not video.exists():
             raise unittest.SkipTest("Local recording absent")
-        cls.spec = calibration.lookup(video,"1A","R")
+        cls.spec = calibration.lookup(video,"1A")
         if not cls.spec:
             raise unittest.SkipTest("Recording changed or annotations absent")
         with patch.object(calibration,"reconstructed",wraps=calibration.reconstructed) as solve:

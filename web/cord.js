@@ -11,14 +11,16 @@ export function position(frame, key) {
 
 // Highlight only explicit joint references. The closest digit to a rendered
 // strand can change during interpolation without any change of support.
-export function fingerContacts(strings) {
+export function fingerContacts(strings, mirrored=false) {
   const digits=['拇指','食指','中指','无名指','小指']
   const pins=new Set()
   const lines=strings.map(path=>{
     const labels=[]
     path.forEach((key,node)=>{
       if(typeof key!=='string'||!(/^[LR]([1-9]|1[0-9]|20)$/).test(key))return
-      const name=(key[0]==='L'?'左':'右')+digits[Math.floor((Number(key.slice(1))-1)/4)]
+      // Pins stay in source space. Only the display name follows the model.
+      const left=(key[0]==='L')!==mirrored
+      const name=(left?'左':'右')+digits[Math.floor((Number(key.slice(1))-1)/4)]
       labels.push(name+(node===0?'系绳':'托绳'))
       pins.add(key)
     })

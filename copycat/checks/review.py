@@ -1,4 +1,4 @@
-"""Same-camera review for a calibrated 1A clip using the source and replay only."""
+"""Same-camera review for a calibrated single-cord clip using the source and replay only."""
 import json
 
 import cv2
@@ -67,9 +67,11 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
         raise ValueError("帧间等分数须在 2 到 128 之间")
     clip = MotionFile.model_validate_json(motion.read_bytes()).expanded
     side = clip.frames[0].strings[0][0][0]
-    spec = lookup(video,clip.division,side,calibration)
+    spec = lookup(video,clip.division,calibration)
     if not spec or len(spec["ball"])!=len(clip.frames):
-        raise ValueError("须使用与标定同帧的 1A 数据")
+        raise ValueError("须使用与标定同帧的 1A 或 5A 数据")
+    if clip.division == "1A" and side != spec["hand"]:
+        raise ValueError("动作与标定的系绳端不一致，请按原片方向复核")
     fps = spec["fps"]
     if not np.allclose([f.t for f in clip.frames],np.arange(len(clip.frames))/fps,atol=1e-6):
         raise ValueError("动作与标定时间轴不一致")
@@ -104,6 +106,9 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
                         center = anchor(frames[i],hand+("10" if hand==side else "7"))
                         pos = ball+(center[:2]-frame.balls[0][:2])*[ppm,-ppm]
                         masks.append([*pos,23])
+                    if frame.weight is not None:
+                        pos = ball+(np.asarray(frame.weight[:2])-frame.balls[0][:2])*[ppm,-ppm]
+                        masks.append([*pos,10])
                     weak = weak_span(cv2.cvtColor(image,cv2.COLOR_BGR2GRAY),xy,masks)
                     hints.append(dict(frame=i,t=frame.t,weakRunPx=weak,checked=i in checked_ids,
                                       ballConfidence=frame.confidence[0] if frame.confidence else None))

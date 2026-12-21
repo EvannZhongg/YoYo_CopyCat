@@ -1,9 +1,9 @@
-"""Validated 1A authoring format and the per-exposure plan used by solvers."""
+"""Validated 1A and 5A authoring format and the per-exposure plan used by solvers."""
 from collections.abc import Mapping
 from math import isclose
 from typing import Annotated, Literal
 
-from pydantic import Field, StrictFloat, StrictInt
+from pydantic import TypeAdapter, Field, StrictFloat, StrictInt
 
 from copycat.physics.axle import AxlePlan
 from copycat.motion import Record, one_contact_change
@@ -79,11 +79,9 @@ class ArmTransfer(Record):
     release: Index
 
 
-class CalibrationSpec(Record):
+class CommonSpec(Record):
     sha256: str = Field(pattern="^[a-f0-9]{64}$")
     name: str = Field(min_length=1, max_length=120)
-    division: Literal["1A"]
-    hand: Side
     fps: Positive = Field(le=240)
     pixelsPerMeter: Positive
     cordLength: Positive
@@ -93,21 +91,11 @@ class CalibrationSpec(Record):
         min_length=2, max_length=18001, description="逐帧 [x 像素, y 像素, 置信度]")
     grips: list[tuple[Index, Number, Number, Number, Number]] = Field(
         min_length=1, description="[帧, 右 x, 右 y, 左 x, 左 y]，单位像素")
-    depth: list[DepthKey] = Field(min_length=1)
-    routes: list[RouteKey] = Field(min_length=1)
     steps: list[StepKey] = Field(min_length=1, max_length=200)
     phases: list[PhaseKey] = Field(default_factory=lambda: [PhaseKey(endFrame=0, phase="normal", woundM=0)], min_length=1)
     guides: dict[str, list[tuple[Index, Number, Number]]] = {}
     curves: list[str] = []
-    traced: list[tuple[Index, Index, Positive]] = []
     paired: list[tuple[Index, Index]] = []
-    guideDepthMm: list[tuple[Index, dict[str, Number]]] = []
-    behind: list[tuple[Index, Index, Side]] = []
-    armSide: list[tuple[Index, Index, XYZ, Number]] = []
-    armContact: list[tuple[Index, Annotated[Number, Field(ge=0, le=1)], Number]] | None = None
-    armTransfers: list[ArmTransfer] = []
-    fingerReturns: list[FingerReturn] = []
-    fingerPoses: list[FingerPose] = []
     handYaw: dict[Side, list[tuple[Index, Number]]] = {}
     elbows: dict[Side, list[tuple[Index, Number, Number, Number]]] = {}
 
@@ -119,6 +107,51 @@ class CalibrationSpec(Record):
         data["phases"] = [[r.endFrame, r.phase, r.woundM] for r in self.phases]
         data["steps"] = [[r.startFrame, r.title, r.note] for r in self.steps]
         return data
+
+
+class CalibrationSpec(CommonSpec):
+    division: Literal["1A"]
+    depth: list[DepthKey] = Field(min_length=1)
+    routes: list[RouteKey] = Field(min_length=1, description="按原片标注，全片以同一个 R10 或 L10 起绳")
+    traced: list[tuple[Index, Index, Positive]] = []
+    guideDepthMm: list[tuple[Index, dict[str, Number]]] = []
+    behind: list[tuple[Index, Index, Side]] = []
+    armSide: list[tuple[Index, Index, XYZ, Number]] = []
+    armContact: list[tuple[Index, Annotated[Number, Field(ge=0, le=1)], Number]] | None = None
+    armTransfers: list[ArmTransfer] = []
+    fingerReturns: list[FingerReturn] = []
+    fingerPoses: list[FingerPose] = []
+
+    def solver_input(self):
+        data = super().solver_input()
+        root = self.routes[0].nodes[0]
+        if root not in ("R10", "L10"):
+            raise ValueError("首帧绳路须从 R10 或 L10 开始")
+        data["hand"] = root[0]
+        return data
+
+
+class FreehandDepth(DepthKey):
+    weightZ: Number
+
+
+class FreehandSpec(CommonSpec):
+    division: Literal["5A"]
+    depth: list[FreehandDepth] = Field(min_length=1)
+    routes: list[RouteKey] = Field(min_length=1, description="从 CW 到 Y0，手指均为可释放支点")
+    weight: list[tuple[Number, Number, Annotated[Number, Field(ge=0, le=1)]]] = Field(
+        min_length=2, max_length=18001, description="逐帧配重 [x 像素, y 像素, 置信度]，遮挡估计为 0")
+
+    def solver_input(self):
+        if len(self.weight) != len(self.ball):
+            raise ValueError("5A 配重与球心必须逐帧对应")
+        data = super().solver_input()
+        for row, key in zip(data["depth"], self.depth):
+            row.append(key.weightZ)
+        return data
+
+
+CALIBRATIONS = TypeAdapter(Annotated[CalibrationSpec | FreehandSpec, Field(discriminator="division")])
 
 
 def check_keys(name, rows, count, *, from_zero=False):
@@ -195,7 +228,7 @@ class CalibrationPlan(Mapping):
         from copycat.physics.fingers import finger_directions
         from copycat.checks.linecheck import validate_observations
 
-        model = CalibrationSpec.model_validate(raw)
+        model = CALIBRATIONS.validate_python(raw)
         s = self.data = model.solver_input()
         n = len(s["ball"])
         validate_observations(s, n)
@@ -208,7 +241,7 @@ class CalibrationPlan(Mapping):
             for name, track in s[key].items():
                 check_keys(f"{key}.{name}", track, n)
         for key in ("behind", "armSide"):
-            for a,b,*_ in s[key]:
+            for a,b,*_ in s.get(key, []):
                 if not a <= b < n:
                     raise ValueError(f"{key} 区间 {a}–{b} 越界或倒置")
         for (_, _, prior), (i, phase, wound) in zip(s["phases"], s["phases"][1:]):
@@ -223,11 +256,12 @@ class CalibrationPlan(Mapping):
                 raise ValueError(f"导向点名称无效或与保留节点冲突 {name}")
         if not set(s["curves"]) <= guides:
             raise ValueError("curves 引用了未定义的导向点")
+        root = "CW" if s["division"] == "5A" else s["hand"]+"10"
         prior = None
         for i, route in enumerate(self.rope.routes):
-            if not 2 <= len(route) <= 64 or route[0] != model.hand+"10" or route[-1] != "Y0":
+            if not 2 <= len(route) <= 64 or route[0] != root or route[-1] != "Y0":
                 raise ValueError(f"第 {i} 帧绳路长度或端点错误")
-            for key in route:
+            for key in route[1:-1]:
                 if (key not in PINS and key not in guides and not (key == "arm" and "armContact" in s)
                         and not (key.startswith("~") and key[1:] in PINS)):
                     raise ValueError(f"第 {i} 帧引用未知节点 {key}")
@@ -241,7 +275,7 @@ class CalibrationPlan(Mapping):
             prior = pins
         paths = [[[k for k in route if k in PINS]] for route in self.rope.routes]
         self.priors = {"L": [], "R": []}
-        for i, k, direction in finger_directions(paths, s["fingerPoses"]):
+        for i, k, direction in finger_directions(paths, s.get("fingerPoses", [])):
             self.priors["L" if k<5 else "R"].append((i, k%5, direction))
 
     def check_timeline(self, plan):

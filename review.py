@@ -1,4 +1,4 @@
-"""Same-camera review for a calibrated 1A clip using the source and replay only."""
+"""Same-camera review for a calibrated 1A or 5A clip using the source and replay only."""
 import argparse
 from pathlib import Path
 

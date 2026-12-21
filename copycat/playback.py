@@ -1,4 +1,4 @@
-"""Sample the actual viewer between exposures for a calibrated 1A recording."""
+"""Sample the actual viewer between exposures for a calibrated single-cord recording."""
 import json
 import subprocess
 

@@ -276,6 +276,31 @@ export function poseCounterweight(group,path){
   group.quaternion.setFromUnitVectors(up,next ? next.clone().sub(origin).normalize() : up)
 }
 
+// Reflect the complete solved pose in shoulder space. Keep the orbit offset
+// so a zoomed-in or panned camera follows the same point on the model.
+export function mirrorModel(model,camera,controls,enabled){
+  const scale=enabled?-1:1
+  if(model.scale.x===scale)return
+  model.scale.x=scale
+  camera.position.x-=2*controls.target.x
+  controls.target.x*=-1
+  controls.update()
+}
+
+// A 5A close-up needs the flying weight as well as both hands. Use the
+// interpolated path so a paused subframe and a recorded frame fit alike.
+export function freehandView(frame,camera){
+  const points=[...frame.L,...frame.R,...frame.strings[0]]
+  const target=new T.Box3().setFromPoints(points).getCenter(new T.Vector3())
+  const slope=Math.tan(T.MathUtils.degToRad(camera.fov/2))
+  let distance=1.05
+  for(const p of points){
+    const span=Math.max((Math.abs(p.x-target.x)+.06)/camera.aspect,Math.abs(p.y-target.y)+.06)
+    distance=Math.max(distance,span/slope+p.z-target.z)
+  }
+  return {target,distance}
+}
+
 export function studio(container,models){
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(32,1,.01,32)
   const renderer=new T.WebGLRenderer({antialias:true,alpha:true})
@@ -302,14 +327,16 @@ export function studio(container,models){
   grid.material.transparent=true; grid.material.opacity=.32
   scene.fog=new T.FogExp2(0xeff4f9,.11)
   scene.add(grid)
-  const rig=figure(scene)
+  const model=new T.Group()
+  scene.add(model)
+  const rig=figure(model)
   // Geometry starts at the origin. Keep it hidden until all joints have poses.
   rig.root.visible=false
   const balls=new T.Group(), cords=new T.Group(), trails=new T.Group()
-  scene.add(balls,cords,trails)
+  model.add(balls,cords,trails)
   const drawCord=makeCord(cords)
   const weight=counterweight()
-  scene.add(weight)
+  model.add(weight)
   weight.visible=false
   const pool={}
   for(const profile in models.profiles)
@@ -345,8 +372,17 @@ export function studio(container,models){
     if(mode==='top')delta=vec([0,1.9,.001])
     if(mode==='back')delta=vec([0,.15,-1.95])
     if(mode==='hands'&&current) {
-      target.copy(current.L[7]).lerp(current.R[10],.5).lerp(current.balls[0],.33)
-      delta=vec([0,0,1.05])
+      if(clip.division==='5A'){
+        const focus=freehandView(current,camera)
+        target.copy(focus.target)
+        delta=vec([0,0,focus.distance])
+        d=1
+      }else{
+        const leftTie=clip.frames[0].strings[0][0]==='L10'
+        target.copy(current.L[leftTie?10:7]).lerp(current.R[leftTie?7:10],.5).lerp(current.balls[0],.33)
+        delta=vec([0,0,1.05])
+      }
+      target.x*=model.scale.x
     }
     controls.target.copy(target)
     // Fit the complete hand and ball motion, including a sideways throw
@@ -361,7 +397,7 @@ export function studio(container,models){
         const points=[...f.balls,f.L[7],f.R[7],f.L[10],f.R[10]]
         if(f.weight)points.push(f.weight)
         for(const point of points){
-          p.fromArray(point).sub(target)
+          p.fromArray(point).multiply(model.scale).sub(target)
           const extent=Math.max((Math.abs(p.dot(right))+.065)/camera.aspect,
             Math.abs(p.dot(vertical))+.065)
           d=Math.max(d,(extent/slope+p.dot(toward))/delta.length())
@@ -380,7 +416,7 @@ export function studio(container,models){
   new ResizeObserver(resize).observe(container)
   resize();view()
   const trailMats=Array.from({length:32},(_,i)=>new T.MeshBasicMaterial({color:0x2565ff,transparent:true,opacity:(32-i)*.031}))
-  let turns,contacts
+  let turns
   const fingers=container.querySelector('#fingerState')
   function sample(t){
     const frames=clip.frames
@@ -415,7 +451,7 @@ export function studio(container,models){
       if(label.textContent!==state)label.textContent=state
     }
     current=f
-    const active=settings.cord ? contacts[idx] : null
+    const active=settings.cord ? fingerContacts(clip.frames[idx].strings,model.scale.x<0) : null
     if(fingers && fingers.textContent!==(active?.text||''))fingers.textContent=active?.text||''
     rig.root.visible=settings.rig;rig.pose(f,active?.pins)
     grid.visible=settings.grid
@@ -430,7 +466,7 @@ export function studio(container,models){
     if(settings.cord)drawCord(f.strings.map(route=>{
       // Retain protocol lengths for the HUD. Apply the bearing radius
       // only to the display geometry after interpolation.
-      return clip.division==='1A'
+      return ['1A','5A'].includes(clip.division)
         ? surfaceCord(route.map(p=>p.toArray()),f.balls[0].toArray(),f.axes[0].toArray(),
             models.profiles[models.divisions[clip.division].profile],f.turn,
             {body:f.body.map(v=>v.toArray()),L:f.L.map(v=>v.toArray()),R:f.R.map(v=>v.toArray())}).map(vec)
@@ -458,6 +494,7 @@ export function studio(container,models){
     draw()
   }
   return {settings,show,view,
+    mirror(enabled){mirrorModel(model,camera,controls,enabled)},
     reduceLoad(active){
       // If frame delivery falls behind, trade shadow resolution for
       // motion. Restore the detailed frame immediately when paused.
@@ -473,8 +510,7 @@ export function studio(container,models){
     },
     load(data,t){
       clip=data
-      contacts=data.frames.map(f=>fingerContacts(f.strings))
-      turns=data.division==='1A' ? bearingAngles(data.frames) : []
+      turns=['1A','5A'].includes(data.division) ? bearingAngles(data.frames) : []
       const {profile,count}=models.divisions[clip.division]
       balls.clear()
       balls.add(...pool[profile].slice(0,count))

@@ -1,4 +1,4 @@
-"""Image-constrained particle dynamics for ordered, sliding 1A and 3A strings.
+"""Image-constrained particle dynamics for ordered, sliding 1A, 3A and 5A strings.
 
 Integrate in the camera plane (metres). Each particle's depth comes from the
 support geometry. Never displace a named contact or use Z to correct length.

@@ -5,7 +5,7 @@ from copycat.analysis import calibration
 from pydantic import ValidationError
 from copycat.demo import demonstration
 from copycat.motion import Motion, ROOT, CATALOG, weights
-from copycat.analysis.analyze import analyze, lift, chapters
+from copycat.analysis.analyze import analyze, lift, chapters, tracks
 from copycat.physics.collision import clearance
 
 class Protocol(unittest.TestCase):
@@ -79,7 +79,7 @@ class Protocol(unittest.TestCase):
             points,_,_,spans = solve.call_args.args[:4]
         self.assertEqual(clip.source,"estimate")
         self.assertTrue(all(f.axes==[(0.,0.,1.)] for f in clip.frames))
-        marks = calibration.lookup(video,"1A","R")
+        marks = calibration.lookup(video,"1A")
         if marks:
             targets = np.array(marks["ball"])
             xy = np.array([f.balls[0][:2] for f in clip.frames])
@@ -102,6 +102,25 @@ class Protocol(unittest.TestCase):
                     self.assertGreater(gap.min(),1,(t,e,forearm[gap.argmin()]))
         self.assertEqual(clip.frames[0].t,0)
         self.assertGreater(clip.frames[0].body[10][2],.21)
+
+    def test_source_direction_and_grip(self):
+        # Reflect the input and swap pose labels, like the pose detector.
+        # The ball must stay at its observed X, even when the tie changes.
+        points = np.zeros((6,133,2))
+        points[:,100,0], points[:,121,0] = 60,-60
+        spans = np.full(6,100.)
+        rays = [{} for _ in points]
+        for division in ("1A","4A","5A"):
+            for side,sign in (("L",1),("R",-1)):
+                observations = [[], *[[(.95,np.array([sign*x,15.]))] for x in (58,55,48,31,10)]]
+                paths,grip = tracks(observations,points,spans,division,rays)
+                self.assertEqual(grip,side)
+                self.assertEqual(len(paths),2 if division=="5A" else 1)
+                np.testing.assert_allclose(paths[0][0][:,0],sign*np.array([58,58,55,48,31,10]))
+        for division in ("2A","3A"):
+            paths,grip = tracks([[] for _ in points],points,spans,division,rays)
+            self.assertIsNone(grip)
+            self.assertEqual([path[0][0,0] for path in paths],[-60,60])
 
     def test_division_lifting(self):
         # Deterministic image-space proxy to exercise all five constraint solvers.

@@ -400,7 +400,7 @@ def phase_schedule(frames,index,budget,calibration):
 
 
 def constrain(frames,division,calibration=None):
-    if division not in ("1A","3A"):
+    if division not in ("1A","3A") and not (division=="5A" and calibration):
         return
     for f in frames:
         f["phase"],f["wound"] = [],[]

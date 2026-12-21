@@ -154,22 +154,44 @@ def discard_detours(track, confidence, spans):
                 confidence[middle] = 0
 
 
-def tracks(records, points, spans, count, throw="R"):
+def opening_hand(track, confidence, points, spans, rays):
+    """Estimate the initial grip in the decoded pose, without flipping pixels.
+
+    Vote over distinct early exposures. Later mounts can bring the ball
+    closer to the support hand. Never vote with an imputed ball position.
+    """
+    vote = 0.
+    for rank,t in enumerate(np.flatnonzero(confidence >= .4)[:12]):
+        distances = norm(points[t,[100,121]]-track[t],axis=1)/spans[t]
+        near = np.exp(-distances*2)
+        left,right,_ = rays[t].get(tuple(track[t]),(0.,0.,0.))
+        line = np.clip(left-right,-1,1)
+        vote += confidence[t]*(near[0]-near[1]+.25*line)/(1+rank)
+    if abs(vote)<1e-6:
+        # Without a usable object track, prefer the raised hand at the start.
+        vote = np.median(points[:5,121,1]-points[:5,100,1])
+    return "L" if vote>0 else "R"
+
+
+def tracks(records, points, spans, division, rays):
     # Dynamic programming keeps a weak detection if its neighbours agree.
     # Suppress the first track when solving for a second moving object.
     all_tracks = []
-    for index in range(count):
+    dual = CATALOG["divisions"][division]["count"]==2
+    grip = None
+    for index in range(2 if dual or division=="5A" else 1):
         beams = []
         for t, (options,p,s) in enumerate(zip(records,points,spans)):
-            right = index==0 if count>1 else throw=="R"
-            hand = p[121 if right else 100]
+            hand = p[100 if index else 121] if dual else None
             opts = [(q,a) for q,a in options if q>.28 and
                     (not all_tracks or norm(a-all_tracks[0][0][t])>.145*s)]
-            opts.append((0.,hand+[0,s*.78]))
+            # Missing observations have a fixed transition cost. Defer their
+            # positions until the observed track has established the grip.
+            opts.append((0.,hand+[0,s*.78] if dual else np.zeros(2)))
             row = []
             for score,xy in opts:
                 merit = score if score else .36
-                if count>1:
+                if dual:
                     merit -= .12*min(norm(xy-hand)/s,2)
                 best, parent = (0.,0)
                 if t:
@@ -186,9 +208,14 @@ def tracks(records, points, spans, count, throw="R"):
             confidence.append(min(q,1))
         track,confidence = np.array(track[::-1]),np.array(confidence[::-1])
         discard_detours(track,confidence,spans)
+        if not dual and index==0:
+            grip = opening_hand(track,confidence,points,spans,rays)
+        side = ("L" if index else "R") if dual else grip
+        missing = confidence==0
+        track[missing] = points[missing,121 if side=="R" else 100]+spans[missing,None]*[0,.78]
         valid = np.flatnonzero(confidence)
         if valid.size:
-            unknown = np.flatnonzero(confidence==0)
+            unknown = np.flatnonzero(missing)
             positions = valid.searchsorted(unknown)
             near = np.minimum(abs(unknown-valid[positions-1]),
                               abs(unknown-valid[positions.clip(max=len(valid)-1)]))
@@ -196,7 +223,7 @@ def tracks(records, points, spans, count, throw="R"):
                 estimate = np.interp(unknown,valid,track[valid,dim])
                 track[unknown,dim] += (estimate-track[unknown,dim])*np.clip(1-(near-5)/8,0,1)
         all_tracks.append((track,confidence))
-    return all_tracks
+    return all_tracks,grip
 
 
 def lift(points, scores, tracks_, spans, times, division, throw, rays):
@@ -256,7 +283,8 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
                 # A free end can be held with the opposite hand or released.
                 if via<1.14 and ball[1] < min(start[1],other[1]) and min(direct,indirect)>.2:
                     path.append("Y0")
-                path.append(b+"7" if bridge>.22 or "Y0" in path else (start+[.04,-.63,0]).round(5).tolist())
+                free = start+[.04 if a=="R" else -.04,-.63,0]
+                path.append(b+"7" if bridge>.22 or "Y0" in path else free.round(5).tolist())
             else:
                 path.append(f"Y{i}")
             balls.append(ball)
@@ -266,7 +294,9 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
             return np.round(v,5).tolist()
         frames.append(dict(t=times[t],body=rounded(body),L=rounded(hands["L"]),R=rounded(hands["R"]),
                            balls=rounded(balls),axes=fixed_axes(division),strings=strings,confidence=quality,
-                           weight=rounded(weight) if weight is not None else None))
+                           weight=rounded(weight) if weight is not None else None,
+                           weightConfidence=(round(float(certainty[t]),3) if certainty[t]>.56 else 0.)
+                           if division=="5A" else None))
     if division=="1A":
         # Smooth a common working plane across contact changes. Hand depth
         # is a prior, not an instantaneous measurement of the axle depth.
@@ -303,22 +333,23 @@ def chapters(frames, fps):
         delta = balls[stop-1,0]-balls[j,0]
         title = ("向上提球" if delta[1]>0 else "向下落球") if abs(delta[1])>abs(delta[0]) else ("向右移球" if delta[0]>0 else "向左移球")
         if norm(delta)<.055:
-            title = "近手控球" if norm(balls[j,0]-frames[j]["R"][10])<.21 else "稳定球位"
+            close = min(norm(balls[j,0]-frames[j][side][10]) for side in "LR")<.21
+            title = "近手控球" if close else "稳定球位"
         routes = [f["strings"][0] for f in frames[j:stop]]
         note = f"正面看，球心横移约 {abs(delta[0])*100:.0f} 厘米，升降约 {abs(delta[1])*100:.0f} 厘米。"
         if sum(route.count("Y0")>1 for route in routes)>len(routes)*.32:
             title = "疑似搭绳"
-            note = "放慢播放，观察非出球手食指和球槽的相对位置。"
+            note = "放慢播放，观察托绳手食指和球槽的相对位置。"
         if np.mean([min(f["confidence"]) for f in frames[j:stop]])<.35:
             note = "这段球位识别较弱，请对照原片核实。"
         steps.append(dict(t=frames[j]["t"],title=title,note=note))
     return steps
 
 
-def analyze(file, division="1A", name="招式练习", report=lambda n:None, throw="R",
+def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
             calibration=None, automatic=True):
     from copycat.analysis.calibration import lookup, reconstructed
-    spec_marks = lookup(file, division, throw, calibration) if automatic or calibration else None
+    spec_marks = lookup(file, division, calibration) if automatic or calibration else None
     spec = CATALOG["divisions"][division]
     diameter = CATALOG["profiles"][spec["profile"]]["diameter"]/1000
     points,scores,times,records,spans = [],[],[],[],[]
@@ -384,12 +415,11 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, thro
                       frames=frames,duration=plan.time(len(points)),fps=plan.fps,
                       steps=steps)
     options,rays = zip(*records)
-    sparse = tracks(options,pts[unique],np.array(spans)[unique],
-                    2 if division=="5A" else spec["count"],throw)
+    sparse,grip = tracks(options,pts[unique],np.array(spans)[unique],division,rays)
     paths = [(x[source_frame],q[source_frame]) for x,q in sparse]
     rays = [rays[i] for i in source_frame]
     report(92)
-    frames = lift(pts,scores,paths,spans,times,division,throw,rays)
+    frames = lift(pts,scores,paths,spans,times,division,grip,rays)
     return Motion(version="yoyo/2",source="estimate",division=division,name=name[:120],
                   frames=frames,duration=plan.time(len(points)),fps=plan.fps,
                   steps=chapters(frames,plan.fps))

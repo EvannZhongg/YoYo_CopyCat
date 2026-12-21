@@ -20,6 +20,9 @@ def summary(clip, *, geometry=False):
         result["fixedAxes"] = frames[0].axes
     segments = []
     issues = {"zeroConfidenceFrames": [], "missingConfidenceFrames": []}
+    if clip.division == "5A":
+        issues["zeroWeightConfidenceFrames"] = [i for i,f in enumerate(frames) if f.weightConfidence == 0]
+        issues["missingWeightConfidenceFrames"] = [i for i,f in enumerate(frames) if f.weightConfidence is None]
     for i, f in enumerate(frames):
         if f.confidence is None:
             issues["missingConfidenceFrames"].append(i)

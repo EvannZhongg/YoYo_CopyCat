@@ -42,10 +42,9 @@ def parser():
             group.add_argument("--time", help="起秒:止秒，包含两端")
             cmd.add_argument("--fields", help="帧字段列表，逗号分隔")
         cmd.add_argument("-o", "--output", type=Path, required=name not in ("summarize", "inspect"))
-    a = sub.add_parser("analyze")
+    a = sub.add_parser("analyze", description="按原片方向生成回放。镜像显示可在练习台开启。")
     a.add_argument("video", type=Path)
     a.add_argument("-d", "--division", choices=CATALOG["divisions"], required=True)
-    a.add_argument("--hand", choices=["L","R"], default="R")
     a.add_argument("-o", "--output", type=Path)
     marks = a.add_mutually_exclusive_group()
     marks.add_argument("--calibration", type=Path, help="指定人工复核的标定文件")
@@ -64,8 +63,8 @@ def run(args):
         from copycat.demo import demonstration
         return emit(motion_json(demonstration()))
     if command == "calibration-schema":
-        from copycat.analysis.calibration_spec import CalibrationSpec
-        return emit(CalibrationSpec.model_json_schema())
+        from copycat.analysis.calibration_spec import CALIBRATIONS
+        return emit(CALIBRATIONS.json_schema())
     if command == "patch-schema":
         from copycat.editing import Patch
         return emit(Patch.model_json_schema())
@@ -73,7 +72,7 @@ def run(args):
         raise ValueError(f"输出文件已存在，请使用新路径 {args.output}")
     if command == "analyze":
         from copycat.analysis.analyze import analyze
-        clip = analyze(args.video, args.division, args.video.stem, throw=args.hand,
+        clip = analyze(args.video, args.division, args.video.stem,
                        calibration=args.calibration, automatic=not args.raw)
         return emit(motion_json(clip), args.output)
 

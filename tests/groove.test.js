@@ -68,6 +68,16 @@ test('a crossing of the angle cut survives scrubbing and resets on release',()=>
   assert.ok(Math.abs(bearingAt(angles,0,.75)-radians(185))<1e-10)
 })
 
+test('5A keeps the wrap side at 180 degrees without winding up every free orbit',()=>{
+  const poses=[170,190,280,355,10,110,200,300,370].map(d=>({
+    weight:ray(0,0),axes:[axis],balls:[center],strings:[['CW','Y0',ray(d,0),'Y0']]
+  }))
+  const angles=bearingAngles(poses)
+  assert.ok(Math.abs(bearingAt(angles,0,.5)-Math.PI)<1e-10)
+  assert.ok(angles.every(a=>Math.abs(a)<2*Math.PI))
+  assert.ok(Math.abs(angles.at(-1)-radians(10))<1e-10)
+})
+
 test('an end-on approach clears the rim and reaches a tangent on the bearing',()=>{
   for(const n of [axis,[0,1,0],[1,0,0]]){
     const path=[n.map(x=>x*.1),center]

@@ -29,7 +29,7 @@ def _track(xy, valid, rest):
                             for v in xy.T])
 
 
-def _face(body, xy, scores):
+def _face(body, xy, scores, shoulder_yaw):
     # A rigid head. Use the ears for roll and the observed offset of the
     # nose in the ear frame to infer bounded yaw and pitch.
     ears = xy[:,3]-xy[:,4]
@@ -41,6 +41,10 @@ def _face(body, xy, scores):
     offset = filtered(_track(xy[:,0]-xy[:,3:5].mean(1),ok & (scores[:,0]>.32),
                              [0.,-.028]),3)
     yaw = np.arcsin(np.clip((axis*offset).sum(1)/.105,-.92,.92))
+    # Once the ear order reverses, the front-view arcsine has no
+    # rear-facing solution. Follow the calibrated turn through profile.
+    turn = np.clip((abs(shoulder_yaw)-np.pi/3)/(np.pi/6),0,1)
+    yaw += turn*(shoulder_yaw-yaw)
     pitch = np.clip(-((offset*up).sum(1)+.028)/.105,-.48,.9)
     x = np.c_[axis*np.cos(yaw[:,None]),-np.sin(yaw)]
     upright = np.c_[up,np.zeros(len(xy))]
@@ -62,7 +66,10 @@ def _legs(body, xy, scores, yaw):
     valid = (scores[:,11:13].min(1)>.32) & (hips[:,1]<-.25)
     hips = filtered(_track(hips,valid,[0.,-TORSO]))
     center = np.c_[normalize(hips)*TORSO,np.zeros(len(xy))]
-    half = np.c_[np.cos(.5*yaw),np.zeros(len(xy)),-np.sin(.5*yaw)]*(HIPS/2)
+    # Hips lag a small torso twist, but must follow a full turn.
+    turn = np.clip((abs(yaw)-np.pi/3)/(np.pi/3),0,1)
+    angle = (.5+.5*turn)*yaw
+    half = np.c_[np.cos(angle),np.zeros(len(xy)),-np.sin(angle)]*(HIPS/2)
     for i,sign in enumerate((1,-1)):
         h,k,a = 11+i,13+i,15+i
         hip = center+sign*half
@@ -78,7 +85,10 @@ def _legs(body, xy, scores, yaw):
         observed = np.clip(xy[:,a,0]-xy[:,h,0],-.26,.26)
         dx = filtered(hip[:,0]+stance+visibility*(observed-stance),24)-hip[:,0]
         # Prevent crossed shins when one foot is lost during a torso turn.
-        dx = sign*np.maximum(sign*dx,-.035)
+        facing = np.cos(angle)
+        dx = np.where(facing>=0,sign*np.maximum(sign*dx,-.035),
+                      -sign*np.maximum(-sign*dx,-.035))
+        dx *= 1-turn+turn*abs(facing)
         # The standing pose fixes the ground height. If the inferred
         # stride is unreachable, reduce its width before solving the knee.
         # Extreme torso lean can put the ground beyond the leg's reach.
@@ -90,7 +100,10 @@ def _legs(body, xy, scores, yaw):
         d = np.linalg.norm(delta,axis=1,keepdims=True)
         along = (d*d+THIGH**2-SHIN**2)/(2*d)
         knee = hip+along*delta/d
-        knee[:,2] += np.sqrt(np.maximum(0.,THIGH**2-along[:,0]**2))
+        # Bend perpendicular to the leg, even with the back to camera.
+        forward = np.c_[np.sin(turn*angle),np.zeros(len(xy)),np.cos(turn*angle)]
+        forward = normalize(forward-delta*(forward*delta).sum(1,keepdims=True)/(d*d))
+        knee += forward*np.sqrt(np.maximum(0.,THIGH**2-along**2))
         body[:,k] = knee
         body[:,a] = hip+delta
 
@@ -130,7 +143,7 @@ def reconstruct_body(xy, scores, *, yaw=None, scale=1.):
     axis = normalize(filtered(_track(shoulders,valid,[1.,0.])))
     half = np.c_[axis*np.cos(yaw[:,None]),-np.sin(yaw)]*RIG['shoulders']*scale/2
     body[:,5],body[:,6] = half,-half
-    _face(body,xy,scores)
+    _face(body,xy,scores,yaw)
     _legs(body,xy,scores,yaw)
     for i,side in enumerate(('L','R')):
         el,wr = 7+i,9+i
@@ -161,7 +174,7 @@ def _limit_cosine(direction, axis, lower, upper):
     return np.where(abs(cosine-new)>1e-8,adjusted,direction)
 
 
-def _fit_palm(hand, index, target, shoulder, across, forward, near, far):
+def _fit_palm(hand, index, target, shoulder, across, forward, near, far, down):
     """Pivot rigidly at the measured grip before giving up its position.
 
     The wrist lies on a sphere around that point. Project onto the tangent
@@ -178,6 +191,11 @@ def _fit_palm(hand, index, target, shoulder, across, forward, near, far):
     support = np.hypot(.264*(normal*across).sum(1,keepdims=True),
                        .19*(normal*forward).sum(1,keepdims=True))
     bound = ((target*normal).sum(1,keepdims=True)-support)/np.maximum(radius,1e-8)
+    # A wrist raised above the shoulder clears the upper edge of the
+    # torso. Fade its tangent-plane constraint instead of forcing the
+    # hand to flip sides when the performer rotates beneath the cord.
+    above = np.clip((-(target*down).sum(1,keepdims=True)-.04)/.12,0,1)
+    bound = (1-above)*np.clip(bound,-1.,1.)+above
     fitted = _limit_cosine(direction,normal,-1.,bound)
 
     # Law of cosines for the shoulder-wrist-grip triangle.
@@ -214,7 +232,7 @@ def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
     across = normalize(body[:,5]-body[:,6])
     forward = normalize(np.cross(down,across))
     if index:
-        hand = _fit_palm(hand,index,target,shoulder,across,forward,near,far)
+        hand = _fit_palm(hand,index,target,shoulder,across,forward,near,far,down)
     delta = target-hand[:,index]-shoulder
     u = normalize(delta)
     u[np.linalg.norm(delta,axis=1)<1e-8] = [0.,0.,1.]
@@ -240,14 +258,15 @@ def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
         p = circle*(1-alpha)+wrist[:,None]*alpha
         x = (p*across[:,None]).sum(2)
         z = (p*forward[:,None]).sum(2)
-        cost += 4*np.maximum(0,1-(x/.264)**2-(z/.19)**2)**2
-        cost += 2*np.minimum(0,z+.015)**2
         height = (p*down[:,None]).sum(2)
+        torso = np.clip((height+.15)/.08,0,1)
+        cost += torso*4*np.maximum(0,1-(x/.264)**2-(z/.19)**2)**2
+        cost += torso*2*np.minimum(0,z+.015)**2
         waist = np.interp(height,[.085,.154,.22,.29,.35,.405,.493],
                           [.193,.181,.158,.146,.143,.138,.164])
         radius = .065-.024*alpha
         x = (p*lateral[:,None]).sum(2)
-        cost += 4*np.maximum(0,1-(x/(waist+radius))**2-(z/(waist*.595+radius))**2)**2
+        cost += torso*4*np.maximum(0,1-(x/(waist+radius))**2-(z/(waist*.595+radius))**2)**2
     parents = []
     merit = cost[0]
     for i in range(1,len(body)):

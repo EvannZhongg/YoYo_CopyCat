@@ -1,4 +1,4 @@
-"""Conservative clearance checks for the 1A butterfly in metres."""
+"""Conservative clearance checks for the 1A and 5A butterfly in metres."""
 import numpy as np
 
 from copycat.motion import CATALOG, CORD_RADIUS, GEOMETRY

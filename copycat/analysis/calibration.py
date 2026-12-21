@@ -1,4 +1,4 @@
-"""Optional, content-bound 1A annotations. Pixel coordinates use the analysis raster."""
+"""Optional, content-bound 1A and 5A annotations. Pixel coordinates use the analysis raster."""
 from copycat.assets import digest as file_digest
 import json
 from pathlib import Path
@@ -14,8 +14,8 @@ from copycat.physics.reach import catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
 
 
-def lookup(file, division, throw, override=None):
-    if override is None and (division != "1A" or not (ROOT/"calibrations").is_dir()):
+def lookup(file, division, override=None):
+    if override is None and (division not in ("1A", "5A") or not (ROOT/"calibrations").is_dir()):
         return None
     digest = file_digest(file)
     path = Path(override) if override else ROOT/"calibrations"/(digest+".json")
@@ -24,9 +24,9 @@ def lookup(file, division, throw, override=None):
     spec = json.loads(path.read_text("utf8"))
     if not isinstance(spec, dict) or spec.get("sha256") != digest:
         raise ValueError("标定与视频内容不匹配")
-    if division != "1A" or spec.get("division") != division or spec.get("hand") != throw:
+    if division not in ("1A", "5A") or spec.get("division") != division:
         if override:
-            raise ValueError("标定与组别或出球手不匹配")
+            raise ValueError("标定与组别不匹配")
         return None
     return CalibrationPlan(spec)
 
@@ -167,7 +167,13 @@ def reconstructed(points, scores, times, spec):
     origin = filtered(points[:,[5,6]].mean(1),2)
     def project(pixels):
         return (pixels-origin)*[1,-1]/scale
-    yaw,rz,lz,bz = filtered(interpolate(spec["depth"], indices),2).T
+    freehand = spec["division"] == "5A"
+    depth = interpolate(spec["depth"], indices)
+    yaw,rz,lz,bz = filtered(depth[:,:4],2).T
+    if freehand:
+        # A free weight can travel a quarter-turn between samples. Keep
+        # measured extrema on both moving ends, smooth only the rig.
+        bz,wz = depth[:,3:].T
     yaw = np.radians(yaw)
     xy = (points-origin[:,None])*[1,-1]/scale
     scores = np.asarray(scores)
@@ -180,9 +186,9 @@ def reconstructed(points, scores, times, spec):
     routes = spec.rope.routes
     hands = {}
     for key,side,base,pixels,z in (("R",1,112,grips[:,:2],rz),("L",-1,91,grips[:,2:],lz)):
-        index = 10 if key==spec["hand"] else 7
+        index = 10 if key==spec.get("hand") else 7
         target = np.c_[.8*project(pixels)+.2*filtered(project(pixels)),z]
-        catch = catch_volume(target,balls[:,:2],budgets) if key==spec["hand"] else None
+        catch = catch_volume(target,balls[:,:2],budgets) if key==spec.get("hand") else None
         hand = hand_pose(xy[:,base:base+21],side,scores[:,base:base+21],
                          grip=index,target=target,catch=catch,priors=spec.priors[key])
         if key in spec.get("handYaw",{}):
@@ -200,9 +206,9 @@ def reconstructed(points, scores, times, spec):
         values = interpolate(rows,indices)
         guides[name] = np.c_[project(values),np.zeros(len(indices))]
     # Outer surface of the non-throwing upper arm.
-    sh,el,sign = (5,7,1) if spec["hand"]=="R" else (6,8,-1)
     # Observed support may slide between the sleeve and the elbow.
     if "armContact" in spec:
+        sh,el,sign = (5,7,1) if spec["hand"]=="R" else (6,8,-1)
         ratio,angle = np.split(interpolate(spec["armContact"],indices),2,axis=1)
         if np.any((ratio<0)|(ratio>1)):
             raise ValueError("臂上接触点必须位于肘和肩之间")
@@ -222,7 +228,16 @@ def reconstructed(points, scores, times, spec):
         frames.append(dict(t=t,body=rounded(body[i]),L=rounded(hands["L"][i]),
                            R=rounded(hands["R"][i]),balls=[rounded(balls[i])],
                            strings=[path],axes=[axes[i]],confidence=[observations[i,2]]))
-    bounds = resolve_depth(frames,behind)
+    if freehand:
+        weights = np.asarray(spec["weight"])
+        for f,w,q in zip(frames,np.c_[project(weights[:,:2]),wz],weights[:,2]):
+            f["weight"] = rounded(w)
+            f["weightConfidence"] = q
+        # During an overhead turn the working plane can pass behind the
+        # shoulders. Use the calibrated camera depth, not a front-only bound.
+        bounds = bz-.08, bz+.08
+    else:
+        bounds = resolve_depth(frames,behind)
     for i,f in enumerate(frames):
         route = routes[i]
         release_guides(f,route)

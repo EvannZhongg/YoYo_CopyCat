@@ -7,7 +7,6 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
 
 from copycat import assets
 import imageio_ffmpeg
@@ -57,14 +56,14 @@ def preview(path):
             return
     (path/"preview.mp4").unlink(missing_ok=True)
 
-def process(key,name,division,hand):
+def process(key,name,division):
     path = folder(key)
     try:
         from copycat.analysis.analyze import analyze
         def progress(value):
             jobs[key] = dict(progress=value)
         progress(1)
-        clip = analyze(path/"input.video",division,name,progress,hand)
+        clip = analyze(path/"input.video",division,name,progress)
         progress(95)
         try:
             preview(path)
@@ -95,8 +94,8 @@ def schema():
 
 @app.get("/api/calibration-schema")
 def calibration_schema():
-    from copycat.analysis.calibration_spec import CalibrationSpec
-    return CalibrationSpec.model_json_schema()
+    from copycat.analysis.calibration_spec import CALIBRATIONS
+    return CALIBRATIONS.json_schema()
 
 
 @app.get("/api/clips")
@@ -105,7 +104,7 @@ def clips():
             sorted(DATA.glob("*/meta.json"),key=lambda p:p.stat().st_mtime,reverse=True)]
 
 @app.post("/api/analyze",status_code=202)
-def upload(video:UploadFile=File(),division:Division=Form(),hand:Literal["R","L"]=Form("R")):
+def upload(video:UploadFile=File(),division:Division=Form()):
     if not video.size or video.size>256*1024**2:
         raise HTTPException(413,"视频须在 256 MB 以内")
     key = uuid.uuid4().hex
@@ -114,7 +113,7 @@ def upload(video:UploadFile=File(),division:Division=Form(),hand:Literal["R","L"
     with (path/"input.video").open("wb") as stream:
         shutil.copyfileobj(video.file,stream)
     jobs[key] = dict(progress=0)
-    queue.submit(process,key,Path(video.filename or "练习").stem or "练习",division,hand)
+    queue.submit(process,key,Path(video.filename or "练习").stem or "练习",division)
     return dict(id=key)
 
 @app.post("/api/clips")

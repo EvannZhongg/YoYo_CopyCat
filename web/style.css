@@ -38,6 +38,11 @@ h1{font-size:clamp(21px,1.65vw,29px);letter-spacing:.01em;overflow:hidden;white-
 #fingerState:empty{display:none}
 .views,.tools{padding:4px;background:#ffffffeb;border-radius:11px;display:flex;pointer-events:auto;border:1px solid #e0e6ef;box-shadow:0 3px 9px #2a436508}
 .views button{color:#5f6c82;border-radius:7px;width:54px;height:30px;font-size:13px}
+#mirror{width:auto;gap:5px;padding:0 9px;margin-left:7px;position:relative}
+#mirror:before{content:"";position:absolute;left:-4px;height:16px;border-left:1px solid var(--border)}
+#mirror svg{width:16px;height:16px}
+#mirror[aria-pressed=true]{background:var(--blue);color:white}
+#stepDirection{font-size:12px;color:#42639c}
 .views button:hover,.views .selected,.tools button:hover{background:#eaf0ff;color:var(--blue);font-weight:600}
 .tools{position:absolute;bottom:25px;right:24px;flex-direction:column;gap:3px}
 .tools button{width:34px;height:35px;border-radius:7px;color:#41516a}
@@ -144,6 +149,7 @@ progress{width:100%;accent-color:var(--blue)}
  main{margin-top:10px}.player{min-height:465px;height:73dvh}
  .heading{max-width:70%}h1{font-size:19px}.heading span{font-size:12px}
  .overlay{flex-direction:column;top:15px;left:14px}.views{padding:2px}.views button{font-size:12px;height:25px}
+ .views{max-width:100%}.views button{width:clamp(35px,11vw,43px)}#mirror{padding:0 6px;gap:3px}
  .tools{right:9px;bottom:12px;padding:1px}.tools button{height:30px;width:30px}
  .axis{width:62px;height:62px;left:4px;bottom:4px}.hint{display:none}
  .timeline{padding:10px 13px 13px}.track{margin-bottom:13px}.controls svg.lucide{width:16px;height:16px}
