@@ -4,7 +4,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from copycat.physics.axle import AxlePlan, audit_axes, fixed_axes
-from copycat.physics.cord import throat_depth
+from copycat.physics.cord import Groove
 from copycat.demo import demonstration
 from copycat.physics.dynamics import guide_rim
 from copycat.motion import Motion
@@ -46,17 +46,19 @@ class AxleTests(unittest.TestCase):
     def test_entry_projection_and_steep_approach(self):
         n = np.array([.6,0,.8])
         p = np.array([[.04,0,-.03],[.04,0,.07],[.04,0,-.09]])
-        p[:,2] = throat_depth(p,np.zeros(3),n)
+        groove = Groove.for_division("1A")
+        p[:,2] = groove.throat_depth(p,np.zeros(3),n)
         self.assertAlmostEqual(p[0,2],-.03)
-        self.assertTrue(np.all(abs(p@n) < .14*np.linalg.norm(np.cross(p,n),axis=1)))
+        limit = groove.slot/groove.throat*np.linalg.norm(np.cross(p,n),axis=1)
+        self.assertTrue(np.all(abs(p@n) <= limit+1e-10))
         path = ["R10",None,None,None,"Y0"]
         free = np.array([False,True,True,True,False])
         p = np.array([[0,.1,-.11],[0,.045,-.06],[0,.01,-.04],[0,0,-.02],[0,0,0]])
         before = p.copy()
-        guide_rim(p,path,free,[0,0,1],.05)
+        guide_rim(p,path,free,[0,0,1],.05,groove=groove)
         np.testing.assert_equal(before,p)
-        mask = guide_rim(p,path,free,[0,0,1],.25)
+        mask = guide_rim(p,path,free,[0,0,1],.25,groove=groove)
         np.testing.assert_equal(p[[0,-1]],before[[0,-1]])
-        self.assertGreater(p[2,1],.028)
+        self.assertAlmostEqual(p[2,1],groove.rim)
         self.assertLess(abs(p[3,2]),.001)
         self.assertFalse(mask[2] or mask[3])

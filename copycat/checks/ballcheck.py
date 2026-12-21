@@ -12,7 +12,8 @@ def clearance(points,center,axis,profile):
     """Lower bounds on clearance for the full tube, including segment interiors."""
     # Use the same inner wall as web/scene.js, filling the cup to its trim ring.
     R, W, gap = (profile[key]/2000 for key in ("diameter","width","gap"))
-    wall = np.array([[.003,gap],[R*GEOMETRY["throatRatio"],gap],[R*profile["wallMidRatio"],W*.32],
+    wall = np.array([[.003,gap],[R*GEOMETRY["throatRatio"],gap],
+                     [R*profile["wallMidRatio"],W*GEOMETRY["wallMidWidthRatio"]],
                      [R*.91,W*.55],[R*.99,W*.7],[R,W*.89],[R,W+.0011],[.003,W+.0011]])
     p = np.asarray(points)-center
     axis = np.asarray(axis)/np.linalg.norm(axis)

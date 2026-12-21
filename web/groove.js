@@ -45,7 +45,7 @@ export function bearingAt(angles,i,u){
   return a==null || b==null ? a : a+(b-a)*u
 }
 
-// Conservative meridian for the 1A and 5A butterfly. The straight cone lies
+// Conservative meridian for the selected profile. The straight cone lies
 // inside the open gap, with margins for cord thickness and chord error.
 export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
   const source=path
@@ -53,7 +53,8 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
   const hub=axleRadius+cordRadius+.00022
   const rim=radius+cordRadius+margin, cap=half+.0011+cordRadius+margin
   const slot=gap-cordRadius-margin
-  const flare=Math.min(.55,(half*.32-gap)/(radius*(spec.wallMidRatio-throatRatio)))
+  const rise=half*manifest.geometry.wallMidWidthRatio-gap
+  const flare=Math.min(manifest.geometry.maxFlareSlope,rise/(radius*(spec.wallMidRatio-throatRatio)))
   const start=radius*throatRatio+margin, mouth=slot+(rim-start)*flare
   const bound=Math.hypot(rim,cap)
   const n=axis.map(v=>v/Math.hypot(...axis))

@@ -1,32 +1,52 @@
 """One ordered material path per physical cord. Lengths are in metres."""
+from dataclasses import dataclass
+
 import numpy as np
-from copycat.motion import BUTTERFLY, CORD_RADIUS, DIVISIONS, GEOMETRY, resolve_node
+from copycat.motion import CORD_RADIUS, DIVISIONS, GEOMETRY, ball_profile, resolve_node
 
 
-# Clearance cone at the throat of the butterfly. Leave 0.4 mm beyond
-# the cord radius, as in the bearing path renderer.
-RIM = BUTTERFLY["diameter"]/2000 + CORD_RADIUS + .001
-THROAT = BUTTERFLY["diameter"]*GEOMETRY["throatRatio"]/2000 + GEOMETRY["grooveMarginMm"]/1000
-_SLOT = BUTTERFLY["gap"]/2000 - CORD_RADIUS - GEOMETRY["grooveMarginMm"]/1000
-_SLOPE = _SLOT/THROAT
+@dataclass(frozen=True)
+class Groove:
+    """Entry geometry in metres for all cords in a single solve."""
+    rim: float
+    throat: float
+    half_gap: float
+    slot: float
+    flare: float
 
+    @classmethod
+    def for_division(cls, division):
+        profile = ball_profile(division)
+        radius, half_width, half_gap = (profile[k]/2000 for k in ("diameter","width","gap"))
+        margin = GEOMETRY["grooveMarginMm"]/1000
+        ratio = GEOMETRY["throatRatio"]
+        run = radius*(profile["wallMidRatio"]-ratio)
+        rise = half_width*GEOMETRY["wallMidWidthRatio"]-half_gap
+        slot = half_gap-CORD_RADIUS-margin
+        if run <= 0 or slot < 0 or rise < 0:
+            raise ValueError(f"{division} 球槽尺寸无法容纳绳径和进槽余量，请检查球型参数")
+        # Match the wall slope in web/groove.js. Free particles need an
+        # extra stand-off at the lip before the rendered surface wrap.
+        return cls(rim=radius+CORD_RADIUS+.001, throat=radius*ratio+margin,
+                   half_gap=half_gap, slot=slot, flare=min(GEOMETRY["maxFlareSlope"],rise/run))
 
-def throat_depth(points, center, normal):
-    """Closest camera Z in the entry cone, at measured X,Y.
+    def throat_depth(self, points, center, normal):
+        """Closest camera Z in the entry cone, at measured X,Y.
 
-    |n.v| <= slope * |v - n(n.v)|. At grazing camera angles a change in
-    depth alone cannot guarantee entry. Leave those cases to surfaceCord.
-    """
-    n = np.asarray(normal)
-    v = points-center
-    c = _SLOPE**2/(1+_SLOPE**2)
-    a = n[2]**2-c
-    if a <= 1e-8:
-        return points[:,2]
-    b = v[:,:2] @ n[:2]
-    half = np.sqrt(c*(b*b+a*(v[:,:2]**2).sum(1)))/a
-    mid = center[2]-n[2]*b/a
-    return np.clip(points[:,2],mid-half,mid+half)
+        |n.v| <= slope * |v - n(n.v)|. At grazing camera angles a change in
+        depth alone cannot guarantee entry. Leave those cases to surfaceCord.
+        """
+        n = np.asarray(normal)
+        v = points-center
+        slope = self.slot/self.throat
+        c = slope**2/(1+slope**2)
+        a = n[2]**2-c
+        if a <= 1e-8:
+            return points[:,2]
+        b = v[:,:2] @ n[:2]
+        half = np.sqrt(c*(b*b+a*(v[:,:2]**2).sum(1)))/a
+        mid = center[2]-n[2]*b/a
+        return np.clip(points[:,2],mid-half,mid+half)
 
 
 def anchor(frame,key):
@@ -94,7 +114,7 @@ def track_contacts(frames,index,budget):
             state = parents[i-1][state]
 
 
-def separate_crossings(points, order, route, floating, junctions, center, axis, previous):
+def separate_crossings(points, order, route, floating, junctions, center, axis, previous, groove):
     """Separate two distinct strands at an interior image crossing.
 
     Project the signed depth difference on the free guides. Repeated
@@ -134,7 +154,7 @@ def separate_crossings(points, order, route, floating, junctions, center, axis, 
                 changed = True
                 if not junctions:
                     break
-                z = throat_depth(points[junctions],center,axis)
+                z = groove.throat_depth(points[junctions],center,axis)
                 # Only free depth variables can provide the remainder
                 # after an incoming guide hits the bearing cone.
                 blocked = np.asarray(junctions)[z!=points[junctions,2]]
@@ -147,7 +167,8 @@ def separate_crossings(points, order, route, floating, junctions, center, axis, 
     return {key:sign for key,sign,_ in rows}
 
 
-def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previous=None, *, adaptive=False):
+def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previous=None,
+              *, groove: Groove, adaptive=False):
     """Project a measured polyline onto the inextensible cord constraint.
 
     Each named bend has one unknown XY even if visited twice. A crossing
@@ -187,7 +208,7 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previo
                                     -lap[floating][:,~floating] @ points[~floating,2])
         if junctions:
             incoming = points[junctions]
-            z = throat_depth(incoming,frame["balls"][index],frame["axes"][index])
+            z = groove.throat_depth(incoming,frame["balls"][index],frame["axes"][index])
             active = np.asarray(junctions)[z != incoming[:,2]]
             if len(active):
                 points[junctions,2] = z
@@ -196,7 +217,7 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previo
                 points[rest,2] = np.linalg.solve(lap[rest][:,rest], -lap[rest][:,~rest] @ points[~rest,2])
         crossings = separate_crossings(points,order,route,floating,junctions,
                                        frame["balls"][index],frame["axes"][index] if junctions else None,
-                                       previous or {})
+                                       previous or {},groove)
         segments = edges @ points
         lengths = np.linalg.norm(segments, axis=1)
         error = budget - lengths.sum()
@@ -215,7 +236,7 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previo
 TRANSFER_SAMPLES = np.array([11,2,5,6,1,1,6])
 
 
-def finger_return(frame, index, side):
+def finger_return(frame, index, side, groove: Groove):
     """Resolve a marked axle -> finger -> axle turn in the groove plane.
 
     The two visits to the axle are material endpoints of this span. Keep
@@ -233,31 +254,30 @@ def finger_return(frame, index, side):
     depth = span@axis
     radial = span-depth*axis
     reach = np.linalg.norm(radial)
-    if reach <= RIM:
+    if reach <= groove.rim:
         raise ValueError(f'{frame["t"]:.3f} 秒绕指点位于杯缘投影内，请复核指位或单独描线')
     along = radial/reach
     across = side*np.cross(axis, along)
     # Leave an axial lane available for the other visit at the throat.
-    flare = min(.55, (BUTTERFLY["width"]*.32-BUTTERFLY["gap"])/(BUTTERFLY["diameter"]*.29))
-    inner = np.clip(depth*THROAT/reach, -_SLOT/2, _SLOT/2)
-    limit = _SLOT + flare*(RIM-THROAT)
-    outer = np.clip(depth*RIM/reach, -limit, limit)
-    pad = min(.008, (reach-RIM)/2)
+    inner = np.clip(depth*groove.throat/reach, -groove.slot/2, groove.slot/2)
+    limit = groove.slot + groove.flare*(groove.rim-groove.throat)
+    outer = np.clip(depth*groove.rim/reach, -limit, limit)
+    pad = min(.008, (reach-groove.rim)/2)
 
     def guide(radius, height, offset):
         return (center + radius*along + height*axis + offset*across).round(7).tolist()
 
     def leg(sign):
         tangent = point - pad*span/np.linalg.norm(span) + sign*pad*across
-        return [guide(THROAT, inner, sign*THROAT*.15),
-                guide(RIM, outer, sign*RIM*.15), tangent.round(7).tolist()]
+        return [guide(groove.throat, inner, sign*groove.throat*.15),
+                guide(groove.rim, outer, sign*groove.rim*.15), tangent.round(7).tolist()]
 
     return [axle, *leg(1), tip, *reversed(leg(-1)), end]
 
 
-def fit_return(frame, index, budget, side, *, adaptive=False):
+def fit_return(frame, index, budget, side, *, groove: Groove, adaptive=False):
     """Reserve the full return length before distributing the remaining slack."""
-    tail = finger_return(frame, index, side)
+    tail = finger_return(frame, index, side, groove)
     used = arc(np.array([anchor(frame, k) for k in tail]))[-1]
     prefix = frame["strings"][index][:-2]
     if len(prefix)+len(tail)-1 > 64:
@@ -438,6 +458,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
 
 def _fit_material(frames,division,calibration,adaptive,cord_lengths):
     from copycat.physics.length import candidate_limit, path_length, track_freehand
+    groove = Groove.for_division(division)
     freehand = DIVISIONS[division]["counterweight"]
     plan = calibration.rope if calibration else None
     totals = []
@@ -478,14 +499,14 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
             route = plan.routes[i] if calibration else []
             if i in traced:
                 crossings = fit_trace(f,index,route,budget-wound[i],traced[i],plan.offsets.get(i),
-                                      crossings,adaptive=adaptive)
+                                      crossings,groove=groove,adaptive=adaptive)
                 fixed[i] = range(len(f["strings"][index]))
                 continue
             crossings = {}
             transfer = calibration and i in plan.transfers
             if i in returns:
                 _, side = returns[i]
-                locked = fit_return(f,index,budget-wound[i],side,adaptive=adaptive)
+                locked = fit_return(f,index,budget-wound[i],side,groove=groove,adaptive=adaptive)
                 # The arm pass must retain the same throat and finger guides.
                 fixed[i] = locked
             else:
@@ -502,7 +523,7 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
         from copycat.physics.fingers import deflect_strands
         from copycat.physics.armcord import BodyProjectionError, clear_body, project
         budgets = budget-wound
-        settle(frames, index, budgets, locked_by_frame, calibration)
+        settle(frames, index, budgets, locked_by_frame, calibration, groove=groove)
         if calibration:
             # Preserve the measured wrist intercept. The outer tangent
             # may slide on the sleeve while the strand is moving, but must

@@ -5,7 +5,7 @@ import numpy as np
 
 from copycat.analysis import calibration
 from copycat.analysis.analyze import analyze, discard_detours
-from copycat.physics.cord import track_contacts, fit_slack, fit_trace, phase_schedule
+from copycat.physics.cord import Groove, track_contacts, fit_slack, fit_trace, phase_schedule
 from copycat.motion import ROOT, RIG, Motion, CORD_RADIUS, reference, ball_profile
 from copycat.checks.linecheck import check_frames, compare_lines, enforce, validate_observations, weak_span
 from copycat.physics.fingers import audit, closest_pairs, contacts, finger_report
@@ -133,10 +133,10 @@ class Tracking(unittest.TestCase):
             return dict(t=0,R=[[0.,0.,.2]]*21,balls=[[.4,0.,.5]],
                         strings=[["R10",[.2,.1,0.],"Y0"]])
         f = sample()
-        fit_trace(f,0,route,.54,.005)
+        fit_trace(f,0,route,.54,.005,groove=Groove.for_division("1A"))
         self.assertAlmostEqual(f["strings"][0][1][2],.35)
         with self.assertRaisesRegex(ValueError,"像素容差"):
-            fit_trace(sample(),0,route,1.,.005)
+            fit_trace(sample(),0,route,1.,.005,groove=Groove.for_division("1A"))
 
     def test_planar_slack(self):
         f = dict(t=0,strings=[[[0,0,.3],[.4,0,.5]]])

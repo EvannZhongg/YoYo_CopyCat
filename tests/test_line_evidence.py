@@ -7,6 +7,7 @@ from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.checks.linecheck import check_frames, enforce
 from copycat.checks.review import line_annotation, line_coverage
 from copycat.checks.straight import match_straight
+from copycat.physics.cord import Groove
 from copycat.physics.dynamics import settle
 
 
@@ -102,7 +103,7 @@ class LineEvidence(unittest.TestCase):
             f = frame("R10",[.5,0.,0.],"L7",[.5,0.,0.],"Y0")
             f["balls"][0] = [0.,0.,0.]
             spec = plan([[[120,190],[180,190]]],[hint])
-            settle([f],0,[3.],{0:set()},spec)
+            settle([f],0,[3.],{0:set()},spec,groove=Groove.for_division(spec["division"]))
             return [f["strings"][0][j][1] for j in (1,3)]
         leg = dict(span=1,evidence="return")
         self.assertEqual(solve(dict(leg,use="review")),[0.,0.])

@@ -7,7 +7,7 @@ from copycat.analysis.analyze import counterweight_track
 from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.checks.straight import check_straight
 from copycat.motion import Motion, MotionFile, motion_json, one_contact_change, reference
-from copycat.physics.cord import constrain, fit_trace
+from copycat.physics.cord import Groove, constrain, fit_trace
 from copycat.physics.dynamics import guide_rim
 from copycat.physics.length import path_length, validate_options
 
@@ -63,7 +63,7 @@ class Adaptive(unittest.TestCase):
     def test_trace_preserves_measured_bend_below_limit(self):
         f = exposure(0)
         f["strings"][0].insert(1,[.2,.1,0.])
-        fit_trace(f,0,["R10","tip","Y0"],1.,.001,adaptive=True)
+        fit_trace(f,0,["R10","tip","Y0"],1.,.001,groove=Groove.for_division("1A"),adaptive=True)
         self.assertEqual(f["strings"][0][1],[.2,.1,0.])
 
     def test_round_trip_and_phase_checks_are_on_material_not_image(self):
@@ -112,7 +112,7 @@ class Adaptive(unittest.TestCase):
         free = np.array([False,True,True,True,False])
         p = np.array([[.08,0.,.1],[.018,0.,.03],[.01,0.,.02],[.005,0.,.01],[0.,0.,0.]])
         before = p.copy()
-        guide_rim(p,path,free,[0.,0.,1.],.3,adaptive=True)
+        guide_rim(p,path,free,[0.,0.,1.],.3,groove=Groove.for_division("1A"),adaptive=True)
         np.testing.assert_equal(before,p)
 
     def test_missing_weight_interpolates_between_measured_ends(self):

@@ -1,11 +1,12 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from copycat.physics.cord import anchor, arc, constrain, fit_slack, fit_trace
+from copycat.physics.cord import Groove, anchor, arc, constrain, fit_slack, fit_trace
 from copycat.physics.armcord import arm_gaps, project
 from copycat.physics.dynamics import motion_target, settle
-from copycat.motion import CORD_RADIUS
+from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, GEOMETRY, ball_profile
 from copycat.checks.quality import rope_metrics
 
 
@@ -36,7 +37,7 @@ class RopeDynamics(unittest.TestCase):
                   for i,x in enumerate((.15,.16,.17,.24,.19,.20,.21))]
         locks = {i:fit_slack(f,0,.57) for i,f in enumerate(frames)}
         before = rope_metrics(frames)
-        settle(frames,0,np.full(len(frames),.57),locks,None)
+        settle(frames,0,np.full(len(frames),.57),locks,None,groove=Groove.for_division("1A"))
         after = rope_metrics(frames)
         self.assertLess(after["secondDifferenceMm"],before["secondDifferenceMm"]*.5)
         self.assertGreater(before["turnsOver90"],0)
@@ -64,13 +65,49 @@ class RopeDynamics(unittest.TestCase):
                 self.assertGreater(np.ptp(p[:,0]),.05)
                 np.testing.assert_allclose(p[[0,-1],0],index)
 
+    def test_both_cords_follow_the_division_profile_without_leaking_between_solves(self):
+        def solve():
+            f = exposure(0.,[.41,0.,.14])
+            f["L"][10] = [0.,1.,0.]
+            f["balls"].append([.41,1.,.14])
+            f["axes"].append([0.,0.,1.])
+            f["strings"].append(["L10","Y1"])
+            f["confidence"].append(1.)
+            constrain([f],"3A",cord_lengths=[.65])
+            return np.array([positions(f,i)[-3:-1]-f["balls"][i] for i in range(2)])
+
+        original = solve()
+        trial = dict(ball_profile("3A"),diameter=68,gap=2.5)
+        with patch.dict(CATALOG["profiles"],trial=trial), patch.dict(DIVISIONS["3A"],profile="trial"):
+            moved = solve()
+            self.assertFalse(np.allclose(moved,original))
+            np.testing.assert_allclose(moved[0],moved[1],atol=1e-7)
+            rim, throat = moved[0]
+            margin = GEOMETRY["grooveMarginMm"]/1000
+            self.assertGreater(np.linalg.norm(rim[:2]),trial["diameter"]/2000+CORD_RADIUS)
+            self.assertAlmostEqual(np.linalg.norm(throat[:2]),
+                                   trial["diameter"]/2000*GEOMETRY["throatRatio"]+margin,delta=1e-7)
+            self.assertLessEqual(abs(throat[2])+CORD_RADIUS+margin,trial["gap"]/2000+1e-7)
+        np.testing.assert_allclose(solve(),original)
+
+    def test_traced_junction_respects_the_selected_slot(self):
+        route = ["R10","bend","Y0","bend","Y0"]
+        f = exposure(0.,[.2,0.,.1],[.15,0.,0.],"Y0",[.15,0.,0.])
+        profile = dict(ball_profile("1A"),diameter=68,gap=2.5)
+        with patch.dict(CATALOG["profiles"],trial=profile), patch.dict(DIVISIONS["1A"],profile="trial"):
+            groove = Groove.for_division("1A")
+            fit_trace(f,0,route,.5,.001,groove=groove,adaptive=True)
+            p = positions(f)
+            np.testing.assert_array_equal(p[1],p[3])
+            self.assertAlmostEqual(p[2,2]-p[1,2],.05*groove.slot/groove.throat,delta=1e-7)
+
     def test_image_crossing_keeps_order_and_depth_lock(self):
         route = ["R10","a","b","Y0"]
         length = .2+2*np.sqrt(.2**2+.2**2)
         order = {}
         for z in (.1,-.1):
             f = exposure(0.,[.2,0.,0.],[.2,.2,0.],[0.,.2,0.])
-            order = fit_trace(f,0,route,length,.001,{"a":z},order)
+            order = fit_trace(f,0,route,length,.001,{"a":z},order,groove=Groove.for_division("1A"))
             p = positions(f)
             a,b,c,d = p
             u,v = np.linalg.solve(np.stack([b-a,c-d],axis=1)[:2],(c-a)[:2])

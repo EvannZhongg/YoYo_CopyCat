@@ -1,7 +1,7 @@
 """Reconcile the estimated depth and guide positions with the available cord."""
 import numpy as np
 
-from copycat.physics.cord import anchor, arc, fit_trace
+from copycat.physics.cord import Groove, anchor, arc, fit_trace
 from copycat.checks.linecheck import compare_lines, line_targets, projection
 from copycat.rig.skeleton import normalize
 
@@ -56,6 +56,7 @@ def fit_depth(frames, spec, bounds):
     """
     lower,upper = bounds
     traced, offsets = spec.rope.traced, spec.rope.offsets
+    groove = Groove.for_division(spec["division"]) if traced else None
     budgets = spec.rope.budgets
     z = np.array([f["balls"][0][2] for f in frames])
     correction = np.zeros(len(frames))
@@ -78,7 +79,7 @@ def fit_depth(frames, spec, bounds):
                 return arc(np.array([anchor(g,k) for k in pins]))[-1]<=budget
             try:
                 order = fit_trace(g,0,route,budget,traced[i],offsets.get(i),crossings,
-                                  adaptive=spec["lengthMode"]=="adaptive")
+                                  groove=groove,adaptive=spec["lengthMode"]=="adaptive")
             except ValueError:
                 return False
             marks = spec.fit_observations[i]

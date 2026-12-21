@@ -96,7 +96,9 @@ node yoyo.mjs quality before.json after.json
 
 ## 组别规则
 
-[模型清单](../models/manifest.json) 的 `divisions` 同时供 Python 和浏览器读取。按组别各自的能力选择算法，避免按球型推断组别。播放器和 Skill 的帧间采样使用当前 division 的 profile。`playback.sample` 将选中的球型参数交给 `sample.mjs`，绳路插值和球槽绘制共用这些参数。球壳内壁中段的相对半径 `wallMidRatio` 也在对应 profile 中，供显示、球槽和净距检查读取。
+[模型清单](../models/manifest.json) 的 `divisions` 同时供 Python 和浏览器读取。按组别各自的能力选择算法，避免按球型推断组别。[Groove.for_division](../copycat/physics/cord.py) 通过 `ball_profile(division)` 读取当前球型，将毫米换算为米。实测线深度预检和材料求解都从这里取得进槽限制。一次材料求解中的所有帧和绳共用同一份只读几何参数。
+
+播放器和 Skill 采样使用相同的球型，`playback.sample` 将选中的 profile 传给 `sample.mjs`。内壁中段的径向位置由 profile 的 `wallMidRatio` 决定，轴向位置由 `geometry.wallMidWidthRatio` 决定。两者分别相对球半径和半宽。求解与球槽绘制从喉口到该点计算斜率，以 `geometry.maxFlareSlope` 为上限。
 
 | 组别 | 球和绳数量 | 绳头 → 绳尾 | 绳长求解 | 标定、球槽绘制和帧间复核 |
 | --- | --- | --- | --- | --- |

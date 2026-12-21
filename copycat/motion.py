@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
 CATALOG = json.loads((MODELS / "manifest.json").read_text("utf8"))
 DIVISIONS = CATALOG["divisions"]
-BUTTERFLY = CATALOG["profiles"]["butterfly"]
 RIG = CATALOG["rig"]
 GEOMETRY = CATALOG["geometry"]
 CORD_RADIUS = CATALOG["cordDiameterMm"]/2000

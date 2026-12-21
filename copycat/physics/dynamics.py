@@ -5,7 +5,7 @@ support geometry. Never displace a named contact or use Z to correct length.
 """
 import numpy as np
 
-from copycat.physics.cord import BUTTERFLY, RIM, THROAT, anchor, arc, throat_depth
+from copycat.physics.cord import Groove, anchor, arc
 from copycat.motion import CORD_RADIUS, GEOMETRY, reference
 
 # 7 mm finger capsule plus a small safety allowance and the physical cord.
@@ -69,7 +69,7 @@ def length_gradient(p):
     return lengths.sum(), -np.diff(unit,axis=0,prepend=[[0.,0.]],append=[[0.,0.]])
 
 
-def guide_rim(p, path, free, axis, budget, index=0, *, adaptive=False):
+def guide_rim(p, path, free, axis, budget, index=0, *, groove: Groove, adaptive=False):
     """Route steep, well-sampled free spans over the lip of the cup.
 
     A strand approaching from behind cannot go straight down the axle.
@@ -89,7 +89,7 @@ def guide_rim(p, path, free, axis, budget, index=0, *, adaptive=False):
             z = offsets@axis
             radial = offsets-z[:,None]*axis
             r = np.linalg.norm(radial,axis=1)
-            if r[0]>=RIM or r[1]>=RIM or abs(z[1])<BUTTERFLY["gap"]/2000:
+            if r[0]>=groove.rim or r[1]>=groove.rim or abs(z[1])<groove.half_gap:
                 continue
             # The first particle can lie inside the hub. Take the direction
             # further out to avoid a 180 degree reversal from sub-mm noise.
@@ -100,13 +100,13 @@ def guide_rim(p, path, free, axis, budget, index=0, *, adaptive=False):
             # On a short, densely sampled leg forcing the second particle
             # to the lip can send the third straight back into the cup.
             # Leave that local surface wrap to the bearing renderer.
-            if adaptive and radial[2] @ d < RIM:
+            if adaptive and radial[2] @ d < groove.rim:
                 continue
             side = np.sign(z[1])
             a,b,_ = ids
             proposal = p.copy()
-            proposal[a] = p[i]+THROAT*d+.0008*side*axis
-            proposal[b] = p[i]+RIM*d+min(abs(z[1]),.009)*side*axis
+            proposal[a] = p[i]+groove.throat*d+min(.0008,groove.slot)*side*axis
+            proposal[b] = p[i]+groove.rim*d+min(abs(z[1]),.009)*side*axis
             # With all other depths fixed, the shortest remaining length
             # follows straight XY chords parameterized by absolute Z travel.
             trial = mobile.copy()
@@ -145,7 +145,7 @@ def motion_target(frames, i, index, s):
     return target,s<=min(first,last)
 
 
-def settle(frames,index,budgets,locks,calibration):
+def settle(frames,index,budgets,locks,calibration,*,groove: Groove):
     """Fit the ridges first, then sweep both ways over the whole take."""
     records = {}
     # A side constraint selects an exit from deep arm penetration.
@@ -163,14 +163,14 @@ def settle(frames,index,budgets,locks,calibration):
             scale = calibration["pixelsPerMeter"]
         records[i] = strokes,scale,budgets[i],locked,hints
         if calibration:
-            simulate(frames,i,index,*records[i])
+            simulate(frames,i,index,*records[i],groove=groove)
     for order in (reversed(records),records):
         for i in order:
             if i not in arm_intervals:
-                simulate(frames,i,index,*records[i],refine=True)
+                simulate(frames,i,index,*records[i],groove=groove,refine=True)
 
 
-def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), refine=False):
+def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), *, groove: Groove, refine=False):
     """Fit inertia, measured ridges and contact within the exposed length.
 
     A bending energy couples neighbours so an isolated measurement cannot
@@ -298,14 +298,14 @@ def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), refine=
     # Slide the first free particle of a resolved entry edge into the
     # throat before removing length error. Never pull a remote guide or
     # the hidden return strand into the gap.
-    mobile = guide_rim(p,path,free,f["axes"][index],budget,index,adaptive=adaptive)
+    mobile = guide_rim(p,path,free,f["axes"][index],budget,index,groove=groove,adaptive=adaptive)
     # A long edge crosses the same throat as a short one. Test its slope
     # even when the nearest free vertex is outside the cup envelope.
     incoming = [j for k,key in enumerate(path) if key==f"Y{index}"
                 for j in (k-1,k+1) if 0<=j<n and mobile[j]]
     for _ in range(48):
         if incoming:
-            p[incoming,2] = throat_depth(p[incoming],f["balls"][index],f["axes"][index])
+            p[incoming,2] = groove.throat_depth(p[incoming],f["balls"][index],f["axes"][index])
         length,gradient = length_gradient(p)
         if abs(length-budget)<1e-7 or (adaptive and length <= budget):
             f["strings"][index] = [point.round(7).tolist() if movable else key
