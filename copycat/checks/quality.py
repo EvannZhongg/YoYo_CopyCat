@@ -3,6 +3,7 @@ import numpy as np
 
 from copycat.physics.cord import anchor, arc
 from copycat.motion import RIG
+from copycat.rig.skeleton import normalize, palm_axis
 
 
 def rope_metrics(frames, index=0, samples=129):
@@ -38,19 +39,29 @@ def rope_metrics(frames, index=0, samples=129):
 
 def rig_metrics(frames):
     body = np.array([f["body"] for f in frames])
-    def statistics(mm):
+    def statistics(values):
         return {label:round(float(v),3) for label,v in
-                zip(("min","median","p95","max"),np.percentile(mm,[0,50,95,100]))}
+                zip(("min","median","p95","max"),np.percentile(values,[0,50,95,100]))}
 
     def lengths(delta):
         return np.linalg.norm(delta,axis=-1)*1000
 
     result = dict(shinMm=statistics(lengths(body[:,13:15]-body[:,15:17])))
-    for side in ("L","R"):
+    for i,side in enumerate(("L","R")):
         h = np.array([f[side] for f in frames])
+        elbow = body[:,7+i]
+        wrist = body[:,9+i]
+        forearm = normalize(wrist-elbow)
+        axis = palm_axis(h)
+        valid = (np.linalg.norm(axis,axis=1)>.99) & (np.linalg.norm(forearm,axis=1)>.99)
+        bend = np.degrees(np.arccos(np.clip((forearm*axis).sum(1),-1.,1.)))
         bones = np.diff(h[:,1:].reshape(-1,5,4,3),axis=2)
         tips = h[:,4::4]-h[:,:1]
         result[side] = dict(
+            wristBendDeg=statistics(bend[valid]) if valid.any() else None,
+            wristReviewFrames=np.flatnonzero(valid & (bend>90)).tolist(),
+            elbowStepMm=statistics(lengths(np.diff(elbow,axis=0))),
+            wristStepMm=statistics(lengths(np.diff(wrist,axis=0))),
             knuckleSpacingMm=statistics(lengths(np.diff(h[:,5::4],axis=1))),
             fingerLengthErrorMm=statistics(abs(lengths(bones)-np.array(RIG["fingers"])*1000)),
             tipStepMm=statistics(lengths(np.diff(tips,axis=0))),

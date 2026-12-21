@@ -1,6 +1,7 @@
 """Contact guards for the parametric rig. Shoulder midpoint is the origin."""
 import numpy as np
 from copycat.motion import CATALOG, RIG
+from copycat.rig.skeleton import filtered
 
 
 def ball_radius(division):
@@ -32,45 +33,94 @@ def finger_midpoints(hand):
     return ((fingers[...,1:,:]+fingers[...,:-1,:])*.5).reshape(*hand.shape[:-2],15,3)
 
 
-def clearance(frame, radius, index):
-    """Bound the ball by its circumscribed sphere against hand/arm capsules."""
+def _arm_bounds(frame, radius, index):
+    """Bound the ball against the hand/arm capsules on the working side."""
     ball = np.array(frame["balls"][index])
     body = np.array(frame["body"])
-    guard = .155
+    back,front = np.inf,-np.inf
     for side,el,wr in (("L",7,9),("R",8,10)):
         hand = np.asarray(frame[side])
         # Sample cylinders as overlapping spheres, padding for sample spacing.
         palm = np.linspace(hand[0],hand[9],6)
         arm_pts = np.linspace(body[el],body[wr],16)
-        pts = np.vstack([hand, finger_midpoints(hand), palm, arm_pts])
-        buffer = np.r_[np.full(36,.013),np.full(6,.042),np.linspace(.056,.035,16)]
+        upper = np.linspace(body[el-2],body[el],16)
+        pts = np.vstack([hand, finger_midpoints(hand), palm, arm_pts, upper])
+        buffer = np.r_[np.full(36,.013),np.full(6,.042),np.linspace(.056,.035,16),
+                       np.linspace(.069,.052,16)]
         inside = (radius+buffer+.003)**2-((pts[:,:2]-ball[:2])**2).sum(axis=1)
         mask = inside>0
         if mask.any():
-            guard=max(guard,float(np.max(pts[mask,2]+np.sqrt(inside[mask]))))
-    return max(guard,ball[2])
+            z = pts[mask,2]
+            dz = np.sqrt(inside[mask])
+            back = min(back,(z-dz).min())
+            front = max(front,(z+dz).max())
+    return back,front
+
+
+def clearance(frame, radius, index):
+    return max(.155,_arm_bounds(frame,radius,index)[1],frame["balls"][index][2])
+
+
+def _turn_depth(frames,body,points,radius,index,facing):
+    """Fit a continuous camera depth when the working plane changes sides."""
+    prior = np.asarray(points)[:,2]
+    predicted = filtered(prior,8)
+    head_z = body[:,3:5,2].mean(1)
+    bound = head_depth(body,np.asarray(points),radius)-head_z
+    lower = np.full(len(points),-np.inf)
+    upper = np.full(len(points),np.inf)
+    # Keep the same side throughout a swept head crossing.
+    edges = np.flatnonzero(np.diff(np.r_[False,np.isfinite(bound),False]))
+    for start,stop in edges.reshape(-1,2):
+        s = slice(start,stop)
+        if facing[s].max()>.5 or (predicted[s]-head_z[s]).mean()>=0:
+            lower[s] = head_z[s]+bound[s]
+        else:
+            upper[s] = head_z[s]-bound[s]
+    if index is not None:
+        for j,f in enumerate(frames):
+            back,front = _arm_bounds(f,radius,index)
+            if facing[j]>.5:
+                lower[j] = max(lower[j],front,.155)
+                continue
+            # In profile the ball can pass the shoulder plane in open space.
+            if abs(points[j][0])<.25 and -.55<points[j][1]<.06:
+                back,front = min(back,-.155),max(front,.155)
+            if back>front:
+                continue
+            if lower[j]>back or (upper[j]>=front and predicted[j]>(back+front)/2):
+                lower[j] = max(lower[j],front)
+            else:
+                upper[j] = min(upper[j],back)
+    return _smooth_depth(prior,lower,upper)
 
 
 def separate(frames,division):
     body = np.array([f["body"] for f in frames])
+    facing = (body[:,5,0]-body[:,6,0])/RIG["shoulders"]
 
-    def apply(points, radius, depth):
-        depth = np.maximum(depth,head_depth(body,np.asarray(points),radius))
-        # Ease in/out on both sides of an occlusion, including frame zero.
-        for seq in (range(1,len(depth)),range(len(depth)-2,-1,-1)):
-            for j in seq:
-                k = j-seq.step
-                dt = abs(frames[j]["t"]-frames[k]["t"])
-                depth[j] = max(depth[j],depth[k]-dt*1.25)
+    def apply(points, radius, index=None):
+        if (facing<0).any():
+            depth = _turn_depth(frames,body,points,radius,index,facing)
+        else:
+            depth = np.asarray(points)[:,2] if index is None else [
+                clearance(f,radius,index) for f in frames]
+            depth = np.maximum(depth,head_depth(body,np.asarray(points),radius))
+            # Ease in/out on both sides of an occlusion, including frame zero.
+            for seq in (range(1,len(depth)),range(len(depth)-2,-1,-1)):
+                for j in seq:
+                    k = j-seq.step
+                    dt = abs(frames[j]["t"]-frames[k]["t"])
+                    depth[j] = max(depth[j],depth[k]-dt*1.25)
         for p,z in zip(points,depth):
             p[2] = round(float(z),5)
 
     radius = ball_radius(division)
     for i in range(len(frames[0]["balls"])):
-        apply([f["balls"][i] for f in frames],radius,[clearance(f,radius,i) for f in frames])
+        apply([f["balls"][i] for f in frames],radius,i)
     if division=="5A":
         points = [f["weight"] for f in frames]
-        apply(points,CATALOG["counterweight"]["diameterMm"]/2000,[p[2] for p in points])
+        apply(points,CATALOG["counterweight"]["diameterMm"]/2000)
     return frames
 
 
@@ -119,10 +169,15 @@ def resolve_depth(frames, behind):
     lower,upper = capsule_bounds(poses,behind,radius)
     if (lower>upper).any():
         raise ValueError(f"遮挡标定与骨架冲突，请检查帧 {np.flatnonzero(lower>upper)}")
+    z = _smooth_depth(target,lower,upper)
+    for f,value in zip(frames,z):
+        f["balls"][0][2] = round(float(value),5)
+    return lower,upper
+
+
+def _smooth_depth(target,lower,upper):
     z = np.clip(target,lower,upper)
     for _ in range(60):
         padded = np.pad(z,1,mode="edge")
         z = np.clip((target+6*(padded[:-2]+padded[2:]))/13,lower,upper)
-    for f,value in zip(frames,z):
-        f["balls"][0][2] = round(float(value),5)
-    return lower,upper
+    return z

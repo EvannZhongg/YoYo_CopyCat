@@ -125,6 +125,30 @@ def arm_scale(xy, scores, yaw):
     return float(np.clip(evidence/.95,.90,1.))
 
 
+def estimate_yaw(xy, scores):
+    """Use shoulder foreshortening for magnitude and the face for turn side."""
+    shoulders = xy[:,5]-xy[:,6]
+    reliable = scores[:,5:7].min(1)>.45
+    span = filtered(_track(shoulders,reliable,[RIG["shoulders"],0.]),4)
+    # Suppress small width variations from shrugs, clothing and detector noise.
+    facing = np.clip(span[:,0]/(.84*RIG["shoulders"]),-1.,1.)
+    nose = xy[:,0]-xy[:,5:7].mean(1)
+    visible = reliable & (scores[:,0]>.45) & (nose[:,1]>.04)
+    lateral = filtered(_track(nose,visible,[0.,.15]),6)[:,0]
+    # Choose one side per excursion at the clearest profile. Glancing the
+    # other way or losing the face mid-turn must not flip the whole rig.
+    yaw = np.zeros(len(xy))
+    edges = np.flatnonzero(np.diff(np.r_[False,facing<1,False]))
+    for start,stop in edges.reshape(-1,2):
+        section = slice(start,stop)
+        known = visible[section] & (abs(lateral[section])>.035)
+        if not known.any():
+            continue
+        best = np.where(known,abs(facing[section]),np.inf).argmin()
+        yaw[section] = np.sign(lateral[start+best])*np.arccos(facing[section])
+    return filtered(yaw,8)
+
+
 def reconstruct_body(xy, scores, *, yaw=None, scale=1.):
     """Lift shoulder-relative metric image points to the viewer's rig.
 
@@ -134,32 +158,48 @@ def reconstruct_body(xy, scores, *, yaw=None, scale=1.):
     """
     xy = np.asarray(xy)[:,:17]
     scores = np.asarray(scores)
-    calibrated = yaw is not None
-    if not calibrated:
-        yaw = np.zeros(len(xy))
+    if yaw is None:
+        return estimate_pose(xy,scores,{},scale=scale)[0]
+    return _torso(xy,scores,yaw,scale)
+
+
+def _torso(xy,scores,yaw,scale):
     body = np.zeros((len(xy),17,3))
     shoulders = xy[:,5]-xy[:,6]
+    # Unwrap the shoulder order on the rear side of a turn. A near-profile
+    # observation carries almost no information about shoulder elevation.
+    shoulders = shoulders*np.where(np.cos(yaw[:,None])<0,-1.,1.)
     valid = (scores[:,5:7].min(1)>.32) & (shoulders[:,0]>.055)
     axis = normalize(filtered(_track(shoulders,valid,[1.,0.])))
     half = np.c_[axis*np.cos(yaw[:,None]),-np.sin(yaw)]*RIG['shoulders']*scale/2
     body[:,5],body[:,6] = half,-half
     _face(body,xy,scores,yaw)
     _legs(body,xy,scores,yaw)
-    for i,side in enumerate(('L','R')):
-        el,wr = 7+i,9+i
-        sign = 1-2*i
+    for el,sign in ((7,1),(8,-1)):
         elbow = _track(xy[:,el],scores[:,el]>.32,[sign*.26,-.23])
         body[:,el,:2] = filtered(elbow)
-        if calibrated:
-            continue
-        wrist = _track(xy[:,wr],scores[:,wr]>.32,[sign*.16,-.17])
-        upper = np.sum((elbow-half[:,:2]*sign)**2,axis=1)
-        lower = np.sum((wrist-elbow)**2,axis=1)
-        depth = (np.sqrt(np.maximum(.095**2,RIG['upperArm']**2-upper))+
-                 np.sqrt(np.maximum(.085**2,RIG['forearm']**2-lower)))
-        target = np.c_[wrist,filtered(np.clip(depth,.235,.46),4)]
-        solve_arm(body,np.zeros((len(xy),1,3)),0,target,side,scale=scale)
     return body
+
+
+def estimate_pose(xy,scores,hands,*,scale=1.):
+    """Lift both wrists and fit the observed hands before attaching the cord."""
+    yaw = estimate_yaw(xy,scores)
+    body = _torso(xy,scores,yaw,scale)
+    solved = {}
+    for i,side in enumerate(("L","R")):
+        el,wr = 7+i,9+i
+        sign = 1-2*i
+        shoulder,elbow = body[:,5+i],body[:,el,:2]
+        wrist = _track(xy[:,wr],scores[:,wr]>.32,[sign*.16,-.17])
+        upper = np.sum((elbow-shoulder[:,:2])**2,axis=1)
+        lower = np.sum((wrist-elbow)**2,axis=1)
+        depth = (np.sqrt(np.maximum(.095**2,(RIG['upperArm']*scale)**2-upper))+
+                 np.sqrt(np.maximum(.085**2,(RIG['forearm']*scale)**2-lower)))
+        z = shoulder[:,2]+np.cos(yaw)*np.clip(depth,.235,.46)
+        target = np.c_[wrist,filtered(z,4)]
+        hand = hands[side] if side in hands else np.zeros((len(xy),1,3))
+        solved[side] = solve_arm(body,hand,0,target,side,scale=scale)
+    return body,solved
 
 
 def _limit_cosine(direction, axis, lower, upper):
@@ -206,7 +246,11 @@ def _fit_palm(hand, index, target, shoulder, across, forward, near, far, down):
     fitted = _limit_cosine(fitted,normalize(arm),(base-far**2)/denom,
                            (base-near**2)/denom)
 
-    # Shortest rotation of the entire palm, including unpinned fingers.
+    return _rotate_hand(hand,direction,fitted)
+
+
+def _rotate_hand(hand, direction, fitted):
+    """Shortest rotation of the entire palm, including unpinned fingers."""
     sine_axis = np.cross(direction,fitted)
     cosine = np.sum(direction*fitted,axis=1,keepdims=True)
     axis = normalize(sine_axis)
@@ -216,6 +260,11 @@ def _fit_palm(hand, index, target, shoulder, across, forward, near, far, down):
     normal = np.cross(axis[:,None],hand)
     return (hand + np.cross(sine_axis[:,None],hand) +
             (1-cosine[:,None])*np.cross(axis[:,None],normal))
+
+
+def palm_axis(hand):
+    """Wrist to the centre of the four non-thumb knuckles."""
+    return normalize(hand[:,[5,9,13,17]].mean(1)-hand[:,0])
 
 
 def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
@@ -231,23 +280,51 @@ def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
     down = normalize(body[:,11]+body[:,12])
     across = normalize(body[:,5]-body[:,6])
     forward = normalize(np.cross(down,across))
-    if index:
-        hand = _fit_palm(hand,index,target,shoulder,across,forward,near,far,down)
-    delta = target-hand[:,index]-shoulder
-    u = normalize(delta)
-    u[np.linalg.norm(delta,axis=1)<1e-8] = [0.,0.,1.]
-    d = np.clip(np.linalg.norm(delta,axis=1,keepdims=True),near,far)
-    wrist = shoulder+u*d
-    h = (d*d+a*a-b*b)/(2*d)
-    center = shoulder+h*u
+    for attempt in range(2):
+        if index:
+            hand = _fit_palm(hand,index,target,shoulder,across,forward,near,far,down)
+        delta = target-hand[:,index]-shoulder
+        u = normalize(delta)
+        u[np.linalg.norm(delta,axis=1)<1e-8] = [0.,0.,1.]
+        d = np.clip(np.linalg.norm(delta,axis=1,keepdims=True),near,far)
+        wrist = shoulder+u*d
+        h = (d*d+a*a-b*b)/(2*d)
+        center = shoulder+h*u
+        radius = np.sqrt(np.maximum(0,a*a-h*h))
+        palm = palm_axis(hand) if hand.shape[1]==21 else None
+        elbow = _elbow_path(body[:,el,:2],elbow_marks,wrist,palm,center,u,radius,
+                            across,forward,down)
+        if palm is None or attempt:
+            break
+        # Near extension there may be no suitable elbow on the circle.
+        # Rotate the rigid hand about its pin and recompute reach once.
+        forearm = normalize(wrist-elbow)
+        fitted = _limit_cosine(palm,forearm,np.cos(np.deg2rad(76)),1.)
+        if np.array_equal(palm,fitted):
+            break
+        hand = _rotate_hand(hand,palm,fitted)
+        if not index:  # Rotation about the wrist leaves the arm unchanged.
+            break
+    body[:,el] = elbow
+    body[:,wr] = wrist
+    return hand+wrist[:,None]
+
+
+def _elbow_path(observed,elbow_marks,wrist,palm,center,u,radius,across,forward,down):
     reference = np.where(abs(u[:,1:2])<.98,[0.,1.,0.],[1.,0.,0.])
     v = normalize(np.cross(u,reference))
     w = np.cross(u,v)
     theta = np.arange(96)[None,:,None]*(2*np.pi/96)
-    circle = center[:,None]+np.sqrt(np.maximum(0,a*a-h*h))[:,None]*(
+    circle = center[:,None]+radius[:,None]*(
         np.cos(theta)*v[:,None]+np.sin(theta)*w[:,None])
-    diff = circle[:,:,:2]-body[:,None,el,:2]
-    cost = (diff**2).sum(2)+.12*(circle[:,:,2]-.145)**2
+    diff = circle[:,:,:2]-observed[:,None]
+    depth = (circle*forward[:,None]).sum(2)
+    cost = (diff**2).sum(2)+.12*(depth-.145)**2
+    if palm is not None:
+        # A good elbow projection can still fold the wrist back on itself.
+        # Penalise only the part outside a generous wrist cone.
+        alignment = (normalize(wrist[:,None]-circle)*palm[:,None]).sum(2)
+        cost += .24*np.maximum(0,np.cos(np.deg2rad(72))-alignment)**2
     if elbow_marks is not None:
         xy,weight = elbow_marks
         cost += weight*((circle[:,:,:2]-xy[:,None])**2).sum(2)
@@ -264,12 +341,12 @@ def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
         cost += torso*2*np.minimum(0,z+.015)**2
         waist = np.interp(height,[.085,.154,.22,.29,.35,.405,.493],
                           [.193,.181,.158,.146,.143,.138,.164])
-        radius = .065-.024*alpha
+        padding = .065-.024*alpha
         x = (p*lateral[:,None]).sum(2)
-        cost += torso*4*np.maximum(0,1-(x/(waist+radius))**2-(z/(waist*.595+radius))**2)**2
+        cost += torso*4*np.maximum(0,1-(x/(waist+padding))**2-(z/(waist*.595+padding))**2)**2
     parents = []
     merit = cost[0]
-    for i in range(1,len(body)):
+    for i in range(1,len(circle)):
         distance = circle[i,:,None]-circle[i-1,None,:]
         transitions = merit[None,:]+4*(distance**2).sum(2)
         parents.append(transitions.argmin(1))
@@ -277,10 +354,8 @@ def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
     best = [merit.argmin()]
     for row in reversed(parents):
         best.append(row[best[-1]])
-    preferred = filtered(circle[np.arange(len(body)),best[::-1]],2)-center
+    preferred = filtered(circle[np.arange(len(circle)),best[::-1]],2)-center
     radial = preferred-u*(u*preferred).sum(1,keepdims=True)
     direction = np.where(np.linalg.norm(radial,axis=1,keepdims=True)>1e-8,
                          normalize(radial),v)
-    body[:,el] = center+direction*np.sqrt(np.maximum(0,a*a-h*h))
-    body[:,wr] = wrist
-    return hand+wrist[:,None]
+    return center+direction*radius

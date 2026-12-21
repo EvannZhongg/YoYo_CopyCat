@@ -2,9 +2,11 @@ import unittest
 
 import numpy as np
 
+from copycat.analysis.analyze import filter_points
 from copycat.physics.collision import finger_midpoints
 from copycat.motion import RIG
-from copycat.rig.skeleton import ANKLE_Y, HIPS, SHIN, THIGH, TORSO, reconstruct_body, solve_arm
+from copycat.rig.skeleton import (ANKLE_Y, HIPS, SHIN, THIGH, TORSO, normalize,
+                                  palm_axis, reconstruct_body, solve_arm)
 
 
 class Skeleton(unittest.TestCase):
@@ -46,6 +48,41 @@ class Skeleton(unittest.TestCase):
         result = reconstruct_body(self.xy,self.scores)
         np.testing.assert_allclose(result,ref,atol=1e-10)
         self.check_lengths(reconstruct_body(self.xy,np.zeros_like(self.scores)))
+
+    def test_repair_before_filtering_preserves_neighboring_shoulders(self):
+        expected = self.xy.copy()
+        self.xy[4:6,5] = np.nan
+        self.xy[5,8] = 20.
+        self.scores[5,8] = .1
+        np.testing.assert_allclose(filter_points(self.xy,self.scores),expected)
+
+    def test_turn_uses_shoulder_order_and_keeps_side_through_occlusion(self):
+        for sign in (1,-1):
+            xy = np.repeat(self.xy[:1],41,axis=0)
+            yaw = np.linspace(0,np.pi,len(xy))
+            xy[:,5,0] = .1975*np.cos(yaw)
+            xy[:,6,0] = -xy[:,5,0]
+            xy[:,0,0] = sign*.12*np.sin(yaw)
+            scores = np.ones(xy.shape[:2])
+            scores[17:24,0] = 0.
+            body = reconstruct_body(xy,scores)
+            self.check_lengths(body)
+            self.assertLess(sign*body[20,5,2],-.17)
+            self.assertLess(body[-1,5,0],-.18)
+            self.assertLess(np.linalg.norm(np.diff(body[:,5],axis=0),axis=1).max(),.05)
+
+    def test_folded_palm_is_rotated_as_one_piece(self):
+        body = reconstruct_body(self.xy,self.scores)
+        local = np.zeros((len(body),21,3))
+        local[:,:,2] = -np.linspace(0,.16,21)
+        target = body[:,5]+[0.,0.,.52]
+        hand = solve_arm(body,local,0,target,"L")
+        alignment = (palm_axis(hand)*normalize(body[:,9]-body[:,7])).sum(1)
+        self.assertGreater(alignment.min(),.2)
+        np.testing.assert_allclose(hand[:,0],target)
+        np.testing.assert_allclose(np.linalg.norm(hand-hand[:,:1],axis=2),
+                                   np.linalg.norm(local,axis=2))
+        self.check_lengths(body)
 
     def test_grip_and_rigid_hand_survive_wrist_projection(self):
         body = reconstruct_body(self.xy,self.scores,yaw=np.zeros(len(self.xy)))

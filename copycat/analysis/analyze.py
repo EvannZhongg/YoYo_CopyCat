@@ -4,7 +4,7 @@ from itertools import islice
 from copycat.analysis.sampling import open_video
 from copycat.physics.collision import separate
 from copycat.rig.hand import hand_pose
-from copycat.rig.skeleton import filtered, reconstruct_body, normalize
+from copycat.rig.skeleton import estimate_pose, filtered, normalize
 from copycat.physics.cord import constrain
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -234,14 +234,14 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
     origin_xy = points[:,[5,6]].mean(1)
     projected_pose = (points-origin_xy[:,None])*[1,-1]*RIG["shoulders"]/np.asarray(spans)[:,None,None]
     scores = np.asarray(scores)
-    bodies = reconstruct_body(projected_pose,scores)
     local_hands = {}
     for key,side,base in (("L",-1,91),("R",1,112)):
         confidence = scores[:,base:base+21]
         local_hands[key] = hand_pose(projected_pose[:,base:base+21],side,confidence)
+    bodies,solved = estimate_pose(projected_pose,scores,local_hands)
     for t,(origin,span) in enumerate(zip(origin_xy,spans)):
         body = bodies[t]
-        hands = {key:local_hands[key][t]+body[wr] for key,wr in (("L",9),("R",10))}
+        hands = {key:solved[key][t] for key in ("L","R")}
         balls,strings,quality = [],[],[]
         weight = None
         for i,(track,q) in enumerate(tracks_[:count]):
@@ -346,6 +346,23 @@ def chapters(frames, fps):
     return steps
 
 
+def filter_points(points, scores):
+    """Repair unreliable samples before they touch neighbours or the shoulder origin."""
+    pts = np.array(points, dtype=float, copy=True)
+    valid = (np.asarray(scores)>.32) & np.isfinite(pts).all(2)
+    for j in np.flatnonzero(~valid.all(0)):
+        good = np.flatnonzero(valid[:,j])
+        if len(good):
+            for axis in pts[:,j].T:
+                axis[:] = np.interp(np.arange(len(pts)),good,axis[good])
+        elif j in (5,6):
+            raise ValueError("无法确定双肩位置，请使用双肩清晰入画的视频")
+        else:
+            pts[:,j] = 0.
+    pts[1:-1] = .2*pts[:-2]+.6*pts[1:-1]+.2*pts[2:]
+    return pts
+
+
 def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
             calibration=None, automatic=True):
     from copycat.analysis.calibration import lookup, reconstructed
@@ -385,6 +402,8 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
                 for im,p,cf in zip(images,raw,conf):
                     span = max(20.,norm(p[5]-p[6]),norm(p[5]-p[11])*.69)
                     if spans:
+                        if min(cf[5],cf[6],cf[11])<=.32:
+                            span = spans[-1]
                         span = spans[-1]*.87+.13*span
                     if spec_marks is None:
                         grey = cv2.cvtColor(im,cv2.COLOR_BGR2GRAY)
@@ -406,8 +425,7 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
                 report(min(89,int(90*(first+len(images))/plan.count)))
     if len(points)<2 or np.mean(np.array(scores)[:,5:11])<.32:
         raise ValueError("没有识别到清晰的上半身，请使用人物居中、双手可见的视频")
-    pts = np.array(points)
-    pts[1:-1] = .2*pts[:-2]+.6*pts[1:-1]+.2*pts[2:]
+    pts = filter_points(points,scores)
     if spec_marks is not None:
         report(92)
         frames,steps = reconstructed(pts,scores,times,spec_marks)

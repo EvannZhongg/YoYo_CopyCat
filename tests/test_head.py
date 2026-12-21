@@ -4,8 +4,9 @@ import numpy as np
 
 from copycat.analysis.analyze import analyze
 from copycat.physics.armcord import head_gaps
-from copycat.physics.collision import ball_radius, head_depth
+from copycat.physics.collision import ball_radius, head_depth, separate
 from copycat.checks.diagnostics import player_checks
+from copycat.checks.quality import rig_metrics
 from copycat.motion import ROOT, RIG, CORD_RADIUS
 
 
@@ -27,6 +28,24 @@ class HeadContact(unittest.TestCase):
             z = head_depth(body,centers,radius)
             np.testing.assert_allclose(z-body[:,3,2],RIG["headRadius"]+radius+.004)
 
+    def test_pass_to_rear_clears_head_before_switching_depth(self):
+        frames = []
+        for i,u in enumerate(np.linspace(0,1,31)):
+            body = np.zeros((17,3))
+            body[5,0] = .1975*np.cos(u*np.pi)
+            body[6,0] = -body[5,0]
+            body[3:5,1] = .17
+            frames.append(dict(t=i/30,body=body,L=np.zeros((21,3)),R=np.zeros((21,3)),
+                               balls=[[1.4*(u-.45),.17,.35-.7*u]]))
+        separate(frames,"1A")
+        ball = np.array([f["balls"][0] for f in frames])
+        self.assertGreater(ball[0,2],.2)
+        self.assertLess(ball[-1,2],-.2)
+        self.assertLess(abs(np.diff(ball[:,2])).max(),.1)
+        sweep = np.linspace(ball[:-1],ball[1:],21)
+        gap = np.linalg.norm(sweep-[0,.17,0],axis=2)
+        self.assertGreater(gap.min(),RIG["headRadius"]+ball_radius("1A"))
+
     def test_silver_turn(self):
         video = ROOT/"video_test"/"7d365370a03ae4e420d798d961445a78.mp4"
         if not video.exists():
@@ -34,6 +53,10 @@ class HeadContact(unittest.TestCase):
         clip = analyze(video)
         self.assertEqual((clip.source,clip.fps,len(clip.frames)),("agent",30,147))
         frames = clip.model_dump()["frames"]
+        rig = rig_metrics(frames)
+        for side in ("L","R"):
+            self.assertLess(rig[side]["wristBendDeg"]["max"],90)
+            self.assertLess(rig[side]["elbowStepMm"]["max"],100)
         self.assertEqual([k for k in frames[135]["strings"][0] if isinstance(k,str)],
                          ["R10","L7","Y0"])
         # Both the axle strand and the span between the hands cross the
