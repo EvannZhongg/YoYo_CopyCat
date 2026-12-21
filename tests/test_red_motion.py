@@ -21,7 +21,7 @@ class RedRecording(unittest.TestCase):
         if not spec:
             self.skipTest("Recording changed or calibration absent")
         with patch.object(calibration,"reconstructed",wraps=calibration.reconstructed) as solve:
-            clip = analyze(video)
+            clip = analyze(video,length_mode="fixed")
             points = solve.call_args.args[0]
         frames = clip.model_dump()["frames"]
         self.assertEqual(len(frames),284)

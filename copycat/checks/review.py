@@ -8,6 +8,7 @@ import numpy as np
 from copycat.analysis.calibration import lookup
 from copycat.physics.cord import anchor
 from copycat.checks.linecheck import projection, weak_span, check_frames, compare_lines
+from copycat.checks.straight import check_straight
 from copycat.motion import MotionFile
 from copycat.physics.axle import audit_axes
 from copycat.checks.diagnostics import diagnose, player_checks as geometry_checks
@@ -136,10 +137,14 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
         for row, observation in zip(result["sourceFrames"], checked, strict=True):
             row.update(observation)
         result.update(checked=len(checked_ids), failed=failed, coverage=line_coverage(checked),
+                      straight=check_straight(frames,spec),
                       axle=audit_axes(frames, spec.axle, spec.axes), reviewQueue=hints,
                       meanWorstEdgePx=round(float(np.mean(errors)),3) if errors else None)
         report.write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf8")
         print(f"已标线 {len(errors)} 帧，双向复核 {len(checked_ids)} / {len(frames)} 帧，超限 {failed}")
+        straight = result["straight"]
+        if straight["matched"]:
+            print(f'直股匹配 {straight["matched"]} 处，最大偏弦 {straight["maxDeviationPx"]} px')
         print("按弱对比连续长度优先复核", [r["frame"] for r in hints[:10]])
         for row in result.get("player", []):
             print(row["t"],"秒",row["between"],{True:"通过",False:"超限",None:"未配对"}[row["passed"]])

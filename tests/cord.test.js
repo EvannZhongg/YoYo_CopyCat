@@ -109,6 +109,59 @@ test('rotation correction leaves a planar strand in its measured plane',()=>{
   }
 })
 
+test('adaptive straight spans rotate with their anchors even at zero unresolved length',()=>{
+  const a={phase:['normal'],weight:[-.2,0,.4],L:{7:[0,0,.4]},balls:[[.4,0,.4]],
+    strings:[['CW','L7','Y0']],unresolved:[0]}
+  const b={...a,weight:[0,-.2,.4],balls:[[0,.4,.4]]}
+  for(const u of [.25,.5,.75]){
+    const path=sampleCord(a,b,0,u)
+    assert.equal(path.length,3)
+    assert.deepEqual(path[1],a.L[7])
+    assert.ok(distance(path[0],[-.2*(1-u),-.2*u,.4])<1e-12)
+    assert.ok(distance(path[2],[.4*(1-u),.4*u,.4])<1e-12)
+    assert.ok(Math.abs(length(path)-.6*Math.hypot(1-u,u))<1e-10)
+    const fixed=sampleCord({...a,unresolved:null},{...b,unresolved:null},0,u)
+    assert.ok(Math.abs(length(fixed)-.6)<1e-7)
+  }
+})
+
+test('adaptive projection pairs uneven guides by image distance and preserves depth',()=>{
+  const a={unresolved:[0],strings:[[[0,0,0],[.2,0,.1],[.2,0,.3],[1,0,0]]]}
+  const b={unresolved:[.2],strings:[[[0,0,0],[0,.65,.2],[0,.8,-.1],[0,1,0]]]}
+  for(const u of [1e-9,.25,.5,.75,1-1e-9]){
+    const path=sampleCord(a,b,0,u)
+    assert.ok(path.every(([x,y])=>Math.abs(x*u-y*(1-u))<1e-10))
+    const reverse=sampleCord(b,a,0,1-u)
+    assert.ok(path.every((p,i)=>distance(p,reverse[i])<1e-10))
+    if(Math.min(u,1-u)<1e-8){
+      for(const p of (u<.5?a:b).strings[0])assert.ok(path.some(q=>distance(p,q)<1e-8))
+    }
+  }
+})
+
+test('adaptive transport retains a rotating loop beside a shortening chord',()=>{
+  const pose=sign=>({unresolved:[.1],phase:['normal'],R:{10:[.2*sign,.1,.4]},
+    L:{7:[0,0,.4]},balls:[[-.2,-.1,.4]],
+    strings:[['R10','L7',[.08*sign,.04*sign,.4],[.18*sign,0,.4],
+      [.08*sign,-.04*sign,.4],'L7','Y0']]})
+  const a=pose(1),b=pose(-1)
+  const path=sampleCord(a,b,0,.5)
+  assert.deepEqual(path[0],[0,.1,.4])
+  assert.deepEqual(path[1],a.L[7])
+  assert.deepEqual(path.at(-2),a.L[7])
+  assert.deepEqual(path.at(-1),a.balls[0])
+  assert.ok(path.some(p=>distance(p,[0,-.18,.4])<1e-7))
+  assert.ok(Math.abs(length(path.slice(1,-1))-length(sampleCord(a,b,0,0).slice(1,-1)))<1e-7)
+
+  // A separate double visit must not make the rotation collapse.
+  const junction=[-.1,-.05,.4]
+  for(const frame of [a,b])frame.strings=[[...frame.strings[0].slice(0,-1),
+    junction,[-.07,-.1,.4],junction,'Y0']]
+  const linked=sampleCord(a,b,0,.5)
+  assert.ok(linked.some(p=>distance(p,[0,-.18,.4])<1e-7))
+  assert.equal(linked.filter(p=>distance(p,junction)<1e-8).length,2)
+})
+
 test('a rotating loop retains its material without pulling on a neighbouring span',()=>{
   const frame=(angle,split=false)=>{
     const c=Math.cos(angle),s=Math.sin(angle)

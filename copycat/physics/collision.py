@@ -9,6 +9,48 @@ def ball_radius(division):
     return np.hypot(spec["width"],spec["diameter"])/2000
 
 
+def freehand_bounds(frames):
+    """Keep the swept 5A axle outside the moving counterweight's envelope.
+
+    At closest approach a separating plane bounds both relative endpoints,
+    hence every linear interpolation. On a collision use the nearest point
+    in XY and keep both depths on the estimated side of the weight.
+    """
+    ball = np.array([f["balls"][0] for f in frames], float)
+    weight = np.array([f["weight"] for f in frames], float)
+    delta = ball-weight
+    lower, upper = ball[:,2]-.08, ball[:,2]+.08
+    radius = ball_radius("5A")+CATALOG["counterweight"]["diameterMm"]/2000+.0001
+    for i, (a,b) in enumerate(zip(delta,delta[1:])):
+        v = b-a
+        xy = v[:2]
+        t = np.clip(-(a[:2]@xy)/max(xy@xy,1e-16),0,1)
+        nearest = a[:2]+t*xy
+        need = radius**2-nearest@nearest
+        if need<=0:
+            continue
+        pair = slice(i,i+2)
+        closest = a+np.clip(-(a@v)/max(v@v,1e-16),0,1)*v
+        distance = np.linalg.norm(closest)
+        if distance>=radius:
+            normal = closest/distance
+            side = normal[2]
+            bound = (radius-delta[pair,:2]@normal[:2])/side
+        else:
+            side = a[2]+t*v[2]
+            bound = np.sqrt(need) if side>=0 else -np.sqrt(need)
+        limit = weight[pair,2]+bound
+        if side>=0:
+            lower[pair] = np.maximum(lower[pair],limit)
+        else:
+            upper[pair] = np.minimum(upper[pair],limit)
+    if (lower>upper).any():
+        raise ValueError(f"5A 配重与球体扫掠冲突，请复核前后层次，帧 {np.flatnonzero(lower>upper)}")
+    for f,z in zip(frames,np.clip(ball[:,2],lower,upper)):
+        f["balls"][0][2] = round(float(z),5)
+    return lower,upper
+
+
 def head_depth(body, centers, radius):
     """Front depth bound for the entire linear sweep between two exposures.
 

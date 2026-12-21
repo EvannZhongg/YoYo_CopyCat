@@ -17,6 +17,21 @@
 
 使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，三栏依次为原片、观测和回投。两种工具在 1A、5A 下均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
 
+### 定位直股扭曲
+
+先看 `review.py` 的 `straight.review`，按帧和从绳头起的股序查找，均从 0 开始。即使一条线落在另一股附近，也要看同股的结果。
+
+| 观察结果 | 复核方向 |
+| --- | --- |
+| `chordErrorPx` 小，`deviationPx`、`extraMm` 大 | 标线贴合支点连线，但求解出的该股弯曲并且额外占用长度。对照严格守恒和按画面两次求解 |
+| `pathErrorPx` 小，`spanErrorPx` 大 | 整根最近点可能命中了另一股。检查接触顺序或同轴往返，不用整绳最近点单独判定直股 |
+| `ambiguous`、`guideBend`、`loop`、`contact` 或没有匹配 | 复查连续曝光、是否有遗漏导向点、真实松圈和重合股。没有唯一对应时不自动认定拉紧 |
+| 只有两帧之间弯曲 | 用 `--at` 查对应时间的 `player`，区分插值、手指避让与球槽表面绕行 |
+
+`straight.matched` 按帧、按股去重。偏弦统计只包含符合条件的唯一匹配，不计手动注明但无唯一线位的股。该检查不影响 `coverage`。同一批标线参与了拟合，结果不能当作独立真值。
+
+`ropes[].pathRangeMm` 记录重建弧长范围，`unresolvedMm` 给出未解释余量的中位数、最大值和对应帧。`sourceFrames[].unresolved`、`player[].length`、`player[].exposed`、`player[].unresolved` 用米。按画面时 `subframes.maxLengthErrorMm` 只统计超过放出上限的量，严格守恒时统计双向误差。球和配重最大步长旁的 `stepConfidence` 是两端置信度，低分跳变先核对输入轨迹。
+
 ### 按顺序定位问题
 
 1. **先对时间和球心。** 在几何检查结果中看 `ballTracks` 的 `between`、`maxStepMm`、`zeroConfidenceFrames`，核对首尾、出入画、重复帧和高速段。5A 另看 `weightTrack`，其中 `head`、`ball` 给出相邻帧线性扫掠的配重到头部、球体包围球净距。负值需要复核，`reviewIntervals` 存起帧号。高评分也可能错跟。回投按球心对齐，线位吻合仍需单独核对球心。

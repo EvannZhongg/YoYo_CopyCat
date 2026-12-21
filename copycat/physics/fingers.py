@@ -92,7 +92,7 @@ def separation(frame):
     return gap.min(1)
 
 
-def deflect_strands(frames, fixed, index=0):
+def deflect_strands(frames, fixed, index=0, *, budgets=None):
     """Slide a free strand around unbound phalanges before changing the pose.
 
     Test whole edges, including the interior of long ones. Split the reaction
@@ -112,7 +112,7 @@ def deflect_strands(frames, fixed, index=0):
         a,b = [p[unbound] for p in digits(f)]
         if not movable.any() or not len(a):
             continue
-        target = arc(rest)[-1]
+        target = arc(rest)[-1] if budgets is None else budgets[i]
         def distances(p):
             x,y = segment_pairs(a,b,p[:-1],p[1:])
             d = y-x
@@ -146,12 +146,16 @@ def deflect_strands(frames, fixed, index=0):
                 edges = np.diff(p,axis=0)
                 size = np.linalg.norm(edges,axis=1)
                 residual = target-size.sum()
+                if budgets is not None:
+                    residual = min(0., residual)
                 if abs(residual)<1e-8:
                     break
                 grad = np.diff(eye,axis=0).T@(edges/np.maximum(1e-10,size[:,None]))
                 direction = inverse@grad
                 p += direction*(residual/max(1e-10,np.sum(grad*direction)))
-            if np.linalg.norm(p-rest,axis=1).max()>.024 or abs(arc(p)[-1]-target)>1e-7:
+            error = arc(p)[-1]-target
+            if np.linalg.norm(p-rest,axis=1).max()>.024 or (
+                    abs(error) if budgets is None else error)>1e-7:
                 break
             cost = penalty(distances(p)[-1])
             if cost<best:
@@ -556,7 +560,10 @@ def interval_contacts(a,b,paths):
         pose = {k:(1-u)*np.asarray(a[k])+u*np.asarray(b[k]) for k in ("L","R","body")}
         s = arc(xyz)
         pins = list(sample_pins(pose,xyz,s,u,common))
-        samples.append((u,pose,xyz,pins,abs(s[-1]-((1-u)*la+u*lb))))
+        error = s[-1]-((1-u)*la+u*lb)
+        if a.get("unresolved") is not None:
+            error = max(0., error - ((1-u)*a["unresolved"][0]+u*b["unresolved"][0]))
+        samples.append((u,pose,xyz,pins,abs(error)))
     return bound,changed,samples
 
 

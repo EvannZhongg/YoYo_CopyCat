@@ -42,13 +42,43 @@ def sampled_frames(cap, plan):
         yield resize_frame(image)
 
 
+def presentation_rate(path, fps, total):
+    """Recover a uniform presentation clock when container duration includes padding."""
+    if fps.is_integer():
+        return fps
+    probe = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
+    try:
+        if not probe.grab():
+            return fps
+        origin = probe.get(cv2.CAP_PROP_POS_MSEC)
+        if not probe.grab():
+            return fps
+        period = probe.get(cv2.CAP_PROP_POS_MSEC)-origin
+        if not 1000/240 <= period <= 1000 or abs(1000/period-fps)<1e-6:
+            return fps
+        for i in range(2,total):
+            if not probe.grab():
+                return fps
+            elapsed = probe.get(cv2.CAP_PROP_POS_MSEC)-origin
+            # A variable cadence or missing timestamps cannot establish
+            # a replacement uniform rate. Retain the container average.
+            if abs(elapsed-i*period) > .001:
+                return fps
+        return round(1000/period, 9)
+    finally:
+        probe.release()
+
+
 @contextmanager
 def open_video(path):
     cap = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        if not cap.isOpened() or not 1 <= fps <= 240 or total < 2 or total / fps > 120:
+        if not cap.isOpened() or not 1 <= fps <= 240 or total < 2 or total > 240*120:
+            raise ValueError("请选择 2 帧以上、120 秒以内的有效视频")
+        fps = presentation_rate(path, fps, total)
+        if total / fps > 120:
             raise ValueError("请选择 2 帧以上、120 秒以内的有效视频")
         plan = SamplingPlan(fps, total, max(1, round(fps/30)))
         if plan.count < 2:

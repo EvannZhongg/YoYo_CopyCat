@@ -29,17 +29,18 @@ export function fingerContacts(strings, mirrored=false) {
   return {pins,text:lines.filter(Boolean).join(' / ')}
 }
 
-function arc(points) {
+function arc(points,projected=false) {
   const s = [0]
   for (let i=1;i<points.length;i++) {
-    const a=points[i-1], b=points[i]
-    s.push(s[i-1]+Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]))
+    const a=points[i-1], b=points[i], dx=b[0]-a[0],dy=b[1]-a[1]
+    s.push(s[i-1]+(projected ? Math.hypot(dx,dy) : Math.hypot(dx,dy,b[2]-a[2])))
   }
   return s
 }
 
-function distances(points) {
-  const s=arc(points)
+function distances(points,projected=false) {
+  const s=arc(points,projected)
+  if(projected && !s.at(-1))return distances(points)
   return s.map(v=>s.at(-1) ? v/s.at(-1) : 0)
 }
 
@@ -252,11 +253,7 @@ function projectLength(path,bend,target) {
 // The resulting baseline is never longer than the original, even when
 // the edges change depth and the full chord is foreshortened.
 function shape(points) {
-  const s=[0]
-  for(let i=1;i<points.length;i++){
-    const [x,y]=points[i],p=points[i-1]
-    s.push(s.at(-1)+Math.hypot(x-p[0],y-p[1]))
-  }
+  const s=arc(points,true)
   return points.map(([x,y],i)=>{
     if(!i||i===points.length-1)return [0,0]
     const q=mix(points[0],points.at(-1),s[i]/(s.at(-1)||1))
@@ -267,7 +264,7 @@ function shape(points) {
 // Transport a free loop in its rotating frame. Direct XYZ interpolation
 // collapses a loop on a fast half-turn, leaving a large deficit that can
 // pull material across an unrelated finger or axle in just one subframe.
-function transport(a,b,x) {
+function transport(a,b,x,adaptive) {
   const path=a.map((p,i)=>mix(p,b[i],x))
   if(path.length===2)return path
   const chord=p=>Math.hypot(...p[0].map((v,i)=>v-p.at(-1)[i]))
@@ -311,22 +308,44 @@ function transport(a,b,x) {
     path[i][1]-=v*(1-x)+h*x
     return [ca*u-sa*v+cb*r-sb*h,sa*u+ca*v+sb*r+cb*h,0]
   })
+  if(adaptive){
+    // Rotate the observed bend without magnifying it to replace missing
+    // depth or chord travel. The interpolated material is an upper bound.
+    const limit=(1-x)*s.at(-1)+x*t.at(-1)
+    if(lengthAt(path,bend,1)>limit)return projectLength(path,bend,limit)
+    return path.map(([u,v,z],i)=>[u+bend[i][0],v+bend[i][1],z])
+  }
   return projectLength(path,bend,current+Math.max(0,target-current)*local)
 }
 
 // A measured guide may become a named contact. Otherwise, when the
 // mesh changes, take the union of normalized arc coordinates so neither
 // end of the time interval loses even a short corner or loop.
-function correspond(a,b) {
-  if(a.length===b.length)return [a,b]
-  const s=distances(a),t=distances(b)
-  const knots=[0]
-  // Avoid zero-length edges when the same corner differs by roundoff.
-  for(const r of [...s,...t].sort((a,b)=>a-b)){
-    if(r-knots.at(-1)>1e-10 && r<1-1e-10)knots.push(r)
+function correspond(a,b,adaptive) {
+  // Adaptive particles have no persistent indices. Match by image arc
+  // even for equal counts, or a rotating straight span can kink mid-frame.
+  if(a.length===b.length && (!adaptive || a.length===2))return [a,b]
+  const s=distances(a,adaptive),t=distances(b,adaptive)
+  if(!adaptive){
+    const knots=[0]
+    // Avoid zero-length edges when the same corner differs by roundoff.
+    for(const r of [...s,...t].sort((a,b)=>a-b)){
+      if(r-knots.at(-1)>1e-10 && r<1-1e-10)knots.push(r)
+    }
+    knots.push(1)
+    return [knots.map(r=>at(a,s,r)),knots.map(r=>at(b,t,r))]
   }
-  knots.push(1)
-  return [knots.map(r=>at(a,s,r)),knots.map(r=>at(b,t,r))]
+  // Merge the two ordered knot lists. Two knots at the same image
+  // distance on one side can be the ends of a real edge along Z.
+  const left=[],right=[]
+  const between=(p,d,i,r)=>i===p.length || r<=d[i-1] ? p[i-1]
+    : mix(p[i-1],p[i],(r-d[i-1])/(d[i]-d[i-1]))
+  for(let i=0,j=0;i<s.length || j<t.length;){
+    const u=s[i]??Infinity,v=t[j]??Infinity
+    left.push(u<=v+1e-10 ? a[i++] : between(a,s,i,v))
+    right.push(v<=u+1e-10 ? b[j++] : between(b,t,j,u))
+  }
+  return [left,right]
 }
 
 export function sampleCord(from,to,index,x) {
@@ -338,20 +357,24 @@ export function sampleCord(from,to,index,x) {
   const contacts=spans(keys,nextKeys)
   const junctions=new Map()
   const pins=[0]
-  const constrained=to.phase?.[index] || Math.abs(before-after)<.0001
+  const adaptive=from.unresolved?.[index]!=null && to.unresolved?.[index]!=null
+  const constrained=adaptive || to.phase?.[index] || Math.abs(before-after)<.0001
   const branch=k=>typeof k==='string'&&k.startsWith('#')
   const network=keys.some(branch)||nextKeys.some(branch)
   for(let k=1;k<contacts.length;k++){
     const [i,j]=contacts[k-1], [endA,endB]=contacts[k]
-    const [a,b]=correspond(p.slice(i,endA+1),q.slice(j,endB+1))
-    const span=constrained&&!network ? transport(a,b,x) : a.map((p,h)=>mix(p,b[h],x))
-    path.push(...span.slice(1))
     // The two guides closing on a shared branch beside the axle must
     // approach from their own sides, without independent corrections.
-    if(endA-i===endB-j && endA-i>1 && keys[endA]==='Y0' &&
-       (branch(nextKeys[endB-1]) || branch(keys[endA-1]))){
-      pins.push(path.length-2)
-    }
+    const closing=endA-i===endB-j && endA-i>1 && keys[endA]==='Y0' &&
+      (branch(nextKeys[endB-1]) || branch(keys[endA-1]))
+    const [a,b]=correspond(p.slice(i,endA+1),q.slice(j,endB+1),adaptive&&!closing)
+    // Matched junctions are already endpoints. A junction forming or
+    // releasing inside the span still needs both visits to move together.
+    const independent=!network || (adaptive && !keys.slice(i+1,endA).some(branch)
+      && !nextKeys.slice(j+1,endB).some(branch))
+    const span=constrained&&independent ? transport(a,b,x,adaptive) : a.map((p,h)=>mix(p,b[h],x))
+    path.push(...span.slice(1))
+    if(closing)pins.push(path.length-2)
     const key=keys[endA]
     if(branch(key)){
       if(!junctions.has(key))junctions.set(key,[])
@@ -359,8 +382,13 @@ export function sampleCord(from,to,index,x) {
     }else pins.push(path.length-1)
   }
   if(!constrained)return path
-  const curve=conserveNetwork(path,pins,before+(after-before)*x,junctions)
+  // Linear support motion can shorten even a rotating taut chord. In
+  // adaptive mode that deficit remains unresolved, including at zero
+  // recorded reserve. Only a real contact can consume the spare length.
+  const deployed=before+(after-before)*x
+  const curve=adaptive ? path : conserveNetwork(path,pins,deployed,junctions)
+  const limit=adaptive ? deployed+(1-x)*from.unresolved[index]+x*to.unresolved[index] : null
   for(const pair of junctions.values())pins.push(...pair)
-  return avoidDigits(curve,pins,from,to,index,x,p,q)
+  return avoidDigits(curve,pins,from,to,index,x,p,q,limit)
 }
 

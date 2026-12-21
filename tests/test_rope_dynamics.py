@@ -56,7 +56,7 @@ class RopeDynamics(unittest.TestCase):
             f["axes"].append([0.,0.,1.])
             f["strings"].append(["L10","Y1"])
             f["confidence"].append(1.)
-        constrain(frames,"3A")
+        constrain(frames,"3A",length_mode="fixed",cord_lengths=[1.12])
         for f in frames:
             for index in (0,1):
                 p = positions(f,index)

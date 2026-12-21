@@ -220,10 +220,28 @@ export function fitSurfaceLength(curve,source,pose,center) {
 
 // Resolve a unilateral contact without changing a source frame. All
 // constraints are reconstructed for this time, independent of play order.
-export function avoidDigits(path,pins,from,to,index,x,before,after){
+export function avoidDigits(path,pins,from,to,index,x,before,after,limit=null){
   const digits=bones(from,to,index,x)
   let hits=contacts(path,digits)
   if(!hits.length)return path
+  // A straight adaptive span can consist of its two anchors alone.
+  // Give a sweeping finger one movable point at the closest approach.
+  if(limit!=null && limit>length(path)+1e-8){
+    const insert=new Map()
+    for(const {j,t} of hits){
+      if(!insert.has(j) && pins.includes(j) && pins.includes(j+1) && t>0 && t<1){
+        insert.set(j,lerp(path[j],path[j+1],t))
+      }
+    }
+    if(insert.size){
+      path=path.slice()
+      for(const [j,p] of [...insert].sort(([a],[b])=>b-a)){
+        path.splice(j+1,0,p)
+        pins=pins.map(i=>i>j?i+1:i)
+      }
+      hits=contacts(path,digits)
+    }
+  }
   // The first segment pivots at the tie. For a close pass near this
   // fulcrum add one local degree of freedom instead of levering the
   // distant end through the hand.
@@ -236,7 +254,7 @@ export function avoidDigits(path,pins,from,to,index,x,before,after){
   const free=limits(path,pins,from,to,x,walls)
   const depth=[...before,...after].map(p=>p[2])
   const low=Math.min(...depth),high=Math.max(...depth)
-  const target=length(path)
+  const target=limit??length(path)
   const p=path.map(v=>v.slice())
   function move(i,d,amount){
     if(!free[i])return
@@ -256,7 +274,7 @@ export function avoidDigits(path,pins,from,to,index,x,before,after){
   function restore(){
     for(let it=0;it<24;it++){
       const residual=target-length(p)
-      if(Math.abs(residual)<1e-8)return true
+      if(Math.abs(residual)<1e-8 || (limit!=null && residual>0))return true
       const dir=p.slice(1).map((v,i)=>{
         const d=Math.max(1e-10,distance(v,p[i]))
         return v.map((a,k)=>(a-p[i][k])/d)

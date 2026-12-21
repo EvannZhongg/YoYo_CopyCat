@@ -11,7 +11,7 @@
 | routes | 从 CW 到 Y0，配重仅出现一次。每次搭轴按材料顺序保留中间 Y0。相邻帧最多增减一处接触 |
 | phases | 与 1A 相同。松开配重时若球轴没有放绳，继续 normal。仅在明确发球或收球时改卷绕量 |
 
-其余共用字段有 sha256、name、fps、pixelsPerMeter、cordLength、axle、observations、steps，以及可选的 guides、curves、paired、elbows 和 handYaw。1A 的绕臂转搭、实测绳路及绕指回股专用参数不用于 5A。
+其余共用字段有 sha256、name、fps、pixelsPerMeter、cordLength、axle、observations、steps，以及可选的 lengthMode、straightSpans、guides、curves、paired、elbows 和 handYaw。直股从 CW 开始编号。对 Y0 到手指再回 Y0 的两股，只有明确归属时才分别指定直股。1A 的绕臂转搭、实测绳路及绕指回股专用参数不用于 5A。
 
 例如配重端脱手，另一手保留双股支撑，随后接回，可依次记录以下路线。仅在双手确实均已脱离、且没有中间搭轴时使用 `["CW","Y0"]`。
 
@@ -33,4 +33,10 @@ if ($LASTEXITCODE) { throw "求解失败" }
 & $py -X utf8 review.py $video $motion --calibration "$out\calibration.json" --substeps 16 --report "$out\review.json"
 ```
 
-按[诊断说明](DIAGNOSTICS.md)分别核对球和配重、手指交接、绳路及球槽。配重扫掠检查覆盖头部和球体，手掌夹持仍需回看原片。单目推断的轴向、遮挡层次和配重自旋均不能从几何通过推定为真实。
+## 配重过球与换手
+
+先从连续曝光区分配重拖影与绳芯。配重扫出的亮弧只用于定位配重，不能当作绳股描入 observations。握持配重时，CW 仍是绳头，出绳指节另列为支点。脱手后逐项核实保留的支点。指尖退出双股时，若仍有可辨回圈，用自由折点描述，避免直接相邻的两个 Y0 把回圈压成零长。
+
+在配重和球体投影相交前后分别标出 weightZ 与 ballZ。5A 标定求解固定配重轨迹和球心投影，按相对运动检查两次曝光之间的整段扫掠，在球心标注深度 ±80 毫米内约束前后层次。若层次与绳长冲突，先复核两端身份、拖影中心和过球方向。
+
+按[诊断说明](DIAGNOSTICS.md)分别核对球和配重、手指交接、绳路及球槽。检查 weightTrack.ball 和 weightTrack.head 的最小净距与 reviewIntervals。手掌夹持仍需回看原片。单目推断的轴向、遮挡层次和配重自旋均不能从几何通过推定为真实。

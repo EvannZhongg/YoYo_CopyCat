@@ -30,7 +30,15 @@ def rope_metrics(frames, index=0, samples=129):
         all_steps.append(delta)
         if contacts[i]==contacts[i+1]==contacts[i+2]:
             stable.append(delta)
-    return dict(secondDifferenceMm=float(np.mean(all_steps)) if all_steps else None,
+    lengths = np.array([s[-1] for s in distances])
+    unresolved = np.array([(f.get("unresolved") or [0.,0.])[index] for f in frames])
+    adaptive = frames[0].get("unresolved") is not None
+    return dict(lengthMode="adaptive" if adaptive else "fixed" if frames[0].get("wound") else "unspecified",
+                pathRangeMm=(np.array([lengths.min(), lengths.max()])*1000).round(3).tolist(),
+                unresolvedMm=dict(median=round(float(np.median(unresolved))*1000,3),
+                                  max=round(float(unresolved.max())*1000,3),
+                                  worstFrame=int(unresolved.argmax())) if adaptive else None,
+                secondDifferenceMm=float(np.mean(all_steps)) if all_steps else None,
                 stableSecondDifferenceMm=float(np.mean(stable)) if stable else None,
                 stableTriplets=len(stable),
                 turnsOver90=int(np.count_nonzero(np.array(turns)>90)),

@@ -75,15 +75,15 @@ class BodyProjectionError(ValueError):
     """No length-preserving clearance solution was found for these pins."""
 
 
-def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=0):
-    """Distribute a contact reaction across the bend, then restore total length."""
+def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=0, budget=None):
+    """Distribute a contact reaction and enforce exact length or an upper bound."""
     path = frame["strings"][index]
     body = np.asarray(frame["body"])
     p = np.array([anchor(frame,k) for k in path],float)
     gaps,u,_ = body_gaps(body,p)
     if not corrections and gaps.min()>=padding:
         return
-    target = arc(p)[-1]
+    target = arc(p)[-1] if budget is None else budget
     free = np.array([not isinstance(k,str) and j not in locked for j,k in enumerate(path)])
     if not free.any():
         if gaps.min()<0:
@@ -122,7 +122,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
         edges = np.diff(p,axis=0)
         lens = np.linalg.norm(edges,axis=1)
         error = target-lens.sum()
-        if abs(error)<1e-7:
+        if abs(error)<1e-7 or (budget is not None and error>=0):
             frame["strings"][index] = [v.round(7).tolist() if movable else k
                                        for v,movable,k in zip(p,free,path)]
             return
@@ -157,7 +157,16 @@ def swept_contacts(frames,active,steps=12):
     return worst
 
 
-def clear_body(frames,spec,locked):
+def clear_body(frames,spec,locked,*,budgets=None):
+    from copycat.physics.length import path_length
+
+    def apply(i, *args, **kwargs):
+        f = frames[i]
+        budget = budgets[i] if budgets is not None else None
+        project(f,locked.get(i,()),*args,budget=budget,**kwargs)
+        if budget is not None:
+            f["unresolved"][0] = max(0., budget-path_length(f,f["strings"][0]))
+
     sides = {}
     for first,last,direction,margin in spec.get("armSide",[]):
         if (not 0<=first<=last<len(frames) or len(direction)!=3 or
@@ -166,7 +175,7 @@ def clear_body(frames,spec,locked):
         sides.update(dict.fromkeys(range(first,last+1),(direction,margin)))
     for i,f in enumerate(frames):
         direction,margin = sides.get(i,(None,.003))
-        project(f,locked.get(i,()),direction,margin)
+        apply(i,direction,margin)
 
     # Different knot counts and length compensation make a straight
     # interpolation of vertices unreliable. Re-sample the actual player.
@@ -185,5 +194,5 @@ def clear_body(frames,spec,locked):
             for j,w in ((i,1-u),(i+1,u)):
                 corrections.setdefault(j,[]).append((fraction,normal*(.002-gap)*w*2))
         for i,rows in corrections.items():
-            project(frames[i],locked.get(i,()),corrections=rows)
+            apply(i,corrections=rows)
         active = sorted({j for i in corrections for j in (i-1,i) if 0<=j<len(frames)-1})

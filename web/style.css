@@ -113,9 +113,11 @@ dialog p{margin:12px 0}
 dialog a,.link{color:var(--blue);text-decoration:none;font-size:14px}
 .drop{display:flex;align-items:center;justify-content:center;gap:8px;flex-direction:column;min-height:155px;background:#f6f9ff;border:1.5px dashed #9bb2ed;color:var(--blue);border-radius:12px;cursor:pointer;padding:20px;overflow-wrap:anywhere}
 .drop svg.lucide{width:30px;height:30px}
-.fields{display:flex;gap:16px;margin:20px 0;font-size:14px}
-.fields label{flex:1}
-.fields select{display:block;width:100%;margin-top:7px;border:1px solid var(--border);padding:9px;border-radius:8px}
+.fields{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0 10px;font-size:14px}
+.fields label{flex:1 1 145px;min-width:0}
+.fields select,.fields input{display:block;width:100%;margin-top:6px;border:1px solid var(--border);padding:9px;border-radius:8px}
+.fields input{cursor:text}
+.fields input::placeholder{color:var(--muted);font-size:13px}
 dialog .primary{width:100%}
 dialog footer{display:flex;justify-content:space-between;margin-top:18px}
 .entry{width:100%;justify-content:flex-start;text-align:left;border-top:1px solid var(--border);padding:15px 0;gap:15px}

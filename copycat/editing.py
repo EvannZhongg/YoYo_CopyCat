@@ -14,6 +14,11 @@ def summary(clip, *, geometry=False):
     frames = clip.frames
     result = clip.model_dump(exclude={"frames"})
     result["frameCount"] = len(frames)
+    if frames[0].wound is not None:
+        result["lengthMode"] = "adaptive" if frames[0].unresolved is not None else "fixed"
+        result["cordLengthsM"] = [round(frames[0].cord_length(k),6) for k in range(len(frames[0].strings))]
+        if frames[0].unresolved is not None:
+            result["maxUnresolvedM"] = [max(row) for row in zip(*(f.unresolved for f in frames))]
     if clip.division in ("1A", "4A"):
         result["throwHand"] = frames[0].strings[0][0][0]
     if all(f.axes == frames[0].axes for f in frames):

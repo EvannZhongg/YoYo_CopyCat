@@ -6,6 +6,7 @@ from copycat.physics.collision import separate
 from copycat.rig.hand import hand_pose
 from copycat.rig.skeleton import estimate_pose, filtered, normalize
 from copycat.physics.cord import constrain
+from copycat.physics.length import validate_options
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
 import cv2
@@ -226,7 +227,26 @@ def tracks(records, points, spans, division, rays):
     return all_tracks,grip
 
 
-def lift(points, scores, tracks_, spans, times, division, throw, rays):
+def counterweight_track(observed, confidence, fallback, times):
+    """Bridge short gaps. Ease back to the grip prior over a long occlusion.
+
+    Preserve measured positions and leave the confidence of every estimate
+    at zero. Work in the same moving shoulder frame as the ball track.
+    """
+    valid = np.flatnonzero(np.asarray(confidence) > .56)
+    if not len(valid):
+        return fallback
+    t = np.asarray(times)
+    tv = t[valid]
+    right = tv.searchsorted(t)
+    gap = np.minimum(abs(t-tv[np.maximum(right-1,0)]),abs(t-tv[np.minimum(right,len(tv)-1)]))
+    u = np.clip((gap-.08)/.20,0,1)[:,None]
+    prediction = np.column_stack([np.interp(t,tv,axis) for axis in observed[valid].T])
+    return prediction + (fallback-prediction)*u*u*(3-2*u)
+
+
+def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
+         length_mode=None, cord_lengths=None):
     frames = []
     active = [False]*len(tracks_)
     mounted = [False]*len(tracks_)
@@ -239,6 +259,11 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
         confidence = scores[:,base:base+21]
         local_hands[key] = hand_pose(projected_pose[:,base:base+21],side,confidence)
     bodies,solved = estimate_pose(projected_pose,scores,local_hands)
+    if division=="5A":
+        counter,certainty = tracks_[1]
+        hand = solved[throw][:,10]
+        xy = (counter-origin_xy)*[1,-1]*RIG["shoulders"]/np.asarray(spans)[:,None]
+        weights = counterweight_track(np.c_[xy,hand[:,2]], certainty, hand+[0,-.038,.012],times)
     for t,(origin,span) in enumerate(zip(origin_xy,spans)):
         body = bodies[t]
         hands = {key:solved[key][t] for key in ("L","R")}
@@ -250,26 +275,23 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
             start,other = hands[a][10],hands[b][7]
             projected = (track[t]-origin)*[1,-1]*RIG["shoulders"]/span
             ball = np.r_[projected, start[2]+.035]
-            if norm(ball-start)>1.06 and division not in ("4A","5A"):
+            if norm(ball-start)>1.06 and division=="2A":
                 ball = start+normalize(ball-start, epsilon=1e-6)*1.06
             distance = norm(ball-other)
             via = norm(start-other)+distance
             left,right,bridge = rays[t].get(tuple(track[t]),(0.,0.,0.))
             direct,indirect = (right,left) if a=="R" else (left,right)
             if division in ("1A","3A","5A"):
+                # Decode reach after the depth and (5A) counterweight tracks
+                # are available. Don't clip a measured ball to a nominal cord.
                 near = distance<(.46 if active[i] else .28)
-                active[i] = via<1.1 and (near or indirect>.65) and indirect+.38>direct*.5
+                active[i] = (near or indirect>.65) and indirect+.38>direct*.5
                 # A visible V with both strands leading into the axle suggests a mount.
                 mounted[i] = (min(indirect,direct)>(.31 if mounted[i] else .65)
-                              and bridge<min(indirect,direct)+.35
-                              and norm(start-ball)+distance*2<1.12)
+                              and bridge<min(indirect,direct)+.35)
             path = [a+"10"]
             if division=="5A":
-                weight = start+[0,-.038,.012]
-                counter,certainty = tracks_[1]
-                if certainty[t]>.56:
-                    projected = (counter[t]-origin)*[1,-1]*RIG["shoulders"]/span
-                    weight = np.r_[projected,start[2]]
+                weight = weights[t]
                 path = ["CW",a+"9"] if norm(weight-start)<.35 else ["CW"]
             if mounted[i]:
                 path.extend([f"Y{i}",b+"7"])
@@ -305,7 +327,7 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays):
         for f,z in zip(frames,plane):
             f["balls"][0][2] = float(.35*f["balls"][0][2]+.65*z)
     separate(frames,division)
-    constrain(frames,division)
+    constrain(frames,division,length_mode=length_mode,cord_lengths=cord_lengths)
     return frames
 
 
@@ -364,9 +386,11 @@ def filter_points(points, scores):
 
 
 def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
-            calibration=None, automatic=True):
+            calibration=None, automatic=True, length_mode=None, cord_lengths=None):
     from copycat.analysis.calibration import lookup, reconstructed
-    spec_marks = lookup(file, division, calibration) if automatic or calibration else None
+    validate_options(division, length_mode, cord_lengths)
+    spec_marks = lookup(file, division, calibration, length_mode=length_mode,
+                        cord_lengths=cord_lengths) if automatic or calibration else None
     spec = CATALOG["divisions"][division]
     diameter = CATALOG["profiles"][spec["profile"]]["diameter"]/1000
     points,scores,times,records,spans = [],[],[],[],[]
@@ -437,7 +461,8 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
     paths = [(x[source_frame],q[source_frame]) for x,q in sparse]
     rays = [rays[i] for i in source_frame]
     report(92)
-    frames = lift(pts,scores,paths,spans,times,division,grip,rays)
+    frames = lift(pts,scores,paths,spans,times,division,grip,rays,
+                  length_mode=length_mode,cord_lengths=cord_lengths)
     return Motion(version="yoyo/2",source="estimate",division=division,name=name[:120],
                   frames=frames,duration=plan.time(len(points)),fps=plan.fps,
                   steps=chapters(frames,plan.fps))

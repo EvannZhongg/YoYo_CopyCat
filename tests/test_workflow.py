@@ -16,7 +16,7 @@ from copycat.checks.diagnostics import diagnose
 from copycat.editing import compact_calibration, inspect_frames, normalize_axes, patch_data, summary
 from copycat.motion import Motion, ROOT, MotionFile, encode_motion, motion_json
 from copycat.checks.review import compare, line_coverage
-from copycat.analysis.sampling import SamplingPlan, open_video
+from copycat.analysis.sampling import SamplingPlan, open_video, presentation_rate
 
 
 def route(i, refs="R10 Y0"):
@@ -192,6 +192,15 @@ class MotionWorkflow(unittest.TestCase):
             patch_data(b"{}", dict(version="yoyo-patch/1",baseSha256="0"*64,operations=[op]))
         with self.assertRaises(ValueError):
             apply(stored, dict(op="setRoute",startFrame=0,nodes=["R10","Y0"]))
+
+    def test_presentation_clock_ignores_container_padding_only_for_uniform_pts(self):
+        for pts, expected in [([5+i*1000/30 for i in range(6)],30.),
+                              ([0,1000/30,70,100,133,166],29.81),([0]*6,29.81)]:
+            with patch("copycat.analysis.sampling.cv2.VideoCapture") as video:
+                probe = video.return_value
+                probe.get.side_effect = pts
+                self.assertEqual(presentation_rate("test.mp4",29.81,6),expected)
+                probe.release.assert_called_once()
 
     def test_real_sampling_and_calibration_override(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -7,6 +7,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated, Literal
 
 from copycat import assets
 import imageio_ffmpeg
@@ -56,14 +57,15 @@ def preview(path):
             return
     (path/"preview.mp4").unlink(missing_ok=True)
 
-def process(key,name,division):
+def process(key, name, division, *, length_mode=None, cord_lengths=None):
     path = folder(key)
     try:
         from copycat.analysis.analyze import analyze
         def progress(value):
             jobs[key] = dict(progress=value)
         progress(1)
-        clip = analyze(path/"input.video",division,name,progress)
+        clip = analyze(path/"input.video", division, name, progress,
+                       length_mode=length_mode, cord_lengths=cord_lengths)
         progress(95)
         try:
             preview(path)
@@ -104,16 +106,29 @@ def clips():
             sorted(DATA.glob("*/meta.json"),key=lambda p:p.stat().st_mtime,reverse=True)]
 
 @app.post("/api/analyze",status_code=202)
-def upload(video:UploadFile=File(),division:Division=Form()):
+def upload(
+    video: UploadFile = File(),
+    division: Division = Form(),
+    length_mode: Annotated[Literal["adaptive", "fixed"] | None,
+                           Form(description="按画面或严格守恒。省略时沿用标定设置")] = None,
+    cord_lengths: Annotated[list[float] | None,
+                            Form(description="整绳长度（米）。3A 可给共用值或按右、左重复传入")] = None,
+):
+    from copycat.physics.length import validate_options
     if not video.size or video.size>256*1024**2:
         raise HTTPException(413,"视频须在 256 MB 以内")
+    try:
+        validate_options(division, length_mode, cord_lengths)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     key = uuid.uuid4().hex
     path = folder(key)
     path.mkdir()
     with (path/"input.video").open("wb") as stream:
         shutil.copyfileobj(video.file,stream)
     jobs[key] = dict(progress=0)
-    queue.submit(process,key,Path(video.filename or "练习").stem or "练习",division)
+    queue.submit(process, key, Path(video.filename or "练习").stem or "练习", division,
+                 length_mode=length_mode, cord_lengths=cord_lengths)
     return dict(id=key)
 
 @app.post("/api/clips")

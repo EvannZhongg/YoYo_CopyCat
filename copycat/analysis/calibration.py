@@ -14,7 +14,7 @@ from copycat.physics.reach import catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
 
 
-def lookup(file, division, override=None):
+def lookup(file, division, override=None, *, length_mode=None, cord_lengths=None):
     if override is None and (division not in ("1A", "5A") or not (ROOT/"calibrations").is_dir()):
         return None
     digest = file_digest(file)
@@ -28,6 +28,10 @@ def lookup(file, division, override=None):
         if override:
             raise ValueError("标定与组别不匹配")
         return None
+    if length_mode:
+        spec["lengthMode"] = length_mode
+    if cord_lengths:
+        spec["cordLength"] = cord_lengths[0]
     return CalibrationPlan(spec)
 
 
@@ -156,7 +160,7 @@ def projected_depth(f,route):
 
 
 def reconstructed(points, scores, times, spec):
-    from copycat.physics.collision import resolve_depth
+    from copycat.physics.collision import freehand_bounds, resolve_depth
     from copycat.physics.fingers import articulate
 
     indices = np.arange(len(times))
@@ -235,7 +239,7 @@ def reconstructed(points, scores, times, spec):
             f["weightConfidence"] = q
         # During an overhead turn the working plane can pass behind the
         # shoulders. Use the calibrated camera depth, not a front-only bound.
-        bounds = bz-.08, bz+.08
+        bounds = freehand_bounds(frames)
     else:
         bounds = resolve_depth(frames,behind)
     for i,f in enumerate(frames):

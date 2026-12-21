@@ -53,3 +53,19 @@ test('a finger bound at one end of a handoff remains available for release',()=>
   a.strings[0][3]='L4'
   assert.deepEqual(sampleCord(a,b,0,.5),raw(a))
 })
+
+test('adaptive contact can use just enough spare length to clear a passing finger',()=>{
+  const frame=z=>{
+    const {L,R}=pose(z)
+    L[7]=[1,1,1]
+    return {L,R,balls:[[.3,0,.35]],strings:[['R10','Y0']],unresolved:[.2]}
+  }
+  const a=frame(.31),b=frame(.39)
+  const middle=sampleCord(a,b,0,.5)
+  assert.ok(thumbGap(middle,.04)>=.008)
+  assert.deepEqual(middle[0],a.R[10])
+  assert.deepEqual(middle.at(-1),a.balls[0])
+  assert.ok(length(middle)>.55 && length(middle)<.551)
+  assert.deepEqual(sampleCord(a,b,0,.1),raw(a))
+  assert.deepEqual(sampleCord(a,b,0,.9),raw(b))
+})

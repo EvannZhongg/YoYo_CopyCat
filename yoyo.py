@@ -46,6 +46,10 @@ def parser():
     a.add_argument("video", type=Path)
     a.add_argument("-d", "--division", choices=CATALOG["divisions"], required=True)
     a.add_argument("-o", "--output", type=Path)
+    a.add_argument("--length-mode", choices=("adaptive", "fixed"),
+                   help="1A、3A、5A 按画面或严格守恒。省略时沿用标定设置，无设置时按画面")
+    a.add_argument("--cord-length", type=float, nargs="+", dest="cord_lengths", metavar="M",
+                   help="整绳长度（米），覆盖标定或自动估计。3A 可给共用值或按右、左给两个值")
     marks = a.add_mutually_exclusive_group()
     marks.add_argument("--calibration", type=Path, help="指定人工复核的标定文件")
     marks.add_argument("--raw", action="store_true", help="忽略本地标定，运行自动估算")
@@ -73,7 +77,8 @@ def run(args):
     if command == "analyze":
         from copycat.analysis.analyze import analyze
         clip = analyze(args.video, args.division, args.video.stem,
-                       calibration=args.calibration, automatic=not args.raw)
+                       calibration=args.calibration, automatic=not args.raw,
+                       length_mode=args.length_mode, cord_lengths=args.cord_lengths)
         return emit(motion_json(clip), args.output)
 
     from copycat import editing

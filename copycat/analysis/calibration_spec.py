@@ -79,12 +79,21 @@ class ArmTransfer(Record):
     release: Index
 
 
+class StraightSpan(Record):
+    start: Index
+    end: Index
+    span: Index = Field(description="从绳头起，相邻实际支点间的零基股序号")
+    evidence: Evidence
+
+
 class CommonSpec(Record):
     sha256: str = Field(pattern="^[a-f0-9]{64}$")
     name: str = Field(min_length=1, max_length=120)
     fps: Positive = Field(le=240)
     pixelsPerMeter: Positive
-    cordLength: Positive
+    cordLength: Positive = Field(le=5, description="整根材料长度（米），包括卷绕量")
+    lengthMode: Literal["adaptive","fixed"] = "adaptive"
+    straightSpans: list[StraightSpan] = []
     axle: AxlePlan
     observations: list[Observation]
     ball: list[tuple[Number, Number, Annotated[Number, Field(ge=0, le=1)]]] = Field(
@@ -220,6 +229,20 @@ class RopePlan:
                         or route[-3]!="Y0" or route[-1]!="Y0"):
                     raise ValueError(f"第 {i} 帧的绳路与绕指回股标定不符")
                 self.returns[i] = joint, event["side"]
+        self.straight = {}
+        for mark in spec.get("straightSpans", []):
+            a, b, span = mark["start"], mark["end"], mark["span"]
+            if not a <= b < count:
+                raise ValueError("直绳区间越界或倒置")
+            for i in range(a, b+1):
+                route = self.routes[i]
+                pins = [j for j,k in enumerate(route) if k in PINS | {"CW"}]
+                if (i in self.traced or i in self.transfers or i in self.returns
+                        or route != self.routes[a] or span+1 >= len(pins)
+                        or pins[span+1] != pins[span]+1 or route[pins[span]] == route[pins[span+1]]
+                        or span in self.straight.get(i, set())):
+                    raise ValueError(f"第 {i} 帧直绳股与路线、导向点或特殊约束冲突")
+                self.straight.setdefault(i, set()).add(span)
 
 
 class CalibrationPlan(Mapping):

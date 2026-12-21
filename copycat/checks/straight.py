@@ -1,0 +1,158 @@
+"""Evidence for straight runs between successive visits to physical supports.
+
+Match observations against chords only. A kink or extra loop in a solved path
+must never make the evidence for the original straight run disappear.
+"""
+import numpy as np
+
+from copycat.analysis.calibration_spec import PINS
+from copycat.checks.linecheck import distances, samples
+from copycat.physics.cord import anchor, arc
+
+
+# Pixel distances refer to the analysis raster. Require a sustained run within
+# a narrow strip and enough coverage to distinguish it from a crossing.
+MIN_RUN_PX = 40
+MIN_COVERAGE = .45
+STROKE_PX = 2
+CHORD_PX = 5
+
+
+def _pins(frame):
+    return [j for j, k in enumerate(frame["strings"][0]) if isinstance(k, str)]
+
+
+def _project(points, spec, i):
+    scale = spec["pixelsPerMeter"]
+    return np.asarray(spec["ball"][i][:2]) + (points[:, :2]-points[-1, :2])*[scale, -scale]
+
+
+def _matches(xy, marks):
+    """Yield each plausible (stroke, span), including ambiguous alternatives."""
+    edges = np.diff(xy, axis=0)
+    length = np.linalg.norm(edges, axis=1)
+    for j, stroke in enumerate(marks["lines"]):
+        line = np.asarray(stroke, float)
+        direction = line[-1]-line[0]
+        run = np.linalg.norm(direction)
+        if run < MIN_RUN_PX or distances(line, [line[[0, -1]]]).max() > STROKE_PX:
+            continue
+        along = (line-line[0]) @ (direction/run)
+        if (np.maximum.accumulate(along)-along).max() > STROKE_PX:
+            continue  # A doubled-back polyline can have zero lateral error.
+
+        delta = line[:, None]-xy[:-1]
+        u = np.clip((delta*edges).sum(2)/np.maximum(length**2, 1e-12), 0, 1)
+        errors = np.linalg.norm(delta-u[:, :, None]*edges, axis=2).max(0)
+        coverage = np.abs(u[-1]-u[0])
+        # A longer chord covering the same stroke also makes identification
+        # ambiguous, even if the stroke covers too little of that other chord.
+        limit = min(CHORD_PX, marks["limit"]) if marks["status"] == "visible" else CHORD_PX
+        plausible = errors <= limit
+        ambiguous = np.count_nonzero(errors <= max(CHORD_PX, errors.min()+STROKE_PX)) > 1
+        for k in np.flatnonzero(plausible & (coverage >= MIN_COVERAGE)):
+            yield int(k), dict(line=j, status=marks["status"], spanPx=float(length[k]),
+                               coverage=float(coverage[k]), chordErrorPx=float(errors[k]),
+                               ambiguous=bool(ambiguous))
+
+
+def match_straight(frame, spec, i):
+    """Best unique visible/partial observation per zero-based support span.
+
+    Callable before remeshing. The solver separately protects authored guides,
+    turns and transfers. Repeated visits to the same support remain distinct.
+    """
+    marks = spec["observations"][i]
+    if marks["status"] not in ("visible", "partial"):
+        return {}
+    path = frame["strings"][0]
+    supports = np.array([anchor(frame, path[j]) for j in _pins(frame)])
+    best = {}
+    for span, row in _matches(_project(supports, spec, i), marks):
+        if row["ambiguous"]:
+            continue
+        if span not in best or row["coverage"] > best[span]["coverage"]:
+            best[span] = row
+    return best
+
+
+def _guide_info(spec, i, route, start, stop, chord):
+    """Interpret the annotated guide track independently of the fitted path."""
+    guides = route[start+1:stop]
+    if not guides:
+        return None
+    if any(k not in spec["guides"] for k in guides):
+        return "contact"  # Forearm or release marker
+    if any(k in spec["curves"] or route.count(k) > 1 for k in guides):
+        return "loop"
+    points = []
+    for name in guides:
+        times, x, y = np.asarray(spec["guides"][name]).T
+        points.append([np.interp(i, times, x), np.interp(i, times, y)])
+    points = np.asarray(points)
+    axis = chord[1]-chord[0]
+    along = (points-chord[0]) @ (axis/np.linalg.norm(axis))
+    if (np.maximum.accumulate(along)-along).max() > CHORD_PX:
+        return "loop"
+    return "guideBend" if distances(points, [chord]).max() > CHORD_PX else None
+
+
+def check_straight(frames, spec):
+    """Review cues only. Deviation summaries count each unique match once."""
+    review, deviations = [], []
+    for i, frame in enumerate(frames):
+        marks = spec["observations"][i]
+        explicit = spec.rope.straight.get(i, set())
+        if not marks["lines"] and not explicit:
+            continue
+        path = frame["strings"][0]
+        pins = _pins(frame)
+        points = np.asarray([anchor(frame, k) for k in path])
+        xy = _project(points, spec, i)
+        route = spec.rope.routes[i]
+        keys = [j for j, k in enumerate(route) if k in PINS or k == "CW"]
+        same_route = [route[j] for j in keys] == [path[j] for j in pins]
+        matches = list(_matches(xy[pins], marks))
+        # A named material span can be known even where the image does not
+        # identify a strand. Do not invent a line or a perfect pixel fit.
+        if same_route:
+            identified = {span for span, row in matches if not row["ambiguous"]}
+            for span in sorted(explicit-identified):
+                length = np.linalg.norm(xy[pins[span+1]]-xy[pins[span]])
+                matches.append((span, dict(line=None, status=marks["status"], spanPx=float(length),
+                                           coverage=None, chordErrorPx=None, ambiguous=False)))
+        counted = set()
+        for span, row in matches:
+            a, b = pins[span:span+2]
+            chord = xy[[a, b]]
+            segment = xy[a:b+1]
+            row["explicit"] = same_route and span in explicit
+            if same_route:
+                start, stop = keys[span:span+2]
+                row["guides"] = route[start+1:stop]
+                shape = _guide_info(spec, i, route, start, stop, chord)
+            else:
+                shape = "routeMismatch"
+            if row["line"] is None:
+                reason = "explicit"
+                row.update(spanErrorPx=None, pathErrorPx=None)
+            else:
+                reason = ("ambiguous" if row["ambiguous"] else shape or
+                          ("uncertain" if marks["status"] == "uncertain" else "matched"))
+                line = samples(marks["lines"][row["line"]])
+                row.update(spanErrorPx=float(distances(line, [segment]).max()),
+                           pathErrorPx=float(distances(line, [xy]).max()))
+            deviation = float(distances(segment, [chord]).max())
+            extra = arc(points[a:b+1])[-1]-np.linalg.norm(points[b]-points[a])
+            row.update(frame=i, span=span, to=path[b], reason=reason,
+                       deviationPx=deviation, extraMm=max(0., float(extra)*1000))
+            row["from"] = path[a]
+            review.append({k: round(v, 3) if isinstance(v, float) else v for k, v in row.items()})
+            if reason == "matched" and span not in counted:
+                counted.add(span)
+                deviations.append(deviation)
+    med, p95, worst = ([round(float(x), 3) for x in np.percentile(deviations, [50, 95, 100])]
+                       if deviations else [None]*3)
+    return dict(matched=len(deviations), ambiguous=sum(r["ambiguous"] for r in review),
+                medianDeviationPx=med, p95DeviationPx=p95, maxDeviationPx=worst,
+                review=review)

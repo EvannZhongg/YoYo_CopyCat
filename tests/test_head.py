@@ -70,4 +70,5 @@ class HeadContact(unittest.TestCase):
             self.assertGreater(row["ballHeadClearanceMm"],0,row)
             self.assertGreater(min(row["armClearanceMm"].values()),0,row)
             self.assertGreater(row["shellClearanceMm"],0,row)
-            self.assertAlmostEqual(row["length"],1.14,delta=.00001)
+            self.assertGreaterEqual(row["unresolved"],0.)
+            self.assertAlmostEqual(row["length"]+row["unresolved"],1.14,delta=.00001)

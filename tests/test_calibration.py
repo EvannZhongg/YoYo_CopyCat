@@ -191,7 +191,9 @@ class RecordedMotion(unittest.TestCase):
         if not cls.spec:
             raise unittest.SkipTest("Recording changed or annotations absent")
         with patch.object(calibration,"reconstructed",wraps=calibration.reconstructed) as solve:
-            cls.clip = analyze(video)
+            # The tower and triangle assertions below require exact 1.16 m
+            # even between exposures, including the measured junctions.
+            cls.clip = analyze(video,length_mode="fixed")
             points = solve.call_args.args[0]
         cls.origin = calibration.filtered(points[:,[5,6]].mean(1),2)
         cls.poses = [{k:np.array(getattr(f,k)) for k in ("body","L","R","balls")}

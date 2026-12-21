@@ -70,7 +70,8 @@ def fit_depth(frames, spec, bounds):
             if i not in traced:
                 return arc(np.array([anchor(g,k) for k in pins]))[-1]<=budget
             try:
-                order = fit_trace(g,0,route,budget,traced[i],offsets.get(i),crossings)
+                order = fit_trace(g,0,route,budget,traced[i],offsets.get(i),crossings,
+                                  adaptive=spec["lengthMode"]=="adaptive")
             except ValueError:
                 return False
             marks = spec["observations"][i]

@@ -128,6 +128,7 @@ async function load(key='demo',original=false,at=0){
   $('#name').textContent=data.name;$('#name').title=data.name
   $('#division').textContent=data.division
   $('#subtitle').textContent=key==='demo'?'Trapeze  ·  示范':models.divisions[clip.division].label+' · '+(clip.source==='estimate'?'单目估算':'Agent 导入')
+  if(clip.frames[0].unresolved)$('#subtitle').textContent+=' · 按画面'
   $('#duration').textContent=precise(clip.duration)
   seek.max=clip.duration
   $('#steps').innerHTML=clip.steps.map((s,i)=>'<button class="step"><span class="number">'+(i+1)+'</span><b>'+esc(s.title)+'</b><time>'+precise(s.t)+'</time><small>'+esc(s.note)+'</small></button>').join('')
@@ -161,13 +162,42 @@ function upload(){
     <small>建议正面拍摄，双手和球保持在画面内</small>
     <input id="file" type="file" accept="video/*" hidden></label>
     <div class="fields">
-    <label>组别<select id="group">${Object.entries(models.divisions).map(([d,s])=>'<option value="'+d+'">'+d+' · '+s.label+'</option>').join('')}</select></label></div>
+    <label>组别<select id="group">${Object.entries(models.divisions).map(([d,s])=>'<option value="'+d+'">'+d+' · '+s.label+'</option>').join('')}</select></label>
+    <label id="modeField">绳长模式<select id="lengthMode" aria-describedby="lengthHint">
+      <option value="">自动</option><option value="adaptive">按画面</option><option value="fixed">严格守恒</option>
+    </select></label>
+    </div>
+    <div id="lengthFields">
+      <div class="fields">
+        <label><span id="lengthLabel">整绳长度（米）</span>
+          <input id="cordLength" type="number" inputmode="decimal" min="0" max="5" step="any" placeholder="标定或自动估计">
+        </label>
+        <label id="leftField">左手绳长（米）
+          <input id="leftLength" type="number" inputmode="decimal" min="0" max="5" step="any" placeholder="留空与右手相同">
+        </label>
+      </div>
+      <small id="lengthHint" aria-live="polite"></small>
+    </div>
     <p>按原片方向解析，练习时可开启模型镜像。遮挡、深度和绕绳关系为估算。</p>
     <p>限 120 秒、256 MB 以内。原片和结果保存在本机。</p>
     <button class="primary" id="submit">开始解析</button>
     <footer><button class="link" id="import">导入 Agent JSON</button><a href="/api/schema" download="yoyo.schema.json">下载协议</a></footer>
     <input type="file" id="json" accept=".json" hidden>`)
   let file
+  const group=$('#group'),mode=$('#lengthMode'),right=$('#cordLength'),left=$('#leftLength')
+  function showLengthOptions(){
+    const supported=['1A','3A','5A'].includes(group.value),dual=group.value==='3A'
+    $('#modeField').hidden=$('#lengthFields').hidden=!supported
+    $('#lengthLabel').textContent=dual?'右手绳长（米）':'整绳长度（米）'
+    $('#leftField').hidden=!dual
+    $('#lengthHint').textContent={
+      '':'优先采用标定设置，未指定时按画面还原绳路。',
+      adaptive:'按可见绳路还原，未确认的余量不会强行弯成松圈。',
+      fixed:'每帧用足放出的绳长。绳长估计偏大时，直线可能弯曲。'
+    }[mode.value]
+  }
+  group.onchange=mode.onchange=showLengthOptions
+  showLengthOptions()
   const pick=f=>{file=f;$('#fileName').textContent=f?.name||'点击选择或拖入视频'}
   $('#file').onchange=e=>pick(e.target.files[0])
   $('#drop').ondragover=e=>e.preventDefault()
@@ -185,7 +215,17 @@ function upload(){
     if(!file)return $('#file').click()
     if(file.size>256*1024**2)return showError(Error('请选择 256 MB 以内的视频'))
     const body=new FormData()
-    body.set('video',file);body.set('division',$('#group').value)
+    body.set('video',file);body.set('division',group.value)
+    if(!$('#lengthFields').hidden){
+      if(mode.value)body.set('length_mode',mode.value)
+      const dual=group.value==='3A'
+      right.required=dual&&left.value!==''
+      for(const input of dual?[right,left]:[right]){
+        input.setCustomValidity(input.valueAsNumber===0?'绳长须大于 0 米':'')
+        if(!input.reportValidity())return
+        if(input.value)body.append('cord_lengths',input.value)
+      }
+    }
     
     dialog('正在解析','<p id="phase">准备视频和模型…</p><progress max="100" value="0"></progress><p>可关闭窗口继续练习，完成后在「我的招式」中查看。</p>')
     const task=$('#phase'),bar=$('progress')
@@ -225,6 +265,7 @@ click('help',()=>dialog('使用指南',`
   <p><b>观察动作</b><br>拖动旋转，右键拖动平移，滚轮缩放。触屏可双指缩放和平移。点击取景框聚焦双手，点击回转箭头复位。</p>
   <p><b>镜像练习</b><br>点击「镜像」左右翻转模型、球、配重、绳和轨迹。左上角的手指提示跟随模型。原片、步骤和导出数据保持原方向。打开另一条回放时恢复原方向。</p>
   <p><b>慢放练习</b><br>点击步骤跳转，按空格播放或暂停，方向键逐帧查看。开启步骤循环可反复练习一个动作。</p>
+  <p><b>绳长设置</b><br>上传 1A、3A、5A 视频时可填整绳长度，包含轴上卷绕的部分。3A 按原片骨架区分右、左手。按画面模式下，左上角显示当前还原出的三维绳路长度，未确认的余量单独记录。</p>
   <p><b>阅读结果</b><br>橙色绳线和指节标出当前帧的系绳与托绳位置，左上角按绳序列出接触手指。蓝色虚线是球的历史轨迹。遮挡处的指位、深度、球轴与绕法为估计，可打开原片核对。</p>
   <p><b>接入 Agent</b><br>在「我的招式」导出动作 JSON，在上传窗口导入修订版。协议版本为 yoyo/2。</p>
   <footer><a href="/api/schema" download="yoyo.schema.json">下载 JSON Schema</a><a href="/docs" target="_blank">本地 API 文档</a></footer>`))

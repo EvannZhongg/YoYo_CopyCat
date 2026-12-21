@@ -8,6 +8,7 @@ from copycat.physics.collision import ball_radius
 from copycat.motion import CATALOG, RIG
 from copycat.checks.ballcheck import audit_ball, inspect_surface
 from copycat.physics.cord import anchor
+from copycat.physics.length import path_length
 from copycat.physics.fingers import audit, contact_timeline, finger_report
 from copycat.playback import sample
 from copycat.checks.quality import metrics
@@ -19,6 +20,7 @@ def ball_track(frames, index):
     i = int(steps.argmax())
     scores = [f["confidence"][index] if f["confidence"] else None for f in frames]
     return dict(ball=index, maxStepMm=round(float(steps[i])*1000, 3), between=[i, i+1],
+                stepConfidence=scores[i:i+2],
                 zeroConfidenceFrames=[j for j, s in enumerate(scores) if s == 0],
                 missingConfidenceFrames=[j for j, s in enumerate(scores) if s is None])
 
@@ -41,6 +43,7 @@ def weight_track(frames, ball_radius_m):
                     fraction=round(float(u[j]),6), reviewIntervals=np.flatnonzero(gap<0).tolist())
 
     return dict(maxStepMm=round(float(steps[i])*1000,3), between=[i,i+1],
+                stepConfidence=scores[i:i+2],
                 zeroConfidenceFrames=[j for j,s in enumerate(scores) if s == 0],
                 missingConfidenceFrames=[j for j,s in enumerate(scores) if s is None],
                 head=sweep(np.array([f["body"][3:5] for f in frames]).mean(1), RIG["headRadius"]),
@@ -58,6 +61,7 @@ def source_frame(i, frame, radius):
     gaps = np.min([body_gaps(body, np.array([anchor(frame, k) for k in path]))[0].min(1)
                    for path in frame["strings"]],axis=0)
     return dict(frame=i, t=frame["t"], armClearanceMm=round(float(gaps[:-1].min())*1000, 3),
+                unresolved=frame.get("unresolved"),
                 cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
                 ballHeadClearanceMm=ball_head_mm(body,np.asarray(frame["balls"]),radius),
                 fingers=finger_report(frame))
@@ -89,6 +93,11 @@ def player_checks(frames, times, *, annotate=None):
                          ballHeadClearanceMm=ball_head_mm(body,balls,ball_radius("1A")),
                          shellClearanceMm=round(shell*1000, 3),
                          bearingClearanceMm=round(bearing*1000, 3))
+        if a.get("unresolved") is not None:
+            def exposed(f):
+                return path_length(f, f["strings"][0]) + f["unresolved"][0]
+            row["exposed"] = (1-u)*exposed(a) + u*exposed(b)
+            row["unresolved"] = max(0., row["exposed"]-item["length"])
         if annotate:
             annotate(row, np.asarray(item["path"]))
         rows.append(row)

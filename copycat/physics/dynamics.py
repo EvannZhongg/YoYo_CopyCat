@@ -41,19 +41,19 @@ def finger_push(points, a, b, radius=FINGER_CLEARANCE):
     return direction*np.maximum(0,required-norm)[:,None]
 
 
-def material(frame, fractions):
-    xyz = np.array([anchor(frame,k) for k in frame["strings"][0]])
+def material(frame, fractions, index):
+    xyz = np.array([anchor(frame,k) for k in frame["strings"][index]])
     s = arc(xyz)
     return np.stack([np.interp(fractions*s[-1],s,v) for v in xyz[:,:2].T],axis=1)
 
 
-def predict(history, fractions, dt):
+def predict(history, fractions, dt, index=0):
     """Damped Verlet step on equal material coordinates across remeshing."""
     last = history[-1]
-    position = material(last,fractions)
+    position = material(last,fractions,index)
     if len(history)>1:
         prev = history[-2]
-        velocity = (position-material(prev,fractions))/(last["t"]-prev["t"])
+        velocity = (position-material(prev,fractions,index))/(last["t"]-prev["t"])
         position += np.exp(-5*dt)*dt*velocity
     position[:,1] -= 9.81*dt*dt
     return position
@@ -66,7 +66,7 @@ def length_gradient(p):
     return lengths.sum(), -np.diff(unit,axis=0,prepend=[[0.,0.]],append=[[0.,0.]])
 
 
-def guide_rim(p, path, free, axis, budget, index=0):
+def guide_rim(p, path, free, axis, budget, index=0, *, adaptive=False):
     """Route steep, well-sampled free spans over the lip of the cup.
 
     A strand approaching from behind cannot go straight down the axle.
@@ -94,6 +94,11 @@ def guide_rim(p, path, free, axis, budget, index=0):
             if np.linalg.norm(d)<1e-6:
                 continue
             d /= np.linalg.norm(d)
+            # On a short, densely sampled leg forcing the second particle
+            # to the lip can send the third straight back into the cup.
+            # Leave that local surface wrap to the bearing renderer.
+            if adaptive and radial[2] @ d < RIM:
+                continue
             side = np.sign(z[1])
             a,b,_ = ids
             proposal = p.copy()
@@ -162,13 +167,14 @@ def settle(frames,index,budgets,locks,calibration):
 
 
 def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
-    """Project inertia, measured ridges and contact onto a fixed arc length.
+    """Fit inertia, measured ridges and contact within the exposed length.
 
     A bending energy couples neighbours so an isolated measurement cannot
     move just one vertex. Use an implicit solve, with a Lagrange multiplier
     for total length. Material may slide through intermediate supports.
     """
     f = frames[i]
+    adaptive = f.get("unresolved") is not None
     path = f["strings"][index]
     free = np.array([not isinstance(k,str) and j not in locked for j,k in enumerate(path)])
     if not free.any():
@@ -178,7 +184,7 @@ def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
     s = arc(p)
     if i and not refine:
         dt = f["t"]-frames[i-1]["t"]
-        target = predict(frames[max(0,i-2):i],s/s[-1],dt)
+        target = predict(frames[max(0,i-2):i],s/s[-1],dt,index)
         move = target-p[:,:2]
         # Limit the influence of a previous exposure during fast remounts.
         movement = move/np.maximum(1,np.linalg.norm(move,axis=1,keepdims=True)/.045)
@@ -201,6 +207,12 @@ def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
     # In the temporal solves the cord itself resists curvature. A soft
     # stretch constraint limits local bunching while supports can slide.
     tether,measurement = (.3,6) if refine else (.09,1)
+    if adaptive and strokes:
+        # The prior contains authored bends as well as straight chords.
+        # Resist pulling an unrelated strand onto a neighbouring ridge.
+        tether,measurement = (1.,12) if refine else (.5,2)
+    elif adaptive:
+        tether = 1.5
     base = tether*eye+elastic
     rest_force = np.zeros_like(prior) if refine else elastic@rest[:,:2]
     if refine:
@@ -254,12 +266,16 @@ def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
         g = gradient[free]
         sol = np.linalg.solve(system[free][:,free],np.hstack([force[free],g]))
         step,normal = sol[:,:2],sol[:,2:]
-        step += normal*((budget-length-(step*g).sum())/max(1e-12,(normal*g).sum()))
+        residual = budget-length-(step*g).sum()
+        # A cord can pull, but the unobserved remainder cannot push a
+        # straight span into a buckle. Activate tension only at the limit.
+        if not adaptive or residual < 0:
+            step += normal*(residual/max(1e-12,(normal*g).sum()))
         xy[free] += .75*step
     # Slide the first free particle of a resolved entry edge into the
     # throat before removing length error. Never pull a remote guide or
     # the hidden return strand into the gap.
-    mobile = guide_rim(p,path,free,f["axes"][index],budget,index)
+    mobile = guide_rim(p,path,free,f["axes"][index],budget,index,adaptive=adaptive)
     # A long edge crosses the same throat as a short one. Test its slope
     # even when the nearest free vertex is outside the cup envelope.
     incoming = [j for k,key in enumerate(path) if key==f"Y{index}"
@@ -268,7 +284,7 @@ def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
         if incoming:
             p[incoming,2] = throat_depth(p[incoming],f["balls"][index],f["axes"][index])
         length,gradient = length_gradient(p)
-        if abs(length-budget)<1e-7:
+        if abs(length-budget)<1e-7 or (adaptive and length <= budget):
             f["strings"][index] = [point.round(7).tolist() if movable else key
                                    for point,movable,key in zip(p,free,path)]
             return
@@ -279,5 +295,5 @@ def simulate(frames, i, index, strokes, scale, budget, locked, refine=False):
     # Even the first throat guide may then be infeasible. Keep the input
     # solution (no in-place edits) and let surfaceCord route over the lip.
     # Only an already inextensible path is admissible as a fallback.
-    if abs(s[-1]-budget)>1e-6:
+    if abs(s[-1]-budget)>1e-6 and not (adaptive and s[-1] <= budget):
         raise ValueError(f"第 {i} 帧绳长投影未收敛，请检查观测与固定点")

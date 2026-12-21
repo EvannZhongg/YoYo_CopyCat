@@ -62,7 +62,7 @@ def track_contacts(frames,index,budget):
     for i,f in enumerate(frames):
         r,h,y = [anchor(f,k) for k in (root,finger,axle)]
         rh,ry,hy = [np.linalg.norm(x) for x in (r-h,r-y,h-y)]
-        feasible = np.array([ry,rh+hy,ry+2*hy])<=budget
+        feasible = np.array([ry,rh+hy,ry+2*hy])<=budget+1e-9
         costs = np.abs(np.arange(3,dtype=float)-observations[i])*(scores[i] if valid[i] else 0.)
         costs[~feasible] = np.inf
         if not i:
@@ -148,7 +148,7 @@ def separate_crossings(points, order, route, floating, junctions, center, axis, 
     return {key:sign for key,sign,_ in rows}
 
 
-def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previous=None):
+def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previous=None, *, adaptive=False):
     """Project a measured polyline onto the inextensible cord constraint.
 
     Each named bend has one unknown XY even if visited twice. A crossing
@@ -201,7 +201,7 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previo
         segments = edges @ points
         lengths = np.linalg.norm(segments, axis=1)
         error = budget - lengths.sum()
-        if abs(error) < 1e-7:
+        if abs(error) < 1e-7 or (adaptive and error >= 0):
             if np.linalg.norm(points[:,:2]-observed,axis=1).max() <= tolerance:
                 frame["strings"][index] = [
                     points[j].round(7).tolist() if free[j] else nodes[j] for j in order]
@@ -256,7 +256,7 @@ def finger_return(frame, index, side):
     return [axle, *leg(1), tip, *reversed(leg(-1)), end]
 
 
-def fit_return(frame, index, budget, side):
+def fit_return(frame, index, budget, side, *, adaptive=False):
     """Reserve the full return length before distributing the remaining slack."""
     tail = finger_return(frame, index, side)
     used = arc(np.array([anchor(frame, k) for k in tail]))[-1]
@@ -266,21 +266,22 @@ def fit_return(frame, index, budget, side):
     # Fit only the prefix, but keep the complete chain for the subsequent
     # dynamics pass so it can match the preceding frame by material length.
     head = dict(frame, strings=[prefix])
-    locked = fit_slack(head, 0, budget-used, reserve=len(tail)-1)
+    locked = fit_slack(head, 0, budget-used, reserve=len(tail)-1, adaptive=adaptive)
     start = len(head["strings"][0])-1
     frame["strings"][index] = head["strings"][0] + tail[1:]
     locked.update(range(start, start+len(tail)))
     return locked
 
 
-def fit_slack(frame,index,budget,transfer=False,arm=False,reserve=0,*,free_swing=False):
-    """Keep Z on the observed segments. Only the image plane can absorb slack."""
+def fit_slack(frame,index,budget,transfer=False,arm=False,reserve=0,*,free_swing=False,
+              adaptive=False, straight=()):
+    """Remesh evidence without adding slack unless exact length was requested."""
     path = frame["strings"][index]
     points = np.array([anchor(frame,k) for k in path])
     s = arc(points)
     if s[-1]>budget+.000001:
         raise ValueError(f'{frame["t"]:.3f} 秒的接触路径长 {s[-1]:.3f} 米，超过可用绳长')
-    if budget-s[-1]<1e-7:
+    if budget-s[-1]<1e-7 or (adaptive and len(path)+reserve == 64):
         return set(range(len(path)))
     pinned = [j for j,k in enumerate(path) if j in (0,len(path)-1)
               or isinstance(k,(str,tuple)) or transfer or (arm and j==1)]
@@ -296,6 +297,8 @@ def fit_slack(frame,index,budget,transfer=False,arm=False,reserve=0,*,free_swing
     positions = [points[0]]
     locked = {0}
     labels = [path[0]]
+    refs = [j for j,k in enumerate(path) if isinstance(k,str)]
+    protected = {refs[n] for n in straight if refs[n+1] == refs[n]+1}
     offsets = [np.zeros(2)]
     for first,last in zip(pinned,pinned[1:]):
         span = s[last]-s[first]
@@ -319,15 +322,22 @@ def fit_slack(frame,index,budget,transfer=False,arm=False,reserve=0,*,free_swing
                 t = k/(extra[j]+1)
                 p = points[j]+(points[j+1]-points[j])*t
                 positions.append(p)
-                if (transfer and j<3) or (k==extra[j]+1 and j+1 in pinned):
+                if j in protected or (transfer and j<3) or (k==extra[j]+1 and j+1 in pinned):
                     locked.add(len(positions)-1)
                 labels.append(path[j+1] if k==extra[j]+1 else None)
+                if adaptive or j in protected:
+                    offsets.append(np.zeros(2))
+                    continue
                 u = (s[j]-s[first]+t*widths[j])/max(span,1e-12)
                 if observed:
                     offsets.append(2*(p[:2]-points[first,:2]-u*chord))
                 else:
                     offsets.append(weight*np.array([swing*np.sin(2*np.pi*u),-4*u*(1-u)]))
     positions,offsets = np.array(positions),np.array(offsets)
+    if adaptive:
+        frame["strings"][index] = [k if isinstance(k,str) else p
+                                   for k,p in zip(labels,positions.round(7).tolist())]
+        return locked
     base = np.diff(positions,axis=0)
     delta = np.diff(offsets,axis=0)
     capacity = np.linalg.norm(delta,axis=1).sum()
@@ -399,22 +409,38 @@ def phase_schedule(frames,index,budget,calibration):
     return tags,wound
 
 
-def constrain(frames,division,calibration=None):
-    if division not in ("1A","3A") and not (division=="5A" and calibration):
+def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=None):
+    from copycat.physics.length import candidate_limit, path_length, track_freehand, validate_options
+    validate_options(division,length_mode,cord_lengths)
+    if division not in ("1A","3A","5A"):
         return
+    plan = calibration.rope if calibration else None
+    adaptive = (calibration["lengthMode"] if calibration else length_mode or "adaptive") == "adaptive"
     for f in frames:
         f["phase"],f["wound"] = [],[]
+        if adaptive:
+            f["unresolved"] = [0.] * len(f["strings"])
+        else:
+            f.pop("unresolved",None)
     for index in range(len(frames[0]["strings"])):
         if calibration is None:
-            reach = max(np.linalg.norm(anchor(f,f["strings"][index][0])-f["balls"][index])
-                        for f in frames)
-            budget = max(1.12,reach)
-            track_contacts(frames,index,budget)
-            tags, wound = phase_schedule(frames,index,budget,None)
+            budget = (cord_lengths[index % len(cord_lengths)] if cord_lengths
+                      else candidate_limit(frames,index))
+            if division=="5A":
+                track_freehand(frames,budget)
+            else:
+                track_contacts(frames,index,budget)
+            if not cord_lengths:
+                # Discard the allowance for proposed mounts rejected by the
+                # sequence decoder. Length is independent for each cord.
+                budget = max(path_length(f, f["strings"][index]) for f in frames)
+            if division=="5A":
+                tags, wound = ["normal"]*len(frames), np.zeros(len(frames))
+            else:
+                tags, wound = phase_schedule(frames,index,budget,None)
             traced, returns = {}, {}
         else:
             budget = float(calibration["cordLength"])
-            plan = calibration.rope
             tags, wound = plan.tags, plan.wound
             traced, returns = plan.traced, plan.returns
         fixed = {}
@@ -426,24 +452,31 @@ def constrain(frames,division,calibration=None):
             route = plan.routes[i] if calibration else []
             if i in traced:
                 crossings = fit_trace(f,index,route,budget-wound[i],traced[i],plan.offsets.get(i),
-                                      crossings)
+                                      crossings,adaptive=adaptive)
                 fixed[i] = range(len(f["strings"][index]))
                 continue
             crossings = {}
             transfer = calibration and i in plan.transfers
             if i in returns:
                 _, side = returns[i]
-                locked = fit_return(f,index,budget-wound[i],side)
+                locked = fit_return(f,index,budget-wound[i],side,adaptive=adaptive)
                 # The arm pass must retain the same throat and finger guides.
                 fixed[i] = locked
             else:
+                straight = set(plan.straight.get(i, ())) if calibration else set()
+                if adaptive and calibration and not transfer:
+                    from copycat.checks.straight import match_straight
+                    straight.update(match_straight(f,calibration,i))
                 locked = fit_slack(f,index,budget-wound[i],transfer,"arm" in route,
-                                   free_swing=calibration is None)
+                                   free_swing=calibration is None,adaptive=adaptive,straight=straight)
+                if calibration and i in plan.straight:
+                    fixed[i] = locked
             locked_by_frame[i] = locked
         from copycat.physics.dynamics import settle
         from copycat.physics.fingers import deflect_strands
         from copycat.physics.armcord import BodyProjectionError, clear_body, project
-        settle(frames, index, budget-wound, locked_by_frame, calibration)
+        budgets = budget-wound
+        settle(frames, index, budgets, locked_by_frame, calibration)
         if calibration:
             # Preserve the measured wrist intercept. The outer tangent
             # may slide on the sleeve while the strand is moving, but must
@@ -452,15 +485,21 @@ def constrain(frames,division,calibration=None):
             for e in calibration.get("armTransfers",[]):
                 for i in range(e["lift"],e["release"]+1):
                     fixed[i] = (outer,pickup) if i==e["release"] else (pickup,)
-            deflect_strands(frames,fixed)
-            clear_body(frames,calibration,fixed)
+            deflect_strands(frames,fixed,budgets=budgets if adaptive else None)
+            clear_body(frames,calibration,fixed,budgets=budgets if adaptive else None)
         else:
-            deflect_strands(frames,locked_by_frame,index)
+            deflect_strands(frames,locked_by_frame,index,budgets=budgets if adaptive else None)
             for i,f in enumerate(frames):
                 try:
-                    project(f,locked_by_frame[i],index=index)
+                    project(f,locked_by_frame[i],index=index,budget=budgets[i] if adaptive else None)
                 except BodyProjectionError:
                     # With no annotated wrap side a noisy pose can put a
                     # fixed contact inside an arm. Keep the last solution
                     # at the observed ball and hand locations in that case.
                     continue
+        if adaptive:
+            for i,f in enumerate(frames):
+                rest = budgets[i] - path_length(f,f["strings"][index])
+                if rest < -1e-6:
+                    raise ValueError(f"第 {i} 帧绳路超过放出预算，请复核长度和接触")
+                f["unresolved"][index] = round(max(0.,float(rest)),7)

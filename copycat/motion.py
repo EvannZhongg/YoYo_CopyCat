@@ -84,6 +84,8 @@ class FrameData(Record):
     confidence: list[Score] | None = None
     phase: list[Literal["normal","throw","return"]] | None = Field(None, description="按绳序，省略沿用上一帧，首次声明前视作 normal")
     wound: list[Annotated[float, Field(ge=0,le=5)]] | None = Field(None, description="轴上卷绕米数。如使用，首帧必填，省略沿用上一帧")
+    unresolved: list[Annotated[float, Field(ge=0, le=5)]] | None = Field(
+        None, description="按画面求解时，每根绳放出预算中未被三维折线解释的米数。逐帧给出，不继承")
 
 
 class Frame(FrameData):
@@ -95,7 +97,8 @@ class Frame(FrameData):
     def cord_length(self,i):
         path = [resolve_node(self.L, self.R, self.balls, self.weight, k)
                 for k in self.strings[i]]
-        return sum(map(dist,path,path[1:]))+(self.wound[i] if self.wound else 0.)
+        return (sum(map(dist,path,path[1:])) + (self.wound[i] if self.wound else 0.)
+                + (self.unresolved[i] if self.unresolved else 0.))
 
 
 class MotionHeader(Record):
@@ -127,7 +130,12 @@ class Motion(MotionHeader):
         prior = [None]*count
         constrained = d in ("1A", "3A") or any(f.phase is not None for f in self.frames)
         has_wound = self.frames[0].wound is not None
+        adaptive = self.frames[0].unresolved is not None
+        if adaptive and (d not in ("1A","3A","5A") or not has_wound or not constrained):
+            raise ValueError("按画面求解仅支持有卷绕量的 1A、3A 或带收放状态的 5A")
         for j,f in enumerate(self.frames):
+            if (f.unresolved is not None) != adaptive or (adaptive and len(f.unresolved) != count):
+                raise ValueError(f"第 {j} 帧须逐绳、整段提供 unresolved 或整段省略")
             if (f.wound is not None) != has_wound:
                 raise ValueError(f"第 {j} 帧卷绕量需要整段提供或整段省略")
             if len(f.balls) != count or len(f.strings) != count:
@@ -172,7 +180,8 @@ class Motion(MotionHeader):
                     free = total-(f.wound[i] if f.wound else 0.)
                     if f.wound is not None and lengths[i] is None:
                         lengths[i] = total
-                    if free<=0 or (lengths[i] is not None and abs(total-lengths[i])>.001):
+                    if free <= (f.unresolved[i] if adaptive else 0.) or (
+                            lengths[i] is not None and abs(total-lengths[i])>.001):
                         raise ValueError(f"{f.t:.4f} 秒第 {i+1} 根绳总长不守恒，请核对接触顺序和卷绕长度")
                     phase = f.phase[i] if f.phase else "normal"
                     if prior[i] is not None:
@@ -229,7 +238,8 @@ class MotionFile(MotionHeader):
             frames.append(Frame(t=f.t if f.t is not None else nominal_time(i,self.fps),
                                 body=f.body, L=[f.body[9], *f.L], R=[f.body[10], *f.R],
                                 weight=f.weight, weightConfidence=f.weightConfidence, balls=f.balls, strings=f.strings,
-                                axes=axes, confidence=f.confidence, phase=phase, wound=wound))
+                                axes=axes, confidence=f.confidence, phase=phase, wound=wound,
+                                unresolved=f.unresolved))
         return Motion(**self.model_dump(exclude={"frames"}), frames=frames)
 
     @model_validator(mode="after")
