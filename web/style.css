@@ -120,10 +120,40 @@ dialog a,.link{color:var(--blue);text-decoration:none;font-size:14px}
 .fields input::placeholder{color:var(--muted);font-size:13px}
 dialog .primary{width:100%}
 dialog footer{display:flex;justify-content:space-between;margin-top:18px}
-.entry{width:100%;justify-content:flex-start;text-align:left;border-top:1px solid var(--border);padding:15px 0;gap:15px}
-.entry b{color:var(--blue)}
+dialog:has(.clip-list){width:min(570px,94vw)}
+.division-filters{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin-bottom:12px}
+.division-filters button{height:38px;border-radius:7px;font-size:14px;gap:6px}
+.division-filters button:hover,.entry:hover,.rename:hover{background:#f5f8ff}
+.division-filters [aria-pressed=true]{color:var(--blue);background:#eaf0ff;font-weight:650}
+.division-filters span{font-size:12px;font-variant-numeric:tabular-nums;color:#63728a}
+.clip-list{list-style:none;margin:0;padding:0;max-height:50dvh;overflow-y:auto}
+.clip-list li,.rename-form{display:flex;align-items:center;min-height:57px;gap:10px}
+.clip-list li{border-bottom:1px solid var(--border)}
+.clip-list button:focus-visible,.rename-form input:focus-visible{outline-offset:-3px}
+.entry{flex:1;min-width:0;text-align:left;padding:13px 8px;gap:12px;border-radius:7px}
+.entry b{color:var(--blue);font-size:14px}
 .entry span{overflow:hidden;text-overflow:ellipsis;flex:1}
-.entry small{margin-left:auto}
+.entry[aria-current] span{color:var(--blue);font-weight:650}
+.entry time{font-size:13px;font-variant-numeric:tabular-nums;color:#63728a}
+.clip-list button:not(.entry){font-size:14px;padding:8px 6px;border-radius:6px}
+.rename{color:#50617b}
+.clip-list .delete{color:#b93226}
+.clip-list .delete:hover{background:#fff0ed}
+.delete-confirm{width:100%;padding:14px 8px;overflow-wrap:anywhere}
+.delete-confirm p{margin:4px 0 10px;line-height:1.55}
+.delete-confirm>div{display:flex;gap:16px;justify-content:flex-end}
+.delete-confirm button.delete{background:#b93226;color:white;padding-inline:14px}
+.delete-confirm button.delete:hover{background:#96251c}
+.rename-form{width:100%}
+.rename-form input{flex:1;min-width:0;border:1px solid var(--border);padding:8px;border-radius:7px;cursor:text}
+.library-status{text-align:center}
+.library-status:empty{display:none}
+@media(max-width:510px){
+ dialog:has(.clip-list){padding:16px}
+ .division-filters button{flex-direction:column;height:50px;gap:0}
+ .clip-list li,.entry,.rename-form{gap:5px}
+ .entry{padding-inline:4px}
+}
 progress{width:100%;accent-color:var(--blue)}
 #toast{position:fixed;z-index:10;bottom:36px;left:50%;transform:translateX(-50%);background:#1c2c49;color:white;border-radius:10px;padding:12px 20px}
 .error{color:#bd4226}

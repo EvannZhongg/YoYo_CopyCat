@@ -2,9 +2,10 @@
   "name": "yoyo_copycat",
   "version": "1.0.0",
   "scripts": {
-    "test": ".venv\\\\Scripts\\\\python.exe -m unittest discover -s tests && node --test tests/*.test.js",
-    "build": "vite build web --outDir ../dist --emptyOutDir",
-    "start": ".venv\\\\Scripts\\\\python.exe -m uvicorn server:app --port 8765"
+    "test": "node yoyo.mjs test",
+    "build": "node yoyo.mjs build",
+    "start": "node yoyo.mjs start",
+    "package": "node yoyo.mjs package"
   },
   "license": "ISC",
   "type": "module",

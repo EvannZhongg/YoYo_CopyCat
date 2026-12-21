@@ -6,22 +6,27 @@ import numpy as np
 
 from copycat.analysis import calibration
 from copycat.analysis.analyze import analyze
-from copycat.physics.fingers import finger_report
+from copycat.physics.fingers import DISPLAY, finger_report, sampled_penetrations
 from copycat.checks.linecheck import check_frames
 from copycat.motion import ROOT
 from copycat.checks.quality import metrics
+from copycat.playback import sample
 
 
 class RedRecording(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.video = ROOT/"video_test"/"0eb6db2d04c503ee2de0a668c50bf137.mp4"
+        if not cls.video.is_file():
+            raise unittest.SkipTest("Red-ball take absent")
+        cls.spec = calibration.lookup(cls.video,"1A")
+        if not cls.spec:
+            raise unittest.SkipTest("Recording changed or calibration absent")
+
     def test_reconstruction(self):
-        video = ROOT/"video_test"/"0eb6db2d04c503ee2de0a668c50bf137.mp4"
-        if not video.is_file():
-            self.skipTest("Red-ball take absent")
-        spec = calibration.lookup(video,"1A")
-        if not spec:
-            self.skipTest("Recording changed or calibration absent")
+        spec = self.spec
         with patch.object(calibration,"reconstructed",wraps=calibration.reconstructed) as solve:
-            clip = analyze(video,length_mode="fixed")
+            clip = analyze(self.video,length_mode="fixed")
             points = solve.call_args.args[0]
         frames = clip.model_dump()["frames"]
         self.assertEqual(len(frames),284)
@@ -52,3 +57,38 @@ class RedRecording(unittest.TestCase):
         checked = check_frames(frames,spec)
         self.assertEqual(sum(r["passed"] is True for r in checked),9)
         self.assertFalse(any(r["passed"] is False for r in checked))
+
+    def test_adaptive_left_index_wrap_at_3200_ms(self):
+        frames = analyze(self.video,length_mode="adaptive").model_dump()["frames"]
+        a,b = frames[96:98]
+        for frame in (a,b):
+            self.assertIsNotNone(frame["unresolved"])
+            self.assertIn("L7",[k["joint"] for k in frame["strings"][0] if isinstance(k,dict)])
+
+        # The two legs go back to the axle and stay on opposite sides of
+        # L7. Both can clear the finger even if the entire wrap vanishes.
+        times = [ms/1000 for ms in range(3200,3234)]+[b["t"]]
+        queries = [(96,97,t) for t in times]
+        reference = None
+        for t,row in zip(times,sample(frames,queries,surface=True),strict=True):
+            u = row["u"]
+            hand = (1-u)*np.array(a["L"])+u*np.array(b["L"])
+            axis = hand[8]-hand[6]
+            axis /= np.linalg.norm(axis)
+            for key in ("path","surface"):
+                xyz = np.asarray(row[key])
+                self.assertFalse(sampled_penetrations(a,b,u,xyz),(t,key))
+                # Measure the signed turn in the moving finger cross-section.
+                # Include both outgoing chords, independent of arc knot count.
+                offset = xyz-hand[7]
+                distance = np.linalg.norm(offset,axis=1)
+                self.assertLess(distance.min(),1.1*DISPLAY[1],(t,key))
+                near = np.flatnonzero(distance<5*DISPLAY[1])
+                local = offset[max(0,near[0]-1):near[-1]+2]
+                radial = local-np.outer(local@axis,axis)
+                x,y = radial[:-1],radial[1:]
+                turn = np.arctan2(np.cross(x,y)@axis,(x*y).sum(1)).sum()
+                if reference is None:
+                    reference = turn
+                self.assertGreater(abs(turn),1.5*np.pi,(t,key,turn))
+                self.assertAlmostEqual(turn,reference,delta=np.pi/2,msg=(t,key,turn))

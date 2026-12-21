@@ -3,10 +3,11 @@ import argparse
 import hashlib
 import json
 import sys
+from typing import get_args
 from pathlib import Path
 from copycat.assets import digest as file_digest
 
-from copycat.motion import CATALOG, MotionFile, motion_json, weights
+from copycat.motion import CATALOG, DIVISIONS, LengthMode, MotionFile, motion_json, weights
 
 
 def emit(value, output=None):
@@ -22,7 +23,8 @@ def emit(value, output=None):
 def parser():
     p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/3")
     sub = p.add_subparsers(dest="command", required=True)
-    for name in ("models", "demo", "schema", "calibration-schema", "patch-schema"):
+    sub.add_parser("models").add_argument("--check", action="store_true", help="仅校验权重")
+    for name in ("demo", "schema", "calibration-schema", "patch-schema"):
         sub.add_parser(name)
     for name in ("validate", "validate-calibration", "summarize", "inspect", "apply-patch",
                  "compact-calibration", "normalize-axes"):
@@ -44,9 +46,9 @@ def parser():
         cmd.add_argument("-o", "--output", type=Path, required=name not in ("summarize", "inspect"))
     a = sub.add_parser("analyze", description="按原片方向生成回放。镜像显示可在练习台开启。")
     a.add_argument("video", type=Path)
-    a.add_argument("-d", "--division", choices=CATALOG["divisions"], required=True)
+    a.add_argument("-d", "--division", choices=DIVISIONS, required=True)
     a.add_argument("-o", "--output", type=Path)
-    a.add_argument("--length-mode", choices=("adaptive", "fixed"),
+    a.add_argument("--length-mode", choices=get_args(LengthMode),
                    help="1A、3A、5A 按画面或严格守恒。省略时沿用标定设置，无设置时按画面")
     a.add_argument("--cord-length", type=float, nargs="+", dest="cord_lengths", metavar="M",
                    help="整绳长度（米），覆盖标定或自动估计。3A 可给共用值或按右、左给两个值")
@@ -62,7 +64,9 @@ def run(args):
         return emit(MotionFile.model_json_schema())
     if command == "models":
         print(weights(), "SHA-256 OK")
-        return emit(CATALOG)
+        if not args.check:
+            emit(CATALOG)
+        return
     if command == "demo":
         from copycat.demo import demonstration
         return emit(motion_json(demonstration()))

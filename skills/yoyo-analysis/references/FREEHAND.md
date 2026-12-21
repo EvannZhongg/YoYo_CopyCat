@@ -25,12 +25,10 @@
 
 在项目根目录运行下列命令，使用技能准备步骤中的变量。
 
-```powershell
-& $py -X utf8 yoyo.py validate-calibration "$out\calibration.json" --video $video
-if ($LASTEXITCODE) { throw "标定无效" }
-& $py -X utf8 yoyo.py analyze $video -d 5A --calibration "$out\calibration.json" -o $motion
-if ($LASTEXITCODE) { throw "求解失败" }
-& $py -X utf8 review.py $video $motion --calibration "$out\calibration.json" --substeps 16 --report "$out\review.json"
+```text
+node yoyo.mjs validate-calibration "scratch/run-example/calibration.json" --video practice.mp4
+node yoyo.mjs analyze practice.mp4 -d 5A --calibration "scratch/run-example/calibration.json" -o scratch/run-example/motion.json
+node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration "scratch/run-example/calibration.json" --substeps 16 --report "scratch/run-example/review.json"
 ```
 
 ## 配重过球与换手

@@ -6,13 +6,13 @@ from typing import Annotated, Literal
 from pydantic import TypeAdapter, Field, StrictFloat, StrictInt, model_validator
 
 from copycat.physics.axle import AxlePlan
-from copycat.motion import FingerJoint, Record, SupportSide, one_contact_change
+from copycat.motion import (FingerJoint, LengthMode, MotionName, Phase, Record, StepNote,
+                            StepTitle, SupportSide, one_contact_change)
 
 Index = Annotated[StrictInt, Field(ge=0)]
 Number = StrictFloat
 Positive = Annotated[Number, Field(gt=0)]
 Side = Literal["R", "L"]
-Phase = Literal["normal", "return", "throw"]
 XY = tuple[Number, Number]
 XYZ = tuple[Number, Number, Number]
 Evidence = Annotated[str, Field(pattern=r"\S")]
@@ -74,8 +74,8 @@ class DepthKey(Record):
 
 class StepKey(Record):
     startFrame: Index
-    title: str = Field(min_length=1, max_length=64)
-    note: str = Field(min_length=1, max_length=300)
+    title: StepTitle
+    note: StepNote
 
 
 class PhaseKey(Record):
@@ -114,11 +114,11 @@ class StraightSpan(Record):
 
 class CommonSpec(Record):
     sha256: str = Field(pattern="^[a-f0-9]{64}$")
-    name: str = Field(min_length=1, max_length=120)
+    name: MotionName
     fps: Positive = Field(le=240)
     pixelsPerMeter: Positive
     cordLength: Positive = Field(le=5, description="整根材料长度（米），包括卷绕量")
-    lengthMode: Literal["adaptive","fixed"] = "adaptive"
+    lengthMode: LengthMode = "adaptive"
     straightSpans: list[StraightSpan] = []
     axle: AxlePlan
     observations: list[Observation]
@@ -240,7 +240,7 @@ class RopePlan:
         self.budgets = spec["cordLength"] - self.wound
         self.traced = {}
         for start, end, pixels in spec.get("traced", []):
-            if not 0 <= start <= end < count or pixels <= 0:
+            if not start <= end < count:
                 raise ValueError("无效的实测绳路范围或像素容差")
             for i in range(start, end+1):
                 if i in self.traced:
@@ -302,9 +302,9 @@ class CalibrationPlan(Mapping):
         validate_observations(s, n)
         self.axle = model.axle
         self.axes = model.axle.track(n)
-        for key in ("grips", "depth", "steps", "phases", "armContact", "guideDepthMm"):
+        for key in ("grips", "depth", "steps", "armContact", "guideDepthMm"):
             if key in s and (key != "guideDepthMm" or s[key]):
-                check_keys(key, s[key], n, from_zero=key in ("steps", "phases"))
+                check_keys(key, s[key], n, from_zero=key=="steps")
         for key in ("guides", "elbows", "handYaw"):
             for name, track in s[key].items():
                 check_keys(f"{key}.{name}", track, n)
@@ -327,7 +327,7 @@ class CalibrationPlan(Mapping):
         root = "CW" if s["division"] == "5A" else s["hand"]+"10"
         prior = None
         for i, route in enumerate(self.rope.routes):
-            if not 2 <= len(route) <= 64 or route[0] != root or route[-1] != "Y0":
+            if route[0] != root or route[-1] != "Y0":
                 raise ValueError(f"第 {i} 帧绳路长度或端点错误")
             for key in route[1:-1]:
                 if (key not in PINS and key not in guides and not (key == "arm" and "armContact" in s)

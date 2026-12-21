@@ -2,24 +2,25 @@
 
 把悠悠球练习视频变成可旋转、慢放和逐帧对照的三维回放。支持 1A–5A，分析和存储都在本机完成。
 
-## 在 Windows 上启动
+## 启动
 
-从源码运行需准备 uv、Python 3.12 和 Node.js 22。将与 [模型清单](models/manifest.json) 匹配的 `end2end.onnx` 或 `rtmw.zip` 放入 `models/`。Git 仓库不含权重。
+在项目或解压目录准备 Node.js 22.12+ 和 uv。Windows、macOS 和 Linux 使用同一条命令。
 
-在项目根目录打开 PowerShell，启动本地服务。
-
-```powershell
-.\start.ps1
+```text
+node yoyo.mjs start
 ```
 
-脚本会按需创建虚拟环境、构建前端并校验模型。打开 [练习台](http://127.0.0.1:8765/)，按 Ctrl+C 停止服务。
+首次运行由 uv 准备 Python 3.12 和依赖。源码启动时会按需用 npm 安装前端依赖并构建，解压包直接使用预构建页面。打开[练习台](http://127.0.0.1:8765/)，按 Ctrl+C 停止服务。
+
+视频解析需要把与[模型清单](models/manifest.json)匹配的 `end2end.onnx` 或 `rtmw.zip` 放入 `models/`，运行 `node yoyo.mjs models --check` 校验。Git 仓库和默认分发包不含权重。没有模型也可播放示范、导入、管理和导出动作。
 
 ## 练习和对照
 
 1. 点击「上传视频」，选择组别即可。系统按原片方向解析。视频最长 120 秒，最大 256 MB。建议固定正面机位，让双手、球和绳都清晰入画。
 2. 点击步骤跳转或循环练习。空格播放或暂停，左右键逐帧，拖动旋转，滚轮缩放。打开「原片」对照手势和绳路。
 3. 点击视角旁的「镜像」左右翻转三维模型、球、绳、配重和轨迹。接触提示跟随模型，步骤文字、原片和导出数据保持原方向。打开回放时默认关闭镜像。
-4. 在「我的招式」切换或导出回放。通过「上传视频」中的「导入 Agent JSON」另存修订版。上传文件和回放保存在 `data/`。
+4. 在「我的招式」按组别筛选，点击招式切换回放。用行内「重命名」改名，回车保存，Esc 取消。导出当前动作 JSON 会保留新名称。通过「上传视频」中的「导入 Agent JSON」另存修订版。上传文件和回放保存在 `data/`。
+5. 点击「删除」后核对名称，再点「确认删除」。删除无法撤销。只有最后一条引用被删除时，工作台才清理本机保存的原片副本和预览。删除当前回放会切回内置示范。示范只读。
 
 单机位下，遮挡处的指位、绳股前后关系和绕轴顺序依赖估计。更新求解器后，需要重新分析原视频才能更新已有动作。
 
@@ -47,11 +48,10 @@
 
 每手存 20 个指节点，腕点从身体恢复。首帧给出球轴，后续只需写发生变化的球轴、收放状态和卷绕量。均匀采样可省略时间戳。标定使用具名的路线、步骤、深度和收放关键帧。
 
-```powershell
-$py = ".\.venv\Scripts\python.exe"
-& $py -X utf8 yoyo.py summarize motion.json
-& $py -X utf8 yoyo.py inspect motion.json --frames 40:55 --fields balls,strings,fingers
-& $py -X utf8 yoyo.py calibration-schema
+```text
+node yoyo.mjs summarize motion.json
+node yoyo.mjs inspect motion.json --frames 40:55 --fields balls,strings,fingers
+node yoyo.mjs calibration-schema
 ```
 
 [标定与试算](skills/yoyo-analysis/references/CALIBRATION.md) · [增量修订](skills/yoyo-analysis/references/PATCHES.md) · [几何和原片复核](skills/yoyo-analysis/references/DIAGNOSTICS.md)

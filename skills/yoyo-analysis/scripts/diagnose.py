@@ -4,12 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-project = Path(__file__).resolve().parents[3]
-if not (project / "yoyo.py").is_file():
-    project = Path.cwd()  # A separately installed skill can run from the project root.
-if not (project / "yoyo.py").is_file():
-    raise SystemExit("请在含 yoyo.py 的 YoYo CopyCat 项目根目录运行")
-sys.path.insert(0, str(project))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from copycat.checks.diagnostics import diagnose
 from copycat.motion import MotionFile
 

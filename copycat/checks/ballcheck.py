@@ -1,13 +1,12 @@
 """Conservative clearance checks for the 1A and 5A butterfly in metres."""
 import numpy as np
 
-from copycat.motion import CATALOG, CORD_RADIUS, GEOMETRY
+from copycat.motion import BUTTERFLY, CORD_RADIUS, GEOMETRY
 from copycat.physics.fingers import sampled_penetrations
 
-PROFILE = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
-R = PROFILE["diameter"]/2000
-W = PROFILE["width"]/2000
-GAP = PROFILE["gap"]/2000
+R = BUTTERFLY["diameter"]/2000
+W = BUTTERFLY["width"]/2000
+GAP = BUTTERFLY["gap"]/2000
 AXLE = GEOMETRY["axleRadiusMm"]/1000
 # Meridional profile from web/scene.js. Fill the outer cup up to the
 # outermost trim ring so the test also protects the rim and hub covers.

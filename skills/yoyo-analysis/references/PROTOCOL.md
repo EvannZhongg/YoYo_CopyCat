@@ -2,14 +2,12 @@
 
 一个 UTF-8 JSON 文件描述一段完整回放。动作可由本地分析生成，也可由外部程序制作。标定观测、诊断结果和预览视频单独保存。导入前先运行 `validate`，它还会检查 JSON Schema 无法表达的跨帧规则。
 
-在项目根目录用 PowerShell 获取结构、示范或验证已有文件。将 `$motion` 换成自己的动作路径。
+在项目根目录执行。将示例路径替换为已有的动作文件。
 
-```powershell
-$py = ".\.venv\Scripts\python.exe"
-$motion = ".\practice-motion.json"
-& $py -X utf8 yoyo.py schema
-& $py -X utf8 yoyo.py demo
-& $py -X utf8 yoyo.py validate $motion
+```text
+node yoyo.mjs schema
+node yoyo.mjs demo
+node yoyo.mjs validate scratch/run-example/motion.json
 ```
 
 ## 整绳约束
@@ -33,7 +31,9 @@ $motion = ".\practice-motion.json"
 | GET /api/calibration-schema | 1A、5A 按 division 区分的标定结构，跨字段约束用 validate-calibration 检查 |
 | POST /api/analyze | multipart 的 video、division，返回 id。1A、3A、5A 可加 length_mode（adaptive 或 fixed）和 cord_lengths（整绳米数，大于 0 且至多 5）。3A 可重复字段，依次给右、左手，也可共用一个数 |
 | GET /api/jobs/{id} | progress 为 0 到 100，完成时 clip 是记录元数据，失败时有 error |
-| GET /api/clips | 本地记录，按创建时间倒序 |
+| GET /api/clips | 按创建时间倒序，可加 `?division=3A` 筛选 |
+| PATCH /api/clips/{id} | 仅在用户要求改名时发送 `{"name":"新名称"}`。去掉首尾空白后须为 1–120 字符，返回更新后的元数据。内置 demo 只读，导出名称同步改变，修改后重新获取摘要 |
+| DELETE /api/clips/{id} | 仅在用户明确要求删除指定记录时使用。返回已删除的 id。最后一条引用删除后同时清理工作台内的原片副本与预览，无法撤销。内置 demo 和解析中的任务不可删除 |
 | GET /api/clips/{id} | 完整协议数据，id 可用 demo |
 | GET /api/video/{id} | video 为 true 时可获取静音转码预览 |
 | POST /api/clips | 请求体为全量 Motion，新建记录。?original={已有记录ID} 共享同一视频资源，记录 parentId。调用前确认时间轴一致，服务检查总时长 |

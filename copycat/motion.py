@@ -7,11 +7,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 from typing_extensions import TypedDict
 from functools import cached_property
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
 CATALOG = json.loads((MODELS / "manifest.json").read_text("utf8"))
+DIVISIONS = CATALOG["divisions"]
+BUTTERFLY = CATALOG["profiles"]["butterfly"]
 RIG = CATALOG["rig"]
 GEOMETRY = CATALOG["geometry"]
 CORD_RADIUS = CATALOG["cordDiameterMm"]/2000
@@ -21,6 +23,8 @@ def weights():
     spec = CATALOG["pose"]
     path = MODELS / spec["file"]
     if not path.exists():
+        if not (MODELS / spec["archive"]).is_file():
+            raise ValueError("缺少推理模型，请将 end2end.onnx 或 rtmw.zip 放入 models 目录")
         with zipfile.ZipFile(MODELS / spec["archive"]) as archive:
             data = archive.read(spec["file"])
         if hashlib.sha256(data).hexdigest() != spec["sha256"]:
@@ -100,10 +104,17 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+MotionName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+StepTitle = Annotated[str, Field(min_length=1, max_length=64)]
+StepNote = Annotated[str, Field(min_length=1, max_length=300)]
+Phase = Literal["normal", "throw", "return"]
+LengthMode = Literal["adaptive", "fixed"]
+
+
 class Step(Record):
     t: float = Field(ge=0)
-    title: str = Field(min_length=1, max_length=64)
-    note: str = Field(min_length=1, max_length=300)
+    title: StepTitle
+    note: StepNote
 
 
 class FrameData(Record):
@@ -113,7 +124,7 @@ class FrameData(Record):
     weight: Point | None = None
     weightConfidence: Score | None = None
     confidence: list[Score] | None = None
-    phase: list[Literal["normal","throw","return"]] | None = Field(None, description="按绳序，省略沿用上一帧，首次声明前视作 normal")
+    phase: list[Phase] | None = Field(None, description="按绳序，省略沿用上一帧，首次声明前视作 normal")
     wound: list[Annotated[float, Field(ge=0,le=5)]] | None = Field(None, description="轴上卷绕米数。如使用，首帧必填，省略沿用上一帧")
     unresolved: list[Annotated[float, Field(ge=0, le=5)]] | None = Field(
         None, description="按画面求解时，每根绳放出预算中未被三维折线解释的米数。逐帧给出，不继承")
@@ -134,7 +145,7 @@ class Frame(FrameData):
 
 class MotionHeader(Record):
     version: Literal["yoyo/3"]
-    name: str = Field(min_length=1, max_length=120)
+    name: MotionName
     division: Division
     fps: float = Field(gt=0, le=240)
     duration: float = Field(gt=0, le=600)
@@ -149,7 +160,9 @@ class Motion(MotionHeader):
     @model_validator(mode="after")
     def rules(self):
         d = self.division
-        count = CATALOG["divisions"][d]["count"]
+        spec = DIVISIONS[d]
+        count = spec["count"]
+        freehand = spec["counterweight"]
         for seq in (self.frames, self.steps):
             if seq[0].t != 0 or any(a.t >= b.t for a, b in zip(seq, seq[1:])):
                 raise ValueError("时间戳须从 0 开始并严格递增")
@@ -159,10 +172,11 @@ class Motion(MotionHeader):
         previous = [None]*count
         normal_length = [None]*count
         prior = [None]*count
-        constrained = d in ("1A", "3A") or any(f.phase is not None for f in self.frames)
+        constrained = (spec["lengthSolver"] and not freehand) or any(
+            f.phase is not None for f in self.frames)
         has_wound = self.frames[0].wound is not None
         adaptive = self.frames[0].unresolved is not None
-        if adaptive and (d not in ("1A","3A","5A") or not has_wound or not constrained):
+        if adaptive and (not spec["lengthSolver"] or not has_wound or not constrained):
             raise ValueError("按画面求解仅支持有卷绕量的 1A、3A 或带收放状态的 5A")
         for j,f in enumerate(self.frames):
             if (f.unresolved is not None) != adaptive or (adaptive and len(f.unresolved) != count):
@@ -171,7 +185,7 @@ class Motion(MotionHeader):
                 raise ValueError(f"第 {j} 帧卷绕量需要整段提供或整段省略")
             if len(f.balls) != count or len(f.strings) != count:
                 raise ValueError(f"{d} 需要 {count} 球、{count} 根绳")
-            if (f.weight is not None) != (d == "5A") or (d != "5A" and f.weightConfidence is not None):
+            if (f.weight is not None) != freehand or (not freehand and f.weightConfidence is not None):
                 raise ValueError("仅 5A 必须提供配重")
             if len(f.axes) != count or any(abs(sum(x*x for x in a)-1)>1e-5 for a in f.axes):
                 raise ValueError(f"第 {j} 帧每个球须有一个单位球轴向量")
@@ -187,15 +201,15 @@ class Motion(MotionHeader):
             if f.L[0] != f.body[9] or f.R[0] != f.body[10]:
                 raise ValueError("手腕必须与身体相连")
             for i, path in enumerate(f.strings):
-                if ("CW" in path and d != "5A") or ("Y1" in path and count == 1):
+                if ("CW" in path and not freehand) or ("Y1" in path and count == 1):
                     raise ValueError("绳子引用了不存在的物体")
                 start = path[0]
-                if d == "5A":
+                if freehand:
                     if start != "CW" or "CW" in path[1:]:
                         raise ValueError("5A 配重只能作为绳路的唯一起点")
-                elif start not in (["R10", "L10"] if count == 1 else [["R10"], ["L10"]][i]):
+                elif start not in ("R10", "L10") or (count == 2 and start != ("R10", "L10")[i]):
                     raise ValueError("绳头必须系在对应手的中指")
-                if d == "4A":
+                if spec["freeEnd"]:
                     if path[-1] == "Y0":
                         raise ValueError("4A 球只能作为可选的中间接触点")
                 elif path[-1] != f"Y{i}":

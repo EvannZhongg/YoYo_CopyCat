@@ -362,7 +362,7 @@ export function studio(container,models){
       })
     }
   }
-  let clip,current
+  let clip,current,division
   function view(mode='home'){
     let d=Math.max(1,1.13/camera.aspect)
     const target=vec([0,-.19,.21])
@@ -372,7 +372,7 @@ export function studio(container,models){
     if(mode==='top')delta=vec([0,1.9,.001])
     if(mode==='back')delta=vec([0,.15,-1.95])
     if(mode==='hands'&&current) {
-      if(clip.division==='5A'){
+      if(division.counterweight){
         const focus=freehandView(current,camera)
         target.copy(focus.target)
         delta=vec([0,0,focus.distance])
@@ -455,7 +455,7 @@ export function studio(container,models){
     if(fingers && fingers.textContent!==(active?.text||''))fingers.textContent=active?.text||''
     rig.root.visible=settings.rig;rig.pose(f,active?.pins)
     grid.visible=settings.grid
-    weight.visible=clip.division==='5A'
+    weight.visible=division.counterweight
     if(weight.visible)poseCounterweight(weight,f.strings[0])
     f.balls.forEach((p,i)=>{
       const obj=balls.children[i]
@@ -466,9 +466,9 @@ export function studio(container,models){
     if(settings.cord)drawCord(f.strings.map(route=>{
       // Retain protocol lengths for the HUD. Apply the bearing radius
       // only to the display geometry after interpolation.
-      return ['1A','5A'].includes(clip.division)
+      return division.surfacePlayback
         ? surfaceCord(route.map(p=>p.toArray()),f.balls[0].toArray(),f.axes[0].toArray(),
-            models.profiles[models.divisions[clip.division].profile],f.turn,
+            models.profiles[division.profile],f.turn,
             {body:f.body.map(v=>v.toArray()),L:f.L.map(v=>v.toArray()),R:f.R.map(v=>v.toArray())}).map(vec)
         : route
     }))
@@ -510,8 +510,9 @@ export function studio(container,models){
     },
     load(data,t){
       clip=data
-      turns=['1A','5A'].includes(data.division) ? bearingAngles(data.frames) : []
-      const {profile,count}=models.divisions[clip.division]
+      division=models.divisions[data.division]
+      turns=division.surfacePlayback ? bearingAngles(data.frames) : []
+      const {profile,count}=division
       balls.clear()
       balls.add(...pool[profile].slice(0,count))
       show(t);view()

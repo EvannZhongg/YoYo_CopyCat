@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import Field, StrictInt
 
 from copycat.analysis.calibration_spec import CalibrationPlan, RouteKey, compact_routes
-from copycat.motion import Frame, MotionFile, StoredFrame, Record, reference
+from copycat.motion import DIVISIONS, Frame, MotionFile, StoredFrame, Record, StepNote, StepTitle, reference
 
 
 def summary(clip, *, geometry=False):
@@ -19,13 +19,14 @@ def summary(clip, *, geometry=False):
         result["cordLengthsM"] = [round(frames[0].cord_length(k),6) for k in range(len(frames[0].strings))]
         if frames[0].unresolved is not None:
             result["maxUnresolvedM"] = [max(row) for row in zip(*(f.unresolved for f in frames))]
-    if clip.division in ("1A", "4A"):
+    spec = DIVISIONS[clip.division]
+    if spec["count"] == 1 and not spec["counterweight"]:
         result["throwHand"] = frames[0].strings[0][0][0]
     if all(f.axes == frames[0].axes for f in frames):
         result["fixedAxes"] = frames[0].axes
     segments = []
     issues = {"zeroConfidenceFrames": [], "missingConfidenceFrames": []}
-    if clip.division == "5A":
+    if spec["counterweight"]:
         issues["zeroWeightConfidenceFrames"] = [i for i,f in enumerate(frames) if f.weightConfidence == 0]
         issues["missingWeightConfidenceFrames"] = [i for i,f in enumerate(frames) if f.weightConfidence is None]
     for i, f in enumerate(frames):
@@ -84,8 +85,8 @@ def inspect_frames(clip, frames=None, time=None, fields=None):
 class UpdateStep(Record):
     op: Literal["updateStep"]
     index: StrictInt = Field(ge=0)
-    title: str | None = Field(None, min_length=1, max_length=64)
-    note: str | None = Field(None, min_length=1, max_length=300)
+    title: StepTitle | None = None
+    note: StepNote | None = None
 
 
 class SetRoute(RouteKey):

@@ -20,10 +20,10 @@
     "wide":{"diameter":77.09,"width":59.05,"gap":2.5,"source":"https://yoyofactory.com/products/flight-yoyo"}
   },
   "divisions":{
-    "1A":{"label":"单手线上","profile":"butterfly","count":1},
-    "2A":{"label":"双手回旋","profile":"loop","count":2},
-    "3A":{"label":"双手线上","profile":"butterfly","count":2},
-    "4A":{"label":"离绳","profile":"wide","count":1},
-    "5A":{"label":"离手","profile":"butterfly","count":1}
+    "1A":{"label":"单手线上","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibration":true,"surfacePlayback":true},
+    "2A":{"label":"双手回旋","profile":"loop","count":2,"lengthSolver":false,"counterweight":false,"freeEnd":false,"calibration":false,"surfacePlayback":false},
+    "3A":{"label":"双手线上","profile":"butterfly","count":2,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibration":false,"surfacePlayback":false},
+    "4A":{"label":"离绳","profile":"wide","count":1,"lengthSolver":false,"counterweight":false,"freeEnd":true,"calibration":false,"surfacePlayback":false},
+    "5A":{"label":"离手","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":true,"freeEnd":false,"calibration":true,"surfacePlayback":true}
   }
 }

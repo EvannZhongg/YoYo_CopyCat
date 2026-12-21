@@ -48,16 +48,13 @@
 
 在仓库根目录执行以下命令。新版严格守恒可用于同一标定的受控对照，历史回放还可能含其他版本的姿态、线位或接触修订。
 
-```powershell
-$py = ".\.venv\Scripts\python.exe"
-$video = ".\video_test\1f51d73f3e2045dac75bd3033a0d434d.mp4"
-$out = (New-Item -ItemType Directory -Path "scratch\$([guid]::NewGuid().ToString('N'))").FullName
-foreach ($mode in "adaptive","fixed") {
-    & $py -X utf8 yoyo.py analyze $video -d 5A --length-mode $mode -o "$out\$mode.json"
-    if ($LASTEXITCODE) { throw "求解失败" }
-    & $py -X utf8 review.py $video "$out\$mode.json" --report "$out\$mode-review.json" --at 6.7 --substeps 8
-    if ($LASTEXITCODE) { throw "复核失败" }
-}
+先运行 `node yoyo.mjs scratch`，用打印的目录替换下面的 `scratch/run-example`。每条命令成功后再继续。
+
+```text
+node yoyo.mjs analyze video_test/1f51d73f3e2045dac75bd3033a0d434d.mp4 -d 5A --length-mode adaptive -o scratch/run-example/adaptive.json
+node yoyo.mjs review video_test/1f51d73f3e2045dac75bd3033a0d434d.mp4 scratch/run-example/adaptive.json --report scratch/run-example/adaptive-review.json --at 6.7 --substeps 8
+node yoyo.mjs analyze video_test/1f51d73f3e2045dac75bd3033a0d434d.mp4 -d 5A --length-mode fixed -o scratch/run-example/fixed.json
+node yoyo.mjs review video_test/1f51d73f3e2045dac75bd3033a0d434d.mp4 scratch/run-example/fixed.json --report scratch/run-example/fixed-review.json --at 6.7 --substeps 8
 ```
 
 在 `straight.review` 找到 `frame=201`、`span=1`，同时查看 `spanErrorPx` 和 `pathErrorPx`。只有整根最近点误差变小，可能仍是另一股命中了标线。更多细节见[诊断流程](../skills/yoyo-analysis/references/DIAGNOSTICS.md)。

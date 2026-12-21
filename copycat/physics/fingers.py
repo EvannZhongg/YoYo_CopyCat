@@ -473,9 +473,8 @@ def finger_directions(paths,annotations):
 
 def articulate(frames):
     """Solve digit rotations at source times against the player's swept cord."""
-    from copycat.motion import CATALOG
-    profile = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
-    guard = np.hypot(profile["diameter"],profile["width"])/2000+.013+.004
+    from copycat.physics.collision import ball_radius
+    guard = ball_radius("1A")+.013+.004
     rest = np.array([[f["L"][1:],f["R"][1:]] for f in frames]).reshape(len(frames),10,4,3)
     neighbors = [[] for _ in frames]
     for i,paths in intervals(frames):

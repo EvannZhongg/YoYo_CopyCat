@@ -1,21 +1,20 @@
 # 开发与打包
 
-在项目根目录使用 PowerShell。需要 Python 3.12、uv、Node.js 22，以及与 `models/manifest.json` 匹配的 `models/end2end.onnx` 或 `models/rtmw.zip`。首次安装后可单独运行测试和构建命令。
+在项目根目录准备 Node.js 22.12+、npm 和 uv。所有平台共用以下命令，首次运行自动创建 Python 3.12 环境。完整实拍测试另需[模型权重](../README.md#启动)。
 
-```powershell
-uv venv --python 3.12
-uv pip install -r requirements.txt
-npm.cmd ci
-npm.cmd run build
-.\.venv\Scripts\python.exe yoyo.py models
-npm.cmd test
+```text
+node yoyo.mjs setup
+node yoyo.mjs build
+node yoyo.mjs models --check
+node yoyo.mjs test
+node yoyo.mjs start
 ```
 
 修改 `web/` 后重新构建并刷新页面。修改 Python 后重启本地服务。已保存的动作保留生成时的骨架和绳路，需要用原视频重新求解才会更新。测试会在缺少对应实拍素材时跳过相关回归用例。
 
 ## 项目结构
 
-根目录保留四个 Python 入口。运行 `yoyo.py` 分析、验证和编辑动作，`review.py` 对照原片，`quality.py` 比较动作指标。`start.ps1` 和 `npm start` 都通过 `server:app` 启动 Web 服务。
+[yoyo.mjs](../yoyo.mjs) 负责环境准备、构建和参数转发。CLI 分析和验证由 `yoyo.py` 执行，`review`、`quality`、`observe`、`diagnose` 分派给对应的 Python 脚本。用 `node yoyo.mjs --help` 查看命令，`node yoyo.mjs scratch` 创建独立输出目录。npm 的 start、build、test 和 package 共用该入口。
 
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
@@ -29,7 +28,7 @@ npm.cmd test
 | [calibrations/](../calibrations/) | 按原片摘要查找的标定文件 | 每个视频一份 JSON |
 | `data/` | 本机回放和共享视频 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览 |
 
-项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。用户在命令行提供的相对路径仍以当前工作目录为准。
+项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。统一入口把工作目录设为项目根目录，外部文件可用绝对路径。
 
 ## 分析与回放
 
@@ -50,7 +49,7 @@ npm.cmd test
 
 自动路径检测到背向镜头时，用手的位置估计球在身体前后的深度，并在同一次头部遮挡中保持避让方向一致。手臂碰撞在采样帧检查，头部还检查相邻帧间的直线运动。标定求解会结合[指面绕行](finger-contact.md)的长度和线位重新拟合手的位置，用两段式逆运动学更新肘、腕，再检查帧间绳臂和头部间隙。这是几何约束，未模拟肩肘受力。播放器在采样帧之间线性插值人体，因此固定骨长只在求解帧上保证。
 
-用 `quality.py` 对比同一视频的两版导出。检查 `rig.L` 和 `rig.R` 的以下字段。
+用 `node yoyo.mjs quality` 对比同一视频的两版导出。检查 `rig.L` 和 `rig.R` 的以下字段。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -58,15 +57,36 @@ npm.cmd test
 | `wristReviewFrames` | 夹角超过 90° 的零起始帧号，供人工复核 |
 | `elbowStepMm`、`wristStepMm` | 相邻帧间的肘、腕位移，单位毫米，需在相同采样率下比较 |
 
-```powershell
-.\.venv\Scripts\python.exe -X utf8 quality.py before.json after.json
+```text
+node yoyo.mjs quality before.json after.json
 ```
+
+## 组别规则
+
+[模型清单](../models/manifest.json) 的 `divisions` 同时供 Python 和浏览器读取。球型只决定几何尺寸。按组别各自的能力选择算法，避免按球型推断组别。
+
+| 组别 | 球和绳数量 | 绳头 → 绳尾 | 绳长求解 | 标定、球槽绘制和帧间复核 |
+| --- | --- | --- | --- | --- |
+| 1A | 1 | 中指 → 球轴 | 支持 | 支持 |
+| 2A | 2 | 右、左中指 → 各自球轴 | 无 | 无 |
+| 3A | 2 | 右、左中指 → 各自球轴 | 逐绳 | 无 |
+| 4A | 1 | 中指 → 自由端，球可作中间接触 | 无 | 无 |
+| 5A | 1 | 配重 → 球轴 | 支持 | 支持 |
+
+`count` 决定绳数与左右顺序，`counterweight` 和 `freeEnd` 决定特殊端点。上传设置、自动追踪和求解使用 `lengthSolver`，标定匹配使用 `calibration`，渲染及帧间检查使用 `surfacePlayback`。1A、3A 始终检查收放和接触变化，其他组别只要声明过 phase 就检查整段。5A 自动追踪需独立估计配重，不能套用固定系绳手的解码器。
 
 ## 运行和分发
 
-- 推理优先使用可用的 CUDA 或 DirectML，设置 `$env:YOYO_CPU = "1"` 可做 CPU 对照。服务串行处理视频并复用推理会话。对照视频优先使用 NVENC 转码，失败时尝试 libx264。
-- Windows 运行包保留根目录四个 Python 入口、完整的 `copycat/` 包、`requirements.txt`、`start.ps1`、`package.json`、`dist/`、`skills/`、`calibrations/` 和 `models/`。标定求解和帧间复核需要 Node 及 `web/cord.js`、`web/contact.js`、`web/groove.js`。仅播放已生成的动作可用已构建的前端。
-- 模型目录保留清单和一种权重文件。打包前核对分发许可。排除 `.venv/`、`node_modules/`、`scratch/`、用户数据 `data/` 和测试视频。新机器首次创建虚拟环境仍需安装 Python 依赖。
+```text
+node yoyo.mjs package
+node yoyo.mjs package --with-model -o YoYo-CopyCat-model.zip
+```
+
+第一条生成 `YoYo-CopyCat.zip`，第二条校验并附带一份 ONNX 权重，分发前请核对许可。输出文件已存在时会拒绝覆盖。ZIP 包含预构建页面、Python 服务与 CLI、播放器采样模块、Skill、模型清单和仓库标定。按清单收集文件，排除虚拟环境、Node 依赖、用户记录、临时目录和测试视频。
+
+在目标系统解压到可写目录并运行 `node yoyo.mjs start`。首次安装需要网络或已缓存的依赖。该包仍需 Node 和 uv，开发、测试和重新打包使用源码。跨系统共用源码时请分别创建环境，勿拷贝 `.venv` 或 `node_modules`。更新依赖后可重新运行 `node yoyo.mjs setup`。
+
+Windows x64 默认安装 DirectML 版 ONNX Runtime，其他系统安装标准版。推理优先使用可用的 CUDA 或 DirectML，回退到 CPU。环境变量 `YOYO_CPU=1` 可强制 CPU。服务串行处理视频并复用推理会话。预览优先用 NVENC，失败时尝试 libx264。
 
 ## 模型参数
 

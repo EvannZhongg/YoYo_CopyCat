@@ -1,11 +1,11 @@
 """Contact guards for the parametric rig. Shoulder midpoint is the origin."""
 import numpy as np
-from copycat.motion import CATALOG, RIG
+from copycat.motion import CATALOG, DIVISIONS, RIG
 from copycat.rig.skeleton import filtered
 
 
 def ball_radius(division):
-    spec = CATALOG["profiles"][CATALOG["divisions"][division]["profile"]]
+    spec = CATALOG["profiles"][DIVISIONS[division]["profile"]]
     return np.hypot(spec["width"],spec["diameter"])/2000
 
 
@@ -160,7 +160,7 @@ def separate(frames,division):
     radius = ball_radius(division)
     for i in range(len(frames[0]["balls"])):
         apply([f["balls"][i] for f in frames],radius,i)
-    if division=="5A":
+    if DIVISIONS[division]["counterweight"]:
         points = [f["weight"] for f in frames]
         apply(points,CATALOG["counterweight"]["diameterMm"]/2000)
     return frames

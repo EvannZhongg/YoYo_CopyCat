@@ -1,27 +1,27 @@
 # 诊断与验收
 
-先用 `& $py -X utf8 yoyo.py validate $motion` 检查待复核文件。按任务选择检查，输出使用新文件名。
+先用 `node yoyo.mjs validate scratch/run-example/motion.json` 检查待复核文件。按任务选择检查，输出使用新文件名。
 
 **仅凭动作 JSON 检查几何。** 第一个命令适用于全部组别，检查源帧、逐球位移、十指接触与绳臂间距。第二个命令用于 1A、5A 快速交接或穿插复核，同时检查帧间与指定秒数。按任务选一条，替换示例时刻。
 
-```powershell
-& $py -X utf8 "$skill\scripts\diagnose.py" $motion --report "$out\geometry.json"
-& $py -X utf8 "$skill\scripts\diagnose.py" $motion --substeps 32 --at 0.05 --report "$out\playback.json"
+```text
+node yoyo.mjs diagnose scratch/run-example/motion.json --report "scratch/run-example/geometry.json"
+node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 0.05 --report "scratch/run-example/playback.json"
 ```
 
 **用原片验收 1A、5A 线位。** 原片、标定、回放共用采样时间轴。高帧率原片自动按分析步长抽帧。标定由原片摘要匹配，试算时在下方命令中明确传入同一份候选标定。插帧或修改时间轴后使用纯几何检查。
 
-```powershell
-& $py -X utf8 review.py $video $motion --calibration "$out\calibration.json" --substeps 32 --report "$out\review.json" -o "$out\projection.mp4"
+```text
+node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration "scratch/run-example/calibration.json" --substeps 32 --report "scratch/run-example/review.json" -o "scratch/run-example/projection.mp4"
 ```
 
 使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，三栏依次为原片、观测和回投。两种工具在 1A、5A 下均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
 
 ### 手指与绳股
 
-1. 用 `review.py` 复核时先查 `supportAudit.mismatchedFrames`。如有差异，对照 `supportAudit.mismatches` 的 `expected` 与 `actual`，检查是否选错标定、修改路线后漏了解算。这里比较整绳支点的顺序和指面标注，几何与原片仍需分别复核。
+1. 用 `review` 复核时先查 `supportAudit.mismatchedFrames`。如有差异，对照 `supportAudit.mismatches` 的 `expected` 与 `actual`，检查是否选错标定、修改路线后漏了解算。这里比较整绳支点的顺序和指面标注，几何与原片仍需分别复核。
 2. 查看 `fingerTimeline.digits` 各指的接触区间。`events` 记录 `pickup`、`slide`、`release`。逐次核对搭、滑、脱。同一指多次经过按材料次序查 `sourceFrames[].fingers.contacts`，`arcMm` 是距离绳头的弧长，`point` 是绳芯坐标（米），`offsetMm` 是相对标注骨段位置的三轴偏移（毫米）。对照 `side`、前后曝光出线口和实际偏移确认绕行面。改变指姿时不要误把世界坐标的前后当作掌心和掌背。
-3. 查整条绳的穿透，按下表分开记录。找到异常帧后用 `& $py -X utf8 yoyo.py inspect $motion --frames 40:42 --fields fingers,strings,L,R` 检查具体的指骨和绳段。只豁免本绳系绳端出线的局部段。其余支点自身、两侧绳股、再次回到系绳指的绳段都检查。
+3. 查整条绳的穿透，按下表分开记录。找到异常帧后用 `node yoyo.mjs inspect scratch/run-example/motion.json --frames 40:42 --fields fingers,strings,L,R` 检查具体的指骨和绳段。只豁免本绳系绳端出线的局部段。其余支点自身、两侧绳股、再次回到系绳指的绳段都检查。
 
 | 检查位置 | 字段 | 解释 |
 | --- | --- | --- |
@@ -35,7 +35,7 @@
 
 ### 定位直股扭曲
 
-先看 `review.py` 的 `straight.review`，按帧和从绳头起的股序查找，均从 0 开始。即使一条线落在另一股附近，也要看同股的结果。
+先看 `review` 的 `straight.review`，按帧和从绳头起的股序查找，均从 0 开始。即使一条线落在另一股附近，也要看同股的结果。
 
 | 观察结果 | 复核方向 |
 | --- | --- |
@@ -54,7 +54,7 @@
 2. **从肩到指尖。** 对齐肩中心，查看正面肘腕和手掌，侧面查前臂穿躯干、球穿手。用 `rig.shinMm`、左右手的 `knuckleSpacingMm`、`fingerLengthErrorMm`、`tipStepMm` 检查骨长、指根和相对手腕的跳变。优先修正尺度、手侧、肘腕和掌向，再调指节。出画脚步采用站姿估计。
 3. **沿整绳追踪。** 对照 `fingerTimeline.digits` 和 `events`，逐次核实拾取、支撑、滑移、释放。查看 `sourceFrames` 中的 `fingers.contacts`。查两手不同出线口、三角短边、松圈弧顶、入槽股与球后股。交叉或近距本身不足以新增接触。跨过 180° 时检查绕轴是否突然换边。
 4. **检查穿插。** 按[手指与绳股](#手指与绳股)逐项检查，再核对绳臂净距、`ballSurface.failedSeconds`、球壳与轴承净距。负值提示穿插，轴承允许相切。`substeps=N` 每段取 N−1 个内点，无法排除采样之间的碰撞。若 `subframes.minArmClearanceMm` 为负，在一个 `--at` 后列出多个时刻，加密抽检可疑区间，在 `player[].armClearanceMm` 定位具体手臂和时间。
-5. **同时检查平滑和保真。** 用 `& $py -X utf8 quality.py $before $motion` 比较同片、同时间轴的两版。看每根 `ropes` 的 `turnsOver140`、`secondDifferenceMm` 和接触稳定时的 `stableSecondDifferenceMm`。二阶差分按三帧共同放出的弧长采样，也受真实加速影响。保留有证据的翻绳与接触，优先调整自由绳段。分别核对 `subframes.maxLengthErrorMm` 与 `ballSurface.maxAbsDrawnLengthDeltaMm`、`worstDeltaAt`，后者包含绘制时绕开球壳产生的额外路径。
+5. **同时检查平滑和保真。** 用 `node yoyo.mjs quality before.json scratch/run-example/motion.json` 比较同片、同时间轴的两版。看每根 `ropes` 的 `turnsOver140`、`secondDifferenceMm` 和接触稳定时的 `stableSecondDifferenceMm`。二阶差分按三帧共同放出的弧长采样，也受真实加速影响。保留有证据的翻绳与接触，优先调整自由绳段。分别核对 `subframes.maxLengthErrorMm` 与 `ballSurface.maxAbsDrawnLengthDeltaMm`、`worstDeltaAt`，后者包含绘制时绕开球壳产生的额外路径。
 6. **有标线才验收线位。** 确认 `axle.mismatchedFrames` 为空。记录双向覆盖 `checked/frames`，看 `failed`、每条标线到回投的偏差 `edges`、遮挡外多余线段的偏差 `extra` 和 `player[].passed`。`null` 表示未判定。`reviewQueue` 的弱对比只用于排序。命令成功退出仍可能有超限和穿插。投影误差只度量对标注的拟合。
 
 

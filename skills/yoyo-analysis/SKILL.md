@@ -16,16 +16,15 @@ description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Copy
 
 ## 准备
 
-从含 yoyo.py 的项目根目录运行 PowerShell。缺少环境时用 `uv venv --python 3.12` 和 `uv pip install -r requirements.txt`。单独安装技能时修改 $skill。视频推理需要本地模型，标定求解和帧间检查需要 Node.js 22 及项目的播放器源码。
+在含 `yoyo.mjs` 的项目或解压目录运行。准备 Node.js 22.12+ 和 uv，入口自动配置 Python 3.12。单独安装的技能也使用项目内的入口和同版本脚本。视频推理需要本地模型，读取动作、校验和诊断无需权重。
 
-```powershell
-$py = ".\.venv\Scripts\python.exe"
-$skill = ".\skills\yoyo-analysis"
-$out = (New-Item -ItemType Directory -Path "scratch\$([guid]::NewGuid().ToString('N'))").FullName
-$motion = Join-Path $out "motion.json"
+```text
+node yoyo.mjs scratch
 ```
 
-保留原件与不同候选，命令失败先查原因，避免读取旧输出。既有 JSON 直接设为 $motion。记录 ID 对应 `data/<id>/meta.json` 和 `motion.json`。有 assetId 时在 `data/assets/<assetId>/` 找 input.video 和 preview.mp4，parentId 指向修订来源。用原片摘要匹配标定，预览经过缩放转码，不能代替原片。
+这条命令新建目录并打印相对路径。将本文和参考文档中的 `scratch/run-example` 替换为实际输出，`practice.mp4` 换成原片。已有动作直接替换示例动作路径。相对路径以项目根目录为准。逐条执行并检查退出码，失败即停。优先用参数数组，终端中带空格的路径用双引号，无需激活环境、设置变量、管道或重定向。
+
+保留原件与不同候选，使用新路径写入结果。记录 ID 对应 `data/<id>/meta.json` 和 `motion.json`。有 assetId 时在 `data/assets/<assetId>/` 找 input.video 和 preview.mp4，parentId 指向修订来源。用原片摘要匹配标定，预览经过缩放转码，不能代替原片。
 
 ## 视频生成
 
@@ -33,12 +32,9 @@ $motion = Join-Path $out "motion.json"
 
 观察起手、接触、换层及片尾。按原片中的骨架连续跟踪 L/R，交叉和转身时沿肩、肘、腕确认同一只手。步骤中用「画面左侧」描述方向，用「系绳手」「托绳手」等描述分工。5A 从配重 CW 沿绳追到 Y0，按可见接触记录手指和脱手区间。标定时先标注原片，再看候选回投。示例组别按需替换。
 
-```powershell
-$video = ".\practice.mp4"
-& $py -X utf8 yoyo.py models | Out-Null
-if ($LASTEXITCODE) { throw "模型校验失败" }
-& $py -X utf8 yoyo.py analyze $video -d 1A -o $motion
-if ($LASTEXITCODE) { throw "分析失败" }
+```text
+node yoyo.mjs models --check
+node yoyo.mjs analyze practice.mp4 -d 1A -o scratch/run-example/motion.json
 ```
 
 默认按原片摘要和组别匹配标定，1A 系绳端由首条绳路确定。用 `--raw` 跳过标定，或用 `--calibration 路径` 试算独立标定，两者互斥。自动 1A、3A 主要判断直连、对侧食指搭绳和再搭轴，自动收放只在片头片尾识别。自动 5A 在配重与球之间估计接触并约束整绳，收放保持常态。配重误追、脱手和接回需按[5A 标定](references/FREEHAND.md)复核。
@@ -58,11 +54,11 @@ if ($LASTEXITCODE) { throw "分析失败" }
 
 ## 读取与修订
 
-```powershell
-& $py -X utf8 yoyo.py validate $motion
-& $py -X utf8 yoyo.py summarize $motion --geometry
-& $py -X utf8 yoyo.py inspect $motion --frames 40:55 --fields balls,fingers,phase
-& $py -X utf8 yoyo.py inspect $motion --time 1.5:2.0 --fields L,R,axes
+```text
+node yoyo.mjs validate scratch/run-example/motion.json
+node yoyo.mjs summarize scratch/run-example/motion.json --geometry
+node yoyo.mjs inspect scratch/run-example/motion.json --frames 40:55 --fields balls,fingers,phase
+node yoyo.mjs inspect scratch/run-example/motion.json --time 1.5:2.0 --fields L,R,axes
 ```
 
 范围包含两端，帧号从 0 开始。摘要的 `segments` 按接触顺序、指面标注和收放状态分段。看 `orderedRefs` 追踪每一股，查同序的 `supports` 确认各绳的指节、位置与绕行侧。`--geometry` 增加源帧检查。用 `inspect --fields fingers` 查看接触坐标、相对指骨的偏移和穿透明细，必要时加 `strings` 展开全部折点。

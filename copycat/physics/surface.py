@@ -120,12 +120,17 @@ def wrap(center, axis, radius, ends, side, previous, bones):
                 return 0.
             return sign*((sign*alpha)%(2*np.pi)-beta)
         choices = [(angle(0,s),angle(1,-s)) for s in (-1,1)]
-        def score(pair):
-            # A camera-noise-sized angular change must not swap two
-            # coincident legs as a return rolls around the fingertip.
-            flip = previous is not None and pair[0]*previous[1]<0
-            return round(sum(map(abs,pair)),6)+(.3 if flip else 0.)
-        angles = min(choices,key=score)
+        # When both legs still double back, swapping the two tangents
+        # unwinds the loop through the finger. Keep their material order
+        # until the fold opens or the support disappears.
+        folded = unit(legs[0])@unit(legs[1])>.5
+        if folded and previous is not None and previous[1]*previous[2]<0:
+            angles = choices[int(previous[1]>0)]
+        else:
+            def score(pair):
+                flip = previous is not None and pair[0]*previous[1]<0
+                return round(sum(map(abs,pair)),6)+(.3 if flip else 0.)
+            angles = min(choices,key=score)
     else:
         alpha,beta = turns[0]
         angles = [np.sign(alpha)*max(0,abs(alpha)-beta),0.]
@@ -139,7 +144,67 @@ def wrap(center, axis, radius, ends, side, previous, bones):
         blocked = np.flatnonzero(clearance(points,*bones).min(1)<-.0005)
         return list(points[:blocked[0]] if len(blocked) else points)
 
-    return knots(angles[0])[::-1],center+r*normal,knots(angles[1]),(normal,angles[0])
+    return knots(angles[0])[::-1],center+r*normal,knots(angles[1]),(normal,*angles)
+
+
+def support_legs(route, xyz, counts, i):
+    ends,skip = [],[]
+    for step in (-1,1):
+        j = i+step
+        if j==len(route):
+            break
+        while (0<j<len(route)-1 and not isinstance(route[j],str)
+               and counts[tuple(xyz[j])]==1 and np.linalg.norm(xyz[j]-xyz[i])<.022):
+            skip.append(j)
+            j += step
+        ends.append(xyz[j])
+    return ends,skip
+
+
+def reserve_folds(frames,i,marks,prior,division):
+    """Keep an unloaded neighbour out of a continuing return's contact arc."""
+    from copycat.physics.collision import ball_radius
+    from copycat.physics.fingers import contacts, options, trajectory_gap
+
+    f = frames[i]
+    route = f["strings"][0]
+    bound = contacts(route)
+    xyz = np.array([anchor(f,key) for key in route])
+    counts = Counter(tuple(p) for p in xyz)
+    ordinal = Counter()
+    # Fit the intended arc first with the supporting fingers fixed. A
+    # neighbour closing over that arc should yield before either tangent
+    # gets trimmed. Only consider fingers on the same hand with no load.
+    a,b = digits(f)
+    free = np.repeat([k not in bound for k in range(10)],3)
+    a[free] = b[free] = 10.
+    for (j,key,k),mark in zip((v for v in visits(route) if v[0]),marks,strict=True):
+        prev = prior.get((k,ordinal[k]))
+        ordinal[k] += 1
+        if prev is None or prev[1]*prev[2]>=0:
+            continue
+        ends,_ = support_legs(route,xyz,counts,j)
+        center,axis = section(f[key[0]],key,mark["along"])
+        legs = [unit(p-center-axis*((p-center)@axis)) for p in ends]
+        if len(legs)!=2 or legs[0]@legs[1]<=.5:
+            continue
+        left,p,right,_ = wrap(center,axis,DISPLAY[k],ends,mark["side"],prev,(a,b))
+        if not left or not right:
+            continue
+        arc = np.array([*left,p,*right])
+        for other in sorted(set(range(k//5*5,k//5*5+5))-bound):
+            joints = slice(1+4*(other%5),5+4*(other%5))
+            rest = np.asarray(f[key[0]][joints])
+            radius = DISPLAY[other]+SKIN
+            if trajectory_gap(rest[None],arc,radius)[0]>=radius:
+                continue
+            guard = ball_radius(division)+.017
+            poses,cost = options(frames,i,other,rest,[],guard,True,visual=True)
+            gap = trajectory_gap(poses,arc,radius)
+            cost[gap<radius] = np.inf
+            cost[np.linalg.norm(poses-rest,axis=2).max(1)>.012] = np.inf
+            if np.isfinite(cost).any():
+                f[key[0]][joints] = poses[cost.argmin()].tolist()
 
 
 def seed(frame, index, marks, prior, bones):
@@ -156,16 +221,8 @@ def seed(frame, index, marks, prior, bones):
         if mark["joint"]!=key:
             raise ValueError(f"绳路接触与标注不符 {key}")
         center,axis = section(frame[key[0]],key,mark["along"])
-        ends = []
-        for step in (-1,1):
-            j = i+step
-            if j==len(route):
-                break
-            while (0<j<len(route)-1 and not isinstance(route[j],str)
-                   and counts[tuple(xyz[j])]==1 and np.linalg.norm(xyz[j]-xyz[i])<.022):
-                skip.add(j)
-                j += step
-            ends.append(xyz[j])
+        ends,local = support_legs(route,xyz,counts,i)
+        skip.update(local)
         visit = k,sum(1 for d,_ in state if d==k)
         left,p,right,state[visit] = wrap(center,axis,DISPLAY[k],ends,mark["side"],
                                          prior.get(visit),bones)
@@ -574,6 +631,8 @@ def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True):
         marks = calibration.rope.supports[i] if calibration else None
         budget = budgets[i] if budgets is not None else None
         try:
+            if calibration and prior and marks:
+                reserve_folds(frames,i,marks,prior,calibration["division"])
             prior = register(f,index,marks,prior,budget,adaptive,calibration,i,frames[i-1] if i else None)
         except ValueError as exc:
             raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}，请复核绕行侧、指姿和绳长") from exc

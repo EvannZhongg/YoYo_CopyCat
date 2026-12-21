@@ -1,6 +1,6 @@
 # 增量修订
 
-`yoyo.py patch-schema` 输出补丁结构。针对动作运行 summarize，针对标定运行 validate-calibration。复制结果中的 baseSha256，文件一旦变化即重新读取。下列占位符需换为 64 位小写摘要。
+`node yoyo.mjs patch-schema` 输出补丁结构。针对动作运行 summarize，针对标定运行 validate-calibration。复制结果中的 baseSha256，文件一旦变化即重新读取。下列占位符需换为 64 位小写摘要。
 
 ```json
 {
@@ -18,20 +18,18 @@ updateStep 支持动作或标定，index 从 0 开始。title 和 note 至少提
 {"op":"setRoute","startFrame":46,"nodes":["R10","Y0",{"type":"support","joint":"L7","along":0.25,"side":"front","evidence":"46 帧回股覆盖左食指近镜头一侧"},"Y0"]}
 ```
 
-```powershell
-& $py -X utf8 yoyo.py apply-patch $motion "$out\patch.json" -o "$out\edited.json"
-& $py -X utf8 yoyo.py validate "$out\edited.json"
+```text
+node yoyo.mjs apply-patch scratch/run-example/motion.json "scratch/run-example/patch.json" -o "scratch/run-example/edited.json"
+node yoyo.mjs validate "scratch/run-example/edited.json"
 ```
 
-修改几何时用标定文件的摘要生成补丁。下面的 `$calibration` 指向原标定，`$video` 指向配套原片。
+修改几何时用标定文件的摘要生成补丁。下面的 `original-calibration.json` 指向原标定，`practice.mp4` 指向配套原片。
 
-```powershell
-& $py -X utf8 yoyo.py apply-patch $calibration "$out\route-patch.json" -o "$out\revised-calibration.json"
-if ($LASTEXITCODE) { throw "标定修订失败" }
-& $py -X utf8 yoyo.py validate-calibration "$out\revised-calibration.json" --video $video
-if ($LASTEXITCODE) { throw "标定与原片不匹配" }
+```text
+node yoyo.mjs apply-patch original-calibration.json "scratch/run-example/route-patch.json" -o "scratch/run-example/revised-calibration.json"
+node yoyo.mjs validate-calibration "scratch/run-example/revised-calibration.json" --video practice.mp4
 ```
 
-随后按[标定文档](CALIBRATION.md)传入原片和修订标定重新运行 analyze，再用同一份标定运行 review.py。只改步骤文案不能修正碰撞、接触或球位。
+随后按[标定文档](CALIBRATION.md)传入原片和修订标定重新运行 analyze，再用同一份标定运行 review。只改步骤文案不能修正碰撞、接触或球位。
 
-若明确发现球轴舍入误差，运行 `yoyo.py normalize-axes 输入 -o 新文件`。仅处理未通过单位向量检查且长度偏差不超过 0.001 的球轴，较大偏差、翻转或零向量需回看原始依据。
+若明确发现球轴舍入误差，运行 `node yoyo.mjs normalize-axes 输入 -o 新文件`。仅处理未通过单位向量检查且长度偏差不超过 0.001 的球轴，较大偏差、翻转或零向量需回看原始依据。

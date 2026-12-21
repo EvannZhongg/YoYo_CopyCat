@@ -5,7 +5,7 @@ import numpy as np
 
 from copycat.physics.armcord import LIMBS, body_gaps, head_gaps
 from copycat.physics.collision import ball_radius
-from copycat.motion import CATALOG, RIG
+from copycat.motion import CATALOG, DIVISIONS, RIG
 from copycat.checks.ballcheck import audit_ball, inspect_surface
 from copycat.physics.cord import anchor
 from copycat.physics.length import path_length
@@ -14,22 +14,24 @@ from copycat.playback import sample
 from copycat.checks.quality import metrics
 
 
-def ball_track(frames, index):
-    centers = np.array([f["balls"][index] for f in frames])
+def track_metrics(centers, scores):
     steps = np.linalg.norm(np.diff(centers, axis=0), axis=1)
     i = int(steps.argmax())
-    scores = [f["confidence"][index] if f["confidence"] else None for f in frames]
-    return dict(ball=index, maxStepMm=round(float(steps[i])*1000, 3), between=[i, i+1],
+    return dict(maxStepMm=round(float(steps[i])*1000, 3), between=[i, i+1],
                 stepConfidence=scores[i:i+2],
                 zeroConfidenceFrames=[j for j, s in enumerate(scores) if s == 0],
                 missingConfidenceFrames=[j for j, s in enumerate(scores) if s is None])
 
 
+def ball_track(frames, index):
+    centers = np.array([f["balls"][index] for f in frames])
+    scores = [f["confidence"][index] if f["confidence"] else None for f in frames]
+    return dict(ball=index, **track_metrics(centers, scores))
+
+
 def weight_track(frames, ball_radius_m):
     """Check the complete linear sweep, including passes between samples."""
     centers = np.array([f["weight"] for f in frames])
-    steps = np.linalg.norm(np.diff(centers, axis=0), axis=1)
-    i = int(steps.argmax())
     scores = [f.get("weightConfidence") for f in frames]
     radius = CATALOG["counterweight"]["diameterMm"]/2000
 
@@ -42,10 +44,7 @@ def weight_track(frames, ball_radius_m):
         return dict(minClearanceMm=round(float(gap[j])*1000,3), between=[j,j+1],
                     fraction=round(float(u[j]),6), reviewIntervals=np.flatnonzero(gap<0).tolist())
 
-    return dict(maxStepMm=round(float(steps[i])*1000,3), between=[i,i+1],
-                stepConfidence=scores[i:i+2],
-                zeroConfidenceFrames=[j for j,s in enumerate(scores) if s == 0],
-                missingConfidenceFrames=[j for j,s in enumerate(scores) if s is None],
+    return dict(**track_metrics(centers, scores),
                 head=sweep(np.array([f["body"][3:5] for f in frames]).mean(1), RIG["headRadius"]),
                 ball=sweep(np.array([f["balls"][0] for f in frames]), ball_radius_m))
 
@@ -107,7 +106,8 @@ def player_checks(frames, times, *, annotate=None):
 
 
 def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
-    if (substeps is not None or at) and clip.division not in ("1A", "5A"):
+    spec = DIVISIONS[clip.division]
+    if (substeps is not None or at) and not spec["surfacePlayback"]:
         raise ValueError("--substeps 和 --at 仅支持 1A 和 5A，其他组别请省略这两个选项")
     if substeps is not None and not 2 <= substeps <= 128:
         raise ValueError("--substeps 须在 2 至 128 之间")
@@ -125,7 +125,7 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
                   minArmClearanceMm=min(r["armClearanceMm"] for r in rows),
                   minCordHeadClearanceMm=min(r["cordHeadClearanceMm"] for r in rows),
                   minBallHeadClearanceMm=min(r["ballHeadClearanceMm"] for r in rows), sourceFrames=rows)
-    if clip.division == "5A":
+    if spec["counterweight"]:
         report["weightTrack"] = weight_track(frames, radius)
     if substeps is not None:
         report.update(substeps=substeps, subframes=audit(frames, substeps),

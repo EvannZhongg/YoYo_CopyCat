@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import onnxruntime as ort
-from copycat.motion import CATALOG, RIG, Motion, weights
+from copycat.motion import CATALOG, DIVISIONS, RIG, Motion, weights
 from copycat.physics.axle import fixed_axes
 
 BATCH = 8
@@ -178,9 +178,10 @@ def tracks(records, points, spans, division, rays):
     # Dynamic programming keeps a weak detection if its neighbours agree.
     # Suppress the first track when solving for a second moving object.
     all_tracks = []
-    dual = CATALOG["divisions"][division]["count"]==2
+    spec = DIVISIONS[division]
+    dual = spec["count"] == 2
     grip = None
-    for index in range(2 if dual or division=="5A" else 1):
+    for index in range(spec["count"] + int(spec["counterweight"])):
         beams = []
         for t, (options,p,s) in enumerate(zip(records,points,spans)):
             hand = p[100 if index else 121] if dual else None
@@ -248,9 +249,11 @@ def counterweight_track(observed, confidence, fallback, times):
 def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
          length_mode=None, cord_lengths=None):
     frames = []
-    active = [False]*len(tracks_)
-    mounted = [False]*len(tracks_)
-    count = CATALOG["divisions"][division]["count"]
+    spec = DIVISIONS[division]
+    count = spec["count"]
+    freehand = spec["counterweight"]
+    active = [False]*count
+    mounted = [False]*count
     origin_xy = points[:,[5,6]].mean(1)
     projected_pose = (points-origin_xy[:,None])*[1,-1]*RIG["shoulders"]/np.asarray(spans)[:,None,None]
     scores = np.asarray(scores)
@@ -259,7 +262,7 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
         confidence = scores[:,base:base+21]
         local_hands[key] = hand_pose(projected_pose[:,base:base+21],side,confidence)
     bodies,solved = estimate_pose(projected_pose,scores,local_hands)
-    if division=="5A":
+    if freehand:
         counter,certainty = tracks_[1]
         hand = solved[throw][:,10]
         xy = (counter-origin_xy)*[1,-1]*RIG["shoulders"]/np.asarray(spans)[:,None]
@@ -275,13 +278,12 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
             start,other = hands[a][10],hands[b][7]
             projected = (track[t]-origin)*[1,-1]*RIG["shoulders"]/span
             ball = np.r_[projected, start[2]+.035]
-            if norm(ball-start)>1.06 and division=="2A":
+            if division=="2A" and norm(ball-start)>1.06:
                 ball = start+normalize(ball-start, epsilon=1e-6)*1.06
             distance = norm(ball-other)
-            via = norm(start-other)+distance
             left,right,bridge = rays[t].get(tuple(track[t]),(0.,0.,0.))
             direct,indirect = (right,left) if a=="R" else (left,right)
-            if division in ("1A","3A","5A"):
+            if spec["lengthSolver"]:
                 # Decode reach after the depth and (5A) counterweight tracks
                 # are available. Don't clip a measured ball to a nominal cord.
                 near = distance<(.46 if active[i] else .28)
@@ -290,20 +292,20 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
                 mounted[i] = (min(indirect,direct)>(.31 if mounted[i] else .65)
                               and bridge<min(indirect,direct)+.35)
             path = [a+"10"]
-            if division=="5A":
+            if freehand:
                 weight = weights[t]
                 path = ["CW",a+"9"] if norm(weight-start)<.35 else ["CW"]
             if mounted[i]:
                 path.extend([f"Y{i}",b+"7"])
-                if division=="5A":
+                if freehand:
                     ball[2] = (start[2]+other[2])*.5+.008
             elif active[i]:
                 path.append(b+"7")
-                if division=="5A":
+                if freehand:
                     ball[2] = other[2]+.016
-            if division=="4A":
+            if spec["freeEnd"]:
                 # A free end can be held with the opposite hand or released.
-                if via<1.14 and ball[1] < min(start[1],other[1]) and min(direct,indirect)>.2:
+                if norm(start-other)+distance<1.14 and ball[1] < min(start[1],other[1]) and min(direct,indirect)>.2:
                     path.append("Y0")
                 free = start+[.04 if a=="R" else -.04,-.63,0]
                 path.append(b+"7" if bridge>.22 or "Y0" in path else free.round(5).tolist())
@@ -318,7 +320,7 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
                            balls=rounded(balls),axes=fixed_axes(division),strings=strings,confidence=quality,
                            weight=rounded(weight) if weight is not None else None,
                            weightConfidence=(round(float(certainty[t]),3) if certainty[t]>.56 else 0.)
-                           if division=="5A" else None))
+                           if freehand else None))
     if division=="1A":
         # Smooth a common working plane across contact changes. Hand depth
         # is a prior, not an instantaneous measurement of the axle depth.
@@ -344,14 +346,11 @@ def chapters(frames, fps):
         j = round(len(frames)*i/target)
         radius = max(1,int(len(frames)/target*.32))
         j = j-radius+int(np.argmax(speed[j-radius:j+radius]))
-        if j>=len(frames):
-            break
         if min(abs(j-c) for c in cuts+[len(frames)]) >= sep:
             cuts.append(int(j))
     cuts.sort()
     steps = []
-    for i,j in enumerate(cuts):
-        stop = (cuts+[len(frames)])[i+1]
+    for j,stop in zip(cuts,cuts[1:]+[len(frames)]):
         delta = balls[stop-1,0]-balls[j,0]
         title = ("向上提球" if delta[1]>0 else "向下落球") if abs(delta[1])>abs(delta[0]) else ("向右移球" if delta[0]>0 else "向左移球")
         if norm(delta)<.055:
@@ -391,7 +390,7 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
     validate_options(division, length_mode, cord_lengths)
     spec_marks = lookup(file, division, calibration, length_mode=length_mode,
                         cord_lengths=cord_lengths) if automatic or calibration else None
-    spec = CATALOG["divisions"][division]
+    spec = DIVISIONS[division]
     diameter = CATALOG["profiles"][spec["profile"]]["diameter"]/1000
     points,scores,times,records,spans = [],[],[],[],[]
     unique,source_frame = [],[]

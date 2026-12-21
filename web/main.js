@@ -1,4 +1,5 @@
 import {expandMotion} from './motion.js'
+import {mountLibrary} from './library.js'
 import {studio} from './scene.js'
 import {createIcons,Box,FolderOpen,CircleHelp,Upload,Mouse,Scan,Plus,Minus,RotateCcw,
   StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
@@ -118,14 +119,17 @@ function mirror(enabled){
 async function load(key='demo',original=false,at=0){
   pause()
   const data=expandMotion(await api('clips/'+key))
+  modal.close()
+  showClip(key,data,original,at)
+}
+function showClip(key,data,original=false,at=0){
   id=key;clip=data;active=-1
   repeat('none')
-  modal.close()
   video.pause();video.removeAttribute('src');video.load()
   $('#compare').hidden=!original;$('#compare').classList.toggle('on',original)
   video.hidden=!original
   if(original)video.src='/api/video/'+key
-  $('#name').textContent=data.name;$('#name').title=data.name
+  setName(data.name)
   $('#division').textContent=data.division
   $('#subtitle').textContent=key==='demo'?'Trapeze  ·  示范':models.divisions[clip.division].label+' · '+(clip.source==='estimate'?'单目估算':'Agent 导入')
   if(clip.frames[0].unresolved)$('#subtitle').textContent+=' · 按画面'
@@ -186,7 +190,8 @@ function upload(){
   let file
   const group=$('#group'),mode=$('#lengthMode'),right=$('#cordLength'),left=$('#leftLength')
   function showLengthOptions(){
-    const supported=['1A','3A','5A'].includes(group.value),dual=group.value==='3A'
+    const {lengthSolver:supported,count}=models.divisions[group.value]
+    const dual=count===2
     $('#modeField').hidden=$('#lengthFields').hidden=!supported
     $('#lengthLabel').textContent=dual?'右手绳长（米）':'整绳长度（米）'
     $('#leftField').hidden=!dual
@@ -218,7 +223,7 @@ function upload(){
     body.set('video',file);body.set('division',group.value)
     if(!$('#lengthFields').hidden){
       if(mode.value)body.set('length_mode',mode.value)
-      const dual=group.value==='3A'
+      const dual=models.divisions[group.value].count===2
       right.required=dual&&left.value!==''
       for(const input of dual?[right,left]:[right]){
         input.setCustomValidity(input.valueAsNumber===0?'绳长须大于 0 米':'')
@@ -251,14 +256,48 @@ function upload(){
     }
   })
 }
+function setName(name){
+  clip.name=name
+  $('#name').textContent=$('#name').title=name
+}
 async function library(){
   try{
     const rows=[{id:'demo',name:'侧挂搭绳 · 示范',division:'1A',duration:6},...await api('clips')]
-    dialog('我的招式',rows.map(r=>'<button class="entry"><b>'+r.division+'</b><span>'+esc(r.name)+'</span><small>'+precise(r.duration)+'</small></button>').join('')+
-      '<footer><a download="motion.json" href="/api/clips/'+id+'">导出当前动作 JSON</a><button class="link" id="add">上传或导入</button></footer>')
-    all('.entry').forEach((el,i)=>el.onclick=()=>load(rows[i].id,rows[i].video).catch(showError))
+    dialog('我的招式',`
+      <div class="division-filters" role="group" aria-label="按组别查看"></div>
+      <ul class="clip-list" aria-label="招式列表"></ul>
+      <p class="library-status" role="status"></p>
+      <footer><a download="motion.json" href="/api/clips/${id}">导出当前动作 JSON</a><button class="link" id="add">上传或导入</button></footer>`)
+    mountLibrary(content,{
+      divisions:models.divisions,rows,current:id,precise,
+      open:row=>load(row.id,row.video),
+      async remove(row){
+        const fallback=row.id===id ? expandMotion(await api('clips/demo')) : null
+        await api('clips/'+row.id,{method:'DELETE'})
+        if(fallback&&row.id===id){
+          showClip('demo',fallback)
+          const link=content.querySelector('a[download="motion.json"]')
+          if(link)link.href='/api/clips/demo'
+        }
+        const url=new URL(location.href)
+        if(url.searchParams.get('clip')===row.id){
+          for(const key of ['clip','t','view'])url.searchParams.delete(key)
+          history.replaceState(null,'',url)
+        }
+      },
+      async rename(row,name){
+        const saved=await api('clips/'+row.id,{
+          method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})
+        })
+        if(id===saved.id)setName(saved.name)
+        return saved.name
+      }
+    })
     click('add',upload)
-  }catch(err){showError(err)}
+  }catch(err){
+    dialog('我的招式','<p class="error">'+esc(err.message)+'</p><button class="link" id="retry">重新加载</button>')
+    click('retry',library)
+  }
 }
 click('desk',()=>{modal.close();viewer.view();selectView('home')})
 click('help',()=>dialog('使用指南',`

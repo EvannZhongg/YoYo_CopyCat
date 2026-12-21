@@ -1,19 +1,21 @@
 """Material length, exposed budget and the part reconstructible from one view."""
 from itertools import combinations
 from math import dist, isfinite
+from typing import get_args
 
-from copycat.motion import one_contact_change, resolve_node
+from copycat.motion import DIVISIONS, LengthMode, one_contact_change, resolve_node
 
 
 def validate_options(division, length_mode, cord_lengths):
     if length_mode is None and cord_lengths is None:
         return
-    if division not in ("1A", "3A", "5A"):
+    spec = DIVISIONS[division]
+    if not spec["lengthSolver"]:
         raise ValueError("绳长选项仅适用于 1A、3A、5A")
-    if length_mode not in (None, "adaptive", "fixed"):
+    if length_mode is not None and length_mode not in get_args(LengthMode):
         raise ValueError("绳长模式须为 adaptive 或 fixed")
     if cord_lengths is not None:
-        if len(cord_lengths) not in ((1, 2) if division == "3A" else (1,)):
+        if len(cord_lengths) not in (1, spec["count"]):
             raise ValueError("请给一根绳长，3A 可依次指定右、左两根绳长")
         if any(type(x) not in (int, float) or not isfinite(x) or not 0 < x <= 5 for x in cord_lengths):
             raise ValueError("绳长须大于 0 且不超过 5 米")

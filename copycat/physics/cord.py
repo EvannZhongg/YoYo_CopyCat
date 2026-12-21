@@ -1,11 +1,10 @@
 """One ordered material path per physical cord. Lengths are in metres."""
 import numpy as np
-from copycat.motion import CATALOG, CORD_RADIUS, GEOMETRY, resolve_node
+from copycat.motion import BUTTERFLY, CORD_RADIUS, DIVISIONS, GEOMETRY, resolve_node
 
 
 # Clearance cone at the throat of the butterfly. Leave 0.4 mm beyond
 # the cord radius, as in the bearing path renderer.
-BUTTERFLY = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
 RIM = BUTTERFLY["diameter"]/2000 + CORD_RADIUS + .001
 THROAT = BUTTERFLY["diameter"]*GEOMETRY["throatRatio"]/2000 + GEOMETRY["grooveMarginMm"]/1000
 _SLOT = BUTTERFLY["gap"]/2000 - CORD_RADIUS - GEOMETRY["grooveMarginMm"]/1000
@@ -415,7 +414,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
     from copycat.physics.surface import solve_surfaces
     from copycat.physics.length import path_length, validate_options
     validate_options(division,length_mode,cord_lengths)
-    if division not in ("1A","3A","5A"):
+    if not DIVISIONS[division]["lengthSolver"]:
         for index in range(len(frames[0]["strings"])):
             solve_surfaces(frames,index)
         return
@@ -424,8 +423,8 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
     if refine_hands:
         from copycat.physics.fingers import articulate
         articulate(frames)
+    inferred = adaptive and calibration is None and not cord_lengths
     for index,total in enumerate(totals):
-        inferred = adaptive and calibration is None and not cord_lengths
         wound = np.array([f["wound"][index] for f in frames])
         solve_surfaces(frames,index,None if inferred else total-wound,
                        calibration=calibration,adaptive=adaptive)
@@ -439,6 +438,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
 
 def _fit_material(frames,division,calibration,adaptive,cord_lengths):
     from copycat.physics.length import candidate_limit, path_length, track_freehand
+    freehand = DIVISIONS[division]["counterweight"]
     plan = calibration.rope if calibration else None
     totals = []
     for f in frames:
@@ -451,7 +451,7 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
         if calibration is None:
             budget = (cord_lengths[index % len(cord_lengths)] if cord_lengths
                       else candidate_limit(frames,index))
-            if division=="5A":
+            if freehand:
                 track_freehand(frames,budget)
             else:
                 track_contacts(frames,index,budget)
@@ -459,7 +459,7 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
                 # Discard the allowance for proposed mounts rejected by the
                 # sequence decoder. Length is independent for each cord.
                 budget = max(path_length(f, f["strings"][index]) for f in frames)
-            if division=="5A":
+            if freehand:
                 tags, wound = ["normal"]*len(frames), np.zeros(len(frames))
             else:
                 tags, wound = phase_schedule(frames,index,budget,None)

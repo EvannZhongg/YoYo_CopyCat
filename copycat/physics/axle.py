@@ -2,7 +2,7 @@
 import numpy as np
 from pydantic import Field, field_validator
 
-from copycat.motion import CATALOG, Record
+from copycat.motion import DIVISIONS, Record
 
 
 class Direction(Record):
@@ -58,7 +58,7 @@ class AxlePlan(Direction):
 def fixed_axes(division):
     # Front camera. The looping plane is sagittal, the other defaults frontal.
     axis = [1.,0.,0.] if division == "2A" else [0.,0.,1.]
-    return [axis.copy() for _ in range(CATALOG["divisions"][division]["count"])]
+    return [axis.copy() for _ in range(DIVISIONS[division]["count"])]
 
 
 def audit_axes(frames, plan, track=None):

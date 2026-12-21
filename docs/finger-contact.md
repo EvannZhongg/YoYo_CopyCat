@@ -45,12 +45,10 @@
 
 在仓库根目录运行以下命令。报告使用未占用的文件名。
 
-```powershell
-$py = ".\.venv\Scripts\python.exe"
-$video = (Get-ChildItem video_test/4e3*.mp4).FullName
-& $py -X utf8 yoyo.py validate motion.json
-& $py -X utf8 yoyo.py inspect motion.json --frames 45:46 --fields fingers,strings
-& $py -X utf8 review.py $video motion.json --substeps 32 --report review-fingers.json
+```text
+node yoyo.mjs validate motion.json
+node yoyo.mjs inspect motion.json --frames 45:46 --fields fingers,strings
+node yoyo.mjs review video_test/4e3a5692c7cb77df1ad0041a6aba3725.mp4 motion.json --substeps 32 --report review-fingers.json
 ```
 
 先看 `supportAudit` 是否与标定一致，再查 `penetrationReview`、`subframes.penetrations` 和 `ballSurface.penetrations`。它们分别覆盖源帧、帧间材料绳路和绕球槽后的绘制路径。帧间报告按区间和手指保留最深的一次穿透。最后查看 `coverage`、线位超限帧和 `straight.review`。有限采样不能证明连续时间内绝对无碰撞。几何可行也不能证明被遮挡的绳股顺序正确。

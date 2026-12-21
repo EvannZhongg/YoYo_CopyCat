@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from copycat.motion import ROOT
+from copycat.motion import DIVISIONS, ROOT
 from copycat.rig.hand import hand_pose
 from copycat.rig.skeleton import arm_scale, filtered, normalize, reconstruct_body, solve_arm
 from copycat.analysis.calibration_spec import CalibrationPlan
@@ -15,7 +15,11 @@ from copycat.checks.linecheck import enforce
 
 
 def lookup(file, division, override=None, *, length_mode=None, cord_lengths=None):
-    if override is None and (division not in ("1A", "5A") or not (ROOT/"calibrations").is_dir()):
+    if not DIVISIONS[division]["calibration"]:
+        if override is not None:
+            raise ValueError("标定与组别不匹配")
+        return None
+    if override is None and not (ROOT/"calibrations").is_dir():
         return None
     digest = file_digest(file)
     path = Path(override) if override else ROOT/"calibrations"/(digest+".json")
@@ -24,7 +28,7 @@ def lookup(file, division, override=None, *, length_mode=None, cord_lengths=None
     spec = json.loads(path.read_text("utf8"))
     if not isinstance(spec, dict) or spec.get("sha256") != digest:
         raise ValueError("标定与视频内容不匹配")
-    if division not in ("1A", "5A") or spec.get("division") != division:
+    if spec.get("division") != division:
         if override:
             raise ValueError("标定与组别不匹配")
         return None
@@ -170,7 +174,7 @@ def reconstructed(points, scores, times, spec):
     origin = filtered(points[:,[5,6]].mean(1),2)
     def project(pixels):
         return (pixels-origin)*[1,-1]/scale
-    freehand = spec["division"] == "5A"
+    freehand = DIVISIONS[spec["division"]]["counterweight"]
     depth = interpolate(spec["depth"], indices)
     yaw,rz,lz,bz = filtered(depth[:,:4],2).T
     if freehand:

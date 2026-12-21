@@ -2,12 +2,12 @@
 
 5A 复用下文的采样和观测表规则。配重轨迹、手指和绳路按 [5A 标定](FREEHAND.md) 填写。
 
-容器报告非整数帧率时，若解码时间戳全片等间隔，按实测间隔确定原始帧率。变帧率素材仍使用容器平均值。以 observe.py 的采样结果为准。
+容器报告非整数帧率时，若解码时间戳全片等间隔，按实测间隔确定原始帧率。变帧率素材仍使用容器平均值。以 observe 的采样结果为准。
 
 已有匹配标定时，复制到工作目录，复查有争议的原片和相邻帧后再改。新片可用以下命令提取分析画面，目标目录必须尚不存在。
 
-```powershell
-& $py -X utf8 "$skill\scripts\observe.py" $video "$out\frames"
+```text
+node yoyo.mjs observe practice.mp4 "scratch/run-example/frames"
 ```
 
 `frames/observations.json` 只含 `sha256`、采样 `fps` 和空白 `observations`。按 `stride = max(1, round(原始 fps / 30))` 取帧，采样帧 i 对应原始帧 i × stride。帧号从 0 起，区间包含两端。分析画面最长边至多 1280 像素，左上为原点，向右、向下为正。局部放大后把坐标还原。重复曝光保留各自时间戳，共用可见观测。
@@ -75,13 +75,12 @@
 - **局部姿势**。`handYaw`、`elbows` 按 L/R 分别列出 `[帧,度]`、`[帧,x,y,权重]`。`fingerPoses` 每项含 `digit`（如 `LThumb`）、`evidence` 和 `keys`。每行 `[帧,指根,第二点,第三点,指尖]` 的四点均为相对手腕的三维毫米坐标，仅用于该段未挂绳的手指。
 - **绕臂**。`behind` 每行 `[起帧,止帧,手侧]` 指定球在臂后。`armContact` 用 `[帧,从肘到肩的比例,袖面偏转度]` 定义托绳侧的 `arm` 点。`armSide` 用 `[起帧,止帧,三维避让向量,额外间距米数]`。`armTransfers` 每项按 `start < lift < contact < release` 给出开始、提绳、触轴、脱臂的帧号。以 R10 起绳为例，触轴前后路线由 `R10 arm L7 Y0` 变为 `R10 Y0 L7 Y0`。
 
-将候选标定另存为 `$out\calibration.json`。用 `& $py -X utf8 yoyo.py calibration-schema` 查看结构。先运行以下校验。省去 `--video` 只检查字段、引用和区间，不核对原片。可选的精简命令仅合并相邻相同路线并省略默认收放状态，保留重复曝光。
+将候选标定另存为 `scratch/run-example/calibration.json`。用 `node yoyo.mjs calibration-schema` 查看结构。先运行以下校验。省去 `--video` 只检查字段、引用和区间，不核对原片。可选的精简命令仅合并相邻相同路线并省略默认收放状态，保留重复曝光。
 
-```powershell
-& $py -X utf8 yoyo.py validate-calibration "$out\calibration.json" --video $video
-if ($LASTEXITCODE) { throw "标定无效" }
-& $py -X utf8 yoyo.py compact-calibration "$out\calibration.json" -o "$out\compact.json"
+```text
+node yoyo.mjs validate-calibration "scratch/run-example/calibration.json" --video practice.mp4
+node yoyo.mjs compact-calibration "scratch/run-example/calibration.json" -o "scratch/run-example/compact.json"
 ```
 
-用 `& $py -X utf8 yoyo.py analyze $video -d 1A --calibration "$out\calibration.json" -o "$out\candidate.json"` 试算。将 `$motion` 指向试算结果后复核。绳长不可达、接触跳变或线位超限时，依次检查尺度和球心、出线位置、漏边、接触顺序与收放。保留真实遮挡和测量容差，不靠虚构卷绕、放宽阈值或调整球轴消除报错。可复用的定稿存入 `calibrations/<小写 SHA-256>.json`，保留既有版本，避免未经核对替换同源标定。回到上面的检查步骤，用定稿重新分析并验证。
+用 `node yoyo.mjs analyze practice.mp4 -d 1A --calibration "scratch/run-example/calibration.json" -o "scratch/run-example/candidate.json"` 试算。将 `scratch/run-example/motion.json` 指向试算结果后复核。绳长不可达、接触跳变或线位超限时，依次检查尺度和球心、出线位置、漏边、接触顺序与收放。保留真实遮挡和测量容差，不靠虚构卷绕、放宽阈值或调整球轴消除报错。可复用的定稿存入 `calibrations/<小写 SHA-256>.json`，保留既有版本，避免未经核对替换同源标定。回到上面的检查步骤，用定稿重新分析并验证。
 
