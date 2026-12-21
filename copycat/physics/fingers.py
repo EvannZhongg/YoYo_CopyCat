@@ -1,25 +1,29 @@
 """Finger articulation, ordered string contacts and phalanx clearance checks."""
-from collections import Counter
+from collections import Counter, defaultdict
+from itertools import zip_longest
 
 import numpy as np
 from copycat.physics.cord import anchor, arc
 from copycat.playback import intervals
 from copycat.physics.dynamics import digits, FINGER_CLEARANCE
-from copycat.motion import CORD_RADIUS
+from copycat.motion import CORD_RADIUS, GEOMETRY, reference
 
 NAMES = [side+digit for side in ("L","R")
          for digit in ("Thumb","Index","Middle","Ring","Little")]
 RADIUS = FINGER_CLEARANCE
 
 
-# Phalanx radii in scene.js, plus the rendered string.
-DISPLAY = np.array([.011,.0095,.0095,.0095,.008]*2)+CORD_RADIUS
+# The pose fitter can use a soft guard. Reports always check the full tube
+# against the finger capsules, including the interiors of the contact edges.
+DISPLAY = np.array(GEOMETRY["fingerRadiiMm"]*2)/1000 + CORD_RADIUS
+TOLERANCE = .000001  # 1 µm covers storage/rounding at tangent points.
 
 
 def visits(path):
     """Do not collapse repeated passes through one joint or treat wrists as fingers."""
-    for node,key in enumerate(path):
-        if isinstance(key,str) and key[0] in "LR" and int(key[1:]):
+    for node,item in enumerate(path):
+        key = reference(item)
+        if key and key[0] in "LR" and int(key[1:]):
             digit = (0 if key[0]=="L" else 5)+(int(key[1:])-1)//4
             yield node,key,digit
 
@@ -32,15 +36,19 @@ def contact_timeline(frames):
     """Inclusive runs of the exact named contacts. Resampling cannot create events."""
     ranges = {name:[] for name in NAMES}
     events = []
-    previous = Counter()
+    previous = defaultdict(list)
     for i,f in enumerate(frames):
         states = {name:[] for name in NAMES}
-        current = Counter()
+        current = defaultdict(list)
         for cord,path in enumerate(f["strings"]):
             for node,joint,k in visits(path):
                 role = "tie" if node==0 else "support"
-                states[NAMES[k]].append(dict(cord=cord,joint=joint,role=role))
-                current[cord,joint,role,NAMES[k]] += 1
+                item = path[node]
+                contact = dict(cord=cord,joint=joint,role=role)
+                if isinstance(item,dict):
+                    contact.update(along=item["along"],side=item["side"])
+                states[NAMES[k]].append(contact)
+                current[cord,role,NAMES[k]].append((joint,contact.get("along",0.)))
         for name,state in states.items():
             runs = ranges[name]
             if runs and runs[-1]["contacts"]==state:
@@ -48,12 +56,27 @@ def contact_timeline(frames):
             else:
                 runs.append(dict(startFrame=i,endFrame=i,contacts=state))
         if i:
-            for action,changes in (("release",previous-current),("pickup",current-previous)):
-                for (cord,joint,role,name),count in changes.items():
-                    events.append(dict(frame=i,t=f["t"],action=action,digit=name,
-                                       cord=cord,joint=joint,role=role,count=count))
+            for key in sorted(previous.keys() | current.keys()):
+                before,after = previous[key],current[key]
+                if len(before)!=len(after):
+                    # Keep a repeated visit in place when the other visit drops.
+                    shared = Counter(before) & Counter(after)
+                    before = list((Counter(before)-shared).elements())
+                    after = list((Counter(after)-shared).elements())
+                cord,role,name = key
+                for old,new in zip_longest(before,after):
+                    if old==new:
+                        continue
+                    joint,along = new or old
+                    action = "pickup" if old is None else "release" if new is None else "slide"
+                    event = dict(frame=i,t=f["t"],action=action,digit=name,cord=cord,
+                                 role=role,joint=joint,along=along,count=1)
+                    if action=="slide":
+                        event.update(fromJoint=old[0],fromAlong=old[1])
+                    events.append(event)
         previous = current
-    return dict(digits=ranges,events=events,thresholdMm=RADIUS*1000)
+    return dict(digits=ranges,events=events,thresholdMm=dict(zip(NAMES,(DISPLAY*1000).round(3).tolist())),
+                toleranceMm=TOLERANCE*1000)
 
 
 def segment_pairs(a,b,c,d):
@@ -67,7 +90,7 @@ def segment_pairs(a,b,c,d):
     # Minimize over the bone first. If the line solution is outside the
     # cord segment, clamp there and reproject onto the finite bone.
     det = aa*cc-bb*bb
-    s = np.divide(bb*ee-cc*dd,det,out=np.zeros_like(bb,dtype=float),where=det>1e-16)
+    s = np.divide(bb*ee-cc*dd,det,out=np.zeros_like(bb,dtype=float),where=det>1e-14*aa*cc)
     t = np.clip((bb*s.clip(0,1)+ee)/np.maximum(cc,1e-15),0,1)
     s = np.clip((bb*t-dd)/np.maximum(aa,1e-15),0,1)
     p,q = a[:,None]+s[:,:,None]*u,c+t[:,:,None]*v
@@ -101,7 +124,7 @@ def deflect_strands(frames, fixed, index=0, *, budgets=None):
     """
     for i,f in enumerate(frames):
         path = f["strings"][index]
-        movable = np.array([not isinstance(k,str) and j not in fixed.get(i,())
+        movable = np.array([reference(k) is None and j not in fixed.get(i,())
                             for j,k in enumerate(path)])
         if not movable.any():
             continue
@@ -164,58 +187,76 @@ def deflect_strands(frames, fixed, index=0, *, budgets=None):
                                    for point,free,k in zip(p,movable,path)]
 
 
-def incident_edges(xyz,node):
+def incident_edges(xyz,node,radius=RADIUS):
     """Remeshing may insert tiny edges at a pin. Stop at its first exit on each side."""
     lo = hi = node
-    while lo>0 and np.linalg.norm(xyz[lo]-xyz[node])<RADIUS:
+    while lo>0 and np.linalg.norm(xyz[lo]-xyz[node])<radius:
         lo -= 1
-    while hi+1<len(xyz) and np.linalg.norm(xyz[hi]-xyz[node])<RADIUS:
+    while hi+1<len(xyz) and np.linalg.norm(xyz[hi]-xyz[node])<radius:
         hi += 1
     return slice(lo,hi)
 
 
-def digit_gaps(frame,xyz,pins):
-    """A later pass near a joint must have its own explicit pin."""
+def digit_gaps(frame,xyz,pins,*,radii=None):
+    """The preliminary pose fit ignores unsolved pins. Final checks pass only the tie."""
     p,q = segment_pairs(*digits(frame),xyz[:-1],xyz[1:])
     distances = np.linalg.norm(p-q,axis=2).reshape(10,3,-1)
     for node,k in pins:
-        distances[k,:,incident_edges(xyz,node)] = np.inf
+        radius = RADIUS if radii is None else radii[k]
+        distances[k,:,incident_edges(xyz,node,radius)] = np.inf
     return distances.min((1,2)),distances
 
 
-def clearance_by_digit(frame,xyz,pins,bound,cord=0):
-    gaps,distances = digit_gaps(frame,xyz,pins)
-    hits = {}
-    for k in sorted(bound):
-        if gaps[k]<RADIUS:
-            bone,edge = divmod(int(distances[k].argmin()),len(xyz)-1)
-            start = 1+4*(k%5)+bone
-            side = NAMES[k][0]
-            hits[NAMES[k]] = dict(cord=cord,segment=edge,bone=[side+str(start),side+str(start+1)],
-                                  distanceMm=round(float(gaps[k])*1000,3))
-    return gaps,hits
+def penetrations(frame,xyz,path,cord=0):
+    """Worst full-segment penetration per digit. Only this cord's own tie can exit inside."""
+    tied = [(0,k) for node,joint,k in visits(path) if node==0 and joint in ("L10","R10")]
+    gaps,distances = digit_gaps(frame,xyz,tied,radii=DISPLAY)
+    hits = []
+    for k in np.flatnonzero(gaps<DISPLAY-TOLERANCE):
+        bone,edge = divmod(int(distances[k].argmin()),len(xyz)-1)
+        start = 1+4*(k%5)+bone
+        side = NAMES[k][0]
+        hits.append(dict(digit=NAMES[k],cord=cord,segment=edge,bone=[side+str(start),side+str(start+1)],
+                         distanceMm=round(float(gaps[k])*1000,3),
+                         clearanceMm=round(float(gaps[k]-DISPLAY[k])*1000,3)))
+    return hits
+
+
+def sampled_penetrations(a,b,u,xyz):
+    """Evaluate a rendered path independently of remeshing and support identities."""
+    if len(xyz)<2:
+        return []
+    pose = {k:(1-u)*np.asarray(a[k])+u*np.asarray(b[k]) for k in ("L","R")}
+    return penetrations(pose,np.asarray(xyz),a["strings"][0])
 
 
 def finger_report(frame):
-    bound = set().union(*(contacts(path) for path in frame["strings"]))
-    gap = np.full(10,np.inf)
-    ordered,other = [],[]
+    bound = [NAMES[k] for k in sorted(set().union(*(contacts(path) for path in frame["strings"])))]
+    ordered,hits = [],[]
     for cord,path in enumerate(frame["strings"]):
         xyz = np.array([anchor(frame,k) for k in path])
         s = arc(xyz)
-        pins = []
         for node,joint,k in visits(path):
-            pins.append((node,k))
-            ordered.append(dict(cord=cord,node=node,joint=joint,digit=NAMES[k],
-                                role="tie" if node==0 else "support",
-                                arcMm=round(float(s[node])*1000,3)))
-        distances,hits = clearance_by_digit(frame,xyz,pins,bound,cord)
-        gap = np.minimum(gap,distances)
-        other.extend(dict(digit=name,**hit) for name,hit in hits.items())
-    return dict(attached=[NAMES[k] for k in sorted(bound)],contacts=ordered,
-                otherStrandNear=other,
-                nearMm={NAMES[k]:round(float(d)*1000,2) for k,d in enumerate(gap)
-                        if k not in bound and d<RADIUS})
+            item = path[node]
+            contact = dict(cord=cord,node=node,joint=joint,digit=NAMES[k],
+                           role="tie" if node==0 else "support",
+                           arcMm=round(float(s[node])*1000,3))
+            if isinstance(item,dict):
+                axis_point = anchor(frame,joint)
+                if item["along"]:
+                    end = anchor(frame,joint[0]+str(int(joint[1:])+1))
+                    axis_point = axis_point + item["along"]*(end-axis_point)
+                contact.update(point=item["point"],along=item["along"],side=item["side"],
+                               offsetMm=((xyz[node]-axis_point)*1000).round(3).tolist())
+            ordered.append(contact)
+        hits.extend(penetrations(frame,xyz,path,cord))
+    near = {}
+    for hit in hits:
+        name = hit["digit"]
+        if name not in bound:
+            near[name] = min(near.get(name,np.inf),hit["distanceMm"])
+    return dict(attached=bound,contacts=ordered,penetrations=hits,
+                otherStrandNear=[hit for hit in hits if hit["digit"] in bound],nearMm=near)
 
 
 def rotate(points, pivot, axis, angle):
@@ -293,7 +334,7 @@ def trajectory_gap(poses, xyz, radius, exclude=()):
     a,b = xyz[:-1],xyz[1:]
     near = ((np.minimum(a,b)<=high)&(np.maximum(a,b)>=low)).all(1)
     for node in exclude:
-        near[incident_edges(xyz,node)] = False
+        near[incident_edges(xyz,node,radius)] = False
     if not near.any():
         return np.full(len(poses),np.inf)
     return bone_gaps(poses,a[near],b[near])
@@ -546,20 +587,25 @@ def sample_pins(hands,xyz,s,u,common):
             yield j,k
 
 
-def interval_contacts(a,b,paths):
-    """Share the same remeshed pins between the solver and the independent audit."""
+def interval_contacts(a,b,paths,*,for_fit=False):
+    """Only the preliminary pose fit needs to locate in-bone placeholders."""
     la,left = visit_arcs(a)
     lb,right = visit_arcs(b)
     common = [(key,left[key],right[key]) for key in left.keys() & right.keys()]
     bound = {k for _,k in left.keys() | right.keys()}
-    changed = {NAMES[key[1]] for key in left.keys() | right.keys()
-               if len(left.get(key,()))!=len(right.get(key,()))}
+    def counts(track):
+        total = Counter()
+        for (_,k),positions in track.items():
+            total[k] += len(positions)
+        return total
+    starts,ends = counts(left),counts(right)
+    changed = {NAMES[k] for k in bound if starts[k]!=ends[k]}
     samples = []
     for h,xyz in enumerate(paths,1):
         u = h/(len(paths)+1)
         pose = {k:(1-u)*np.asarray(a[k])+u*np.asarray(b[k]) for k in ("L","R","body")}
         s = arc(xyz)
-        pins = list(sample_pins(pose,xyz,s,u,common))
+        pins = list(sample_pins(pose,xyz,s,u,common)) if for_fit else []
         error = s[-1]-((1-u)*la+u*lb)
         if a.get("unresolved") is not None:
             error = max(0., error - ((1-u)*a["unresolved"][0]+u*b["unresolved"][0]))
@@ -615,9 +661,9 @@ def adjust_support(frames,i,k,pin,rest,samples,guard):
         moving = poses*(1-u)+other[joints]*u
         peers = np.delete((hand[1:]*(1-u)+other[1:]*u).reshape(5,4,3),k%5,axis=0)
         spacing = bone_gaps(moving,peers[:,:3].reshape(-1,3),peers[:,1:].reshape(-1,3))
-        gap = trajectory_gap(moving,xyz,RADIUS,(node for node,digit in pins if digit==k))
-        cost[(spacing<min(.012,spacing[0])) | (gap<min(RADIUS,gap[0]))] = np.inf
-        cost += (4. if i==j else 1.)*np.maximum(0,RADIUS-gap)**2
+        gap = trajectory_gap(moving,xyz,DISPLAY[k],(node for node,digit in pins if digit==k))
+        cost[(spacing<min(.012,spacing[0])) | (gap<min(DISPLAY[k],gap[0]))] = np.inf
+        cost += (4. if i==j else 1.)*np.maximum(0,DISPLAY[k]-gap)**2
         if not np.isfinite(cost[1:]).any():
             return False
     best = cost.argmin()
@@ -638,25 +684,27 @@ def refine_supports(frames,neighbors,guard):
         xyz = np.array([anchor(f,key) for key in path])
         pins = [(node,k) for node,_,k in visits(path)]
         samples[i].append((i,0.,xyz,pins))
-        gap = digit_gaps(f,xyz,pins)[0]
-        active[i].update(k for _,k in pins if gap[k]<RADIUS)
+        gap = digit_gaps(f,xyz,pins,radii=DISPLAY)[0]
+        active[i].update(k for _,k in pins if gap[k]<DISPLAY[k])
         for j,_,paths in neighbors[i]:
             if j<=i:
                 continue
-            bound,changed,rows = interval_contacts(f,frames[j],paths)
+            bound,changed,rows = interval_contacts(f,frames[j],paths,for_fit=True)
             changing[i].update(changed)
             changing[j].update(changed)
             for u,pose,xyz,pins,_ in rows:
                 samples[i].append((j,u,xyz,pins))
                 samples[j].append((i,1-u,xyz,pins))
-                gap = digit_gaps(pose,xyz,pins)[0]
+                gap = digit_gaps(pose,xyz,pins,radii=DISPLAY)[0]
                 for h in (i,j):
-                    active[h].update(k for k in bound if gap[k]<RADIUS)
+                    active[h].update(k for k in bound if gap[k]<DISPLAY[k])
     targets = []
     for i,group in enumerate(active):
         for k in sorted(group):
-            pins = {(int(key[1:])-1)%4 for _,key,digit in visits(frames[i]["strings"][0])
-                    if k==digit}
+            path = frames[i]["strings"][0]
+            if any(isinstance(path[node],dict) for node,_,digit in visits(path) if digit==k):
+                continue  # A projected contact must stay on its solved phalanx.
+            pins = {(int(key[1:])-1)%4 for _,key,digit in visits(path) if k==digit}
             if NAMES[k] not in changing[i] and len(pins)==1 and pins<={1,2}:
                 targets.append((i,k,pins.pop()))
     # Never alter a handoff or a digit constrained at several distinct joints.
@@ -674,30 +722,30 @@ def audit(frames,steps=8):
     from copycat.physics.armcord import body_gaps
     arm_min = head_min = np.inf
     count,exceptions,drift = 0,[],0.
-    other,transitions = [],[]
+    other,transitions,collisions = [],[],[]
     for i,paths in intervals(frames,steps):
         a,b = frames[i:i+2]
         bound,changed,rows = interval_contacts(a,b,paths)
-        worst = np.full(10,np.inf)
+        attached = {NAMES[k] for k in bound}
         closest = {}
-        for u,pose,xyz,pins,error in rows:
+        for u,pose,xyz,_,error in rows:
             count += 1
             body_gap = body_gaps(pose["body"],xyz)[0]
             arm_min = min(arm_min,body_gap[:-1].min())
             head_min = min(head_min,body_gap[-1].min())
             drift = max(drift,error)
-            gaps,hits = clearance_by_digit(pose,xyz,pins,bound)
-            worst = np.minimum(worst,gaps)
-            for name,hit in hits.items():
+            for hit in penetrations(pose,xyz,a["strings"][0]):
+                name = hit["digit"]
                 if name not in closest or hit["distanceMm"]<closest[name]["distanceMm"]:
-                    closest[name] = dict(between=[i,i+1],fraction=u,digit=name,**hit)
+                    closest[name] = dict(between=[i,i+1],fraction=u,**hit)
+        collisions.extend(closest.values())
         for name,hit in closest.items():
-            (transitions if name in changed else other).append(hit)
-        near = {NAMES[k]:round(float(d)*1000,2) for k,d in enumerate(worst)
-                if k not in bound and d<RADIUS}
+            if name in attached:
+                (transitions if name in changed else other).append(hit)
+        near = {name:hit["distanceMm"] for name,hit in closest.items() if name not in attached}
         if near:
             exceptions.append(dict(between=[i,i+1],nearMm=near))
     return dict(samples=count,maxLengthErrorMm=float(drift*1000),fingerReview=exceptions,
-                otherStrandReview=other,transitionReview=transitions,
+                otherStrandReview=other,transitionReview=transitions,penetrations=collisions,
                 minArmClearanceMm=round(float(arm_min)*1000,3),
                 minCordHeadClearanceMm=round(float(head_min)*1000,3))

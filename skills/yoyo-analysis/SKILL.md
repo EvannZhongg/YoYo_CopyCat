@@ -1,6 +1,6 @@
 ---
 name: yoyo-analysis
-description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/2 回放。支持从视频、记录 ID 或动作文件拆解招式，排查人体、手指、球位、绳路与帧间穿插，制作 1A 和 5A 逐帧标定。
+description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/3 回放。根据原片、记录 ID 或动作文件追踪球位与绳路，排查穿指和帧间穿插。为 1A 和 5A 逐帧标定搭绳指节、绕行侧、滑移及脱绳。
 ---
 
 # 悠悠球招式分析
@@ -10,7 +10,7 @@ description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Copy
 | 任务 | 按需读取 |
 | --- | --- |
 | 导入导出、坐标和整绳约束 | [动作协议与 API](references/PROTOCOL.md) |
-| 逐帧标注、改变接触、重解 1A 或 5A | [标定格式](references/CALIBRATION.md) |
+| 逐帧标注、改变接触、重解 1A 或 5A | [标定格式](references/CALIBRATION.md) 与 [指面标注示例](references/CALIBRATION.md#指面标注) |
 | 比较两个解、检查穿插、抽检某秒 | [几何诊断与原片验收](references/DIAGNOSTICS.md) |
 | 重叠、绕臂、回股或遮挡争议 | [线位复核细则](references/LINE_REVIEW.md) |
 
@@ -43,6 +43,12 @@ if ($LASTEXITCODE) { throw "分析失败" }
 
 默认按原片摘要和组别匹配标定，1A 系绳端由首条绳路确定。用 `--raw` 跳过标定，或用 `--calibration 路径` 试算独立标定，两者互斥。自动 1A、3A 主要判断直连、对侧食指搭绳和再搭轴，自动收放只在片头片尾识别。自动 5A 在配重与球之间估计接触并约束整绳，收放保持常态。配重误追、脱手和接回需按[5A 标定](references/FREEHAND.md)复核。
 
+## 分清系绳、搭绳和擦过
+
+从绳头逐股追到末端。1A 只有开头的 R10 或 L10 是系绳端，5A 从 CW 起绳。其余手指接触都要绕指面，包括同一根系绳指上的回股。先跟踪绳在遮挡两侧的出线口和转折，再判断哪一指托起了哪一股。只有投影交叉时保留自由绳段。
+
+在标定的 `routes[].nodes` 中为每次搭线写 [support](references/CALIBRATION.md#指面标注)，用 `joint` 与 `along` 定位，`side` 指定绳经过的指面，`evidence` 写可见依据。看不清绕行侧用 `auto`，看不清是否搭线则分别试算并注明疑点。脱绳后移除该支点。由求解器生成接触坐标和绕行弧，勿把关节中心直接填进动作文件。
+
 ## 先判断直股，再分配绳长
 
 1. 先核对球、手和配重的位置与置信度。高速段回看前后独立曝光，遮挡估计写 0。保持原片坐标，避免用绳长补偿错跟。
@@ -54,18 +60,18 @@ if ($LASTEXITCODE) { throw "分析失败" }
 
 ```powershell
 & $py -X utf8 yoyo.py validate $motion
-& $py -X utf8 yoyo.py summarize $motion
-& $py -X utf8 yoyo.py inspect $motion --frames 40:55 --fields balls,strings,phase
+& $py -X utf8 yoyo.py summarize $motion --geometry
+& $py -X utf8 yoyo.py inspect $motion --frames 40:55 --fields balls,fingers,phase
 & $py -X utf8 yoyo.py inspect $motion --time 1.5:2.0 --fields L,R,axes
 ```
 
-范围包含两端，帧号从 0 开始。inspect 返回展开后的数据。摘要保留接触顺序，省略自由折点；`--geometry` 增加源帧近距检查。需要帧间和原片结论时按诊断文档执行。
+范围包含两端，帧号从 0 开始。摘要的 `segments` 按接触顺序、指面标注和收放状态分段。看 `orderedRefs` 追踪每一股，查同序的 `supports` 确认各绳的指节、位置与绕行侧。`--geometry` 增加源帧检查。用 `inspect --fields fingers` 查看接触坐标、相对指骨的偏移和穿透明细，必要时加 `strings` 展开全部折点。
 
 只改文字用 updateStep，核对 frames 保持不变。修改接触用 setRoute 更新标定并重新求解。补丁的 baseSha256 从 summarize 或 validate-calibration 获取，指目标 JSON 的原始字节摘要。详细格式见 [补丁说明](references/PATCHES.md)。
 
 ## 验收和交付
 
-校验最终文件。分别报告结构、几何及线位覆盖，列出原片证据、不确定区间、修订范围和未检查项。教学步骤按出球、搭绳、换层、脱离和回收划分，注明手指、绳股与球槽的配合。给出文件位置、组别、时长、帧数和步骤摘要。没有原片时明确无法验证真实轨迹。
+校验最终文件。对照 `issues.penetrationFrames`，对 1A 和 5A 的搭脱、回股和高速遮挡区间按[诊断说明](references/DIAGNOSTICS.md)检查帧间与实际绘制绳。分别报告结构、几何及线位覆盖，列出原片证据、不确定区间、修订范围和未检查项。教学步骤按出球、搭绳、换层、脱离和回收划分，注明手指、绳股与球槽的配合。给出文件位置、组别、时长、帧数和步骤摘要。没有原片时明确无法验证真实轨迹。
 
 复核时关闭「镜像」，用正面视角对照原片。镜像仅改变模型及其接触提示，原片、步骤文字、导出文件和诊断坐标始终保持原方向，无须另存镜像回放。
 

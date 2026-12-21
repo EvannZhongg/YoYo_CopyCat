@@ -1,0 +1,608 @@
+"""Finite-radius hand contacts for a single continuous material path.
+
+The tracking mesh supplies a topology and an image-space prior. Replace each
+temporary bone reference by a surface visit, then enforce segment clearance
+and the material budget together. All distances below are in metres.
+"""
+from collections import Counter
+
+import numpy as np
+
+from copycat.motion import CORD_RADIUS
+from copycat.physics.cord import anchor, arc
+from copycat.physics.dynamics import digits
+from copycat.physics.fingers import DISPLAY, segment_pairs, visits
+
+DIRECTIONS = dict(front=(0,0,1), back=(0,0,-1), right=(1,0,0),
+                  left=(-1,0,0), up=(0,1,0), down=(0,-1,0))
+RADII = np.repeat(DISPLAY, 3)
+# The chord of two knots 20 degrees apart must also clear the capsule.
+SKIN = .00022
+
+
+def unit(v):
+    return v/max(1e-12,np.linalg.norm(v))
+
+
+def section(hand, joint, along):
+    """Centre and local direction, using the bisector at a bent knuckle."""
+    i = int(joint[1:])
+    if i%4==0 and along:
+        raise ValueError(f"{joint} 指尖的 along 只能为 0")
+    hand = np.asarray(hand)
+    a = hand[i]
+    b = hand[i+1] if i%4 else a
+    prev = unit(a-hand[i-1]) if i%4!=1 else np.zeros(3)
+    tangent = unit(b-a)
+    if not along:
+        tangent = unit(prev+tangent)
+    if np.linalg.norm(tangent)<.5:
+        tangent = prev if prev@prev>.5 else np.array([0.,1.,0.])
+    return a+along*(b-a),tangent
+
+
+def validate_support(hand, node, frame):
+    joint = node["joint"]
+    center,axis = section(hand,joint,node["along"])
+    delta = np.asarray(node["point"])-center
+    radius = DISPLAY[(int(joint[1:])-1)//4]
+    if not radius-1e-6 <= np.linalg.norm(delta) <= radius+.00035:
+        raise ValueError(f"第 {frame} 帧 {joint} 支点偏离指节表面，请重新求解")
+    start = 1+4*((int(joint[1:])-1)//4)
+    finger = np.asarray(hand[start:start+4])
+    edges = np.diff(finger,axis=0)
+    offsets = np.asarray(node["point"])-finger[:-1]
+    t = np.clip((offsets*edges).sum(1)/np.maximum(1e-15,(edges*edges).sum(1)),0,1)
+    if np.linalg.norm(offsets-t[:,None]*edges,axis=1).min()<radius-1e-6:
+        raise ValueError(f"第 {frame} 帧 {joint} 支点进入指骨，请重新求解")
+    if node["side"]!="auto":
+        direction = np.asarray(DIRECTIONS[node["side"]])
+        if delta@(direction-axis*(axis@direction)) < -1e-7:
+            raise ValueError(f"第 {frame} 帧 {joint} 支点与标注的绕行侧不符")
+
+
+def clearance(points, a, b):
+    bones = b-a
+    d = points[:,None]-a
+    t = np.clip((d*bones).sum(2)/np.maximum(1e-15,(bones*bones).sum(1)),0,1)
+    return np.linalg.norm(d-t[:,:,None]*bones,axis=2)-RADII
+
+
+def wrap(center, axis, radius, ends, side, previous, bones):
+    """Tangents from the two free legs to a circular section of the pad.
+
+    A fold must take opposite tangents even for two coincident axle visits.
+    The selected side is a hemisphere in the source camera frame. In auto
+    mode the reaction opposes the sum of the tensions, with a prior from
+    the preceding exposure when the strands are nearly collinear.
+    """
+    def radial(v):
+        return v-axis*(axis@v)
+
+    legs = [radial(p-center) for p in ends]
+    pull = sum(unit(v) for v in legs)
+    if side=="auto":
+        desired = -pull
+        if previous is not None:
+            desired += .6*radial(previous[0])
+    else:
+        desired = radial(np.asarray(DIRECTIONS[side]))
+        if np.linalg.norm(desired)<1e-6:
+            raise ValueError(f"绕行侧 {side} 与手指方向平行，请选择另一侧")
+    if np.linalg.norm(desired)<1e-7:
+        desired = np.cross(axis,legs[0])
+    if np.linalg.norm(desired)<1e-7:
+        desired = radial(np.eye(3)[np.argmin(abs(axis))])
+    desired = unit(desired)
+    across = np.cross(axis,desired)
+    # A bent digit can occlude part of the ring. Select an exposed normal
+    # on the specified side rather than projecting through a neighbouring bone.
+    theta = np.linspace(-np.pi,np.pi,73)
+    normals = np.cos(theta)[:,None]*desired+np.sin(theta)[:,None]*across
+    r = radius+SKIN
+    gaps = clearance(center+r*normals,*bones).min(1)
+    cost = abs(theta) + 1e5*np.maximum(0,.00005-gaps)
+    if side!="auto":
+        cost[abs(theta)>np.pi/2+1e-7] = np.inf
+    normal = normals[cost.argmin()]
+    across = np.cross(axis,normal)
+    turns = []
+    for v in legs:
+        alpha = np.arctan2(v@across,v@normal)
+        beta = np.arccos(min(1.,r/max(1e-10,np.linalg.norm(v))))
+        turns.append((alpha,beta))
+    if len(turns)==2:
+        # Minimise total wrap while keeping the two legs on different
+        # sides of the support. At a hairpin preserve a consistent order.
+        def angle(i, sign):
+            alpha,beta = turns[i]
+            if abs(alpha)<=beta:
+                return 0.
+            return sign*((sign*alpha)%(2*np.pi)-beta)
+        choices = [(angle(0,s),angle(1,-s)) for s in (-1,1)]
+        def score(pair):
+            # A camera-noise-sized angular change must not swap two
+            # coincident legs as a return rolls around the fingertip.
+            flip = previous is not None and pair[0]*previous[1]<0
+            return round(sum(map(abs,pair)),6)+(.3 if flip else 0.)
+        angles = min(choices,key=score)
+    else:
+        alpha,beta = turns[0]
+        angles = [np.sign(alpha)*max(0,abs(alpha)-beta),0.]
+
+    def knots(angle):
+        n = int(np.ceil(abs(angle)/np.deg2rad(20)))
+        t = np.linspace(0.,angle,n+1)[1:,None]
+        points = center+r*(np.cos(t)*normal+np.sin(t)*across)
+        # An adjacent finger may block one of the theoretical tangents.
+        # Let the segment solve below find the exit around both capsules.
+        blocked = np.flatnonzero(clearance(points,*bones).min(1)<-.0005)
+        return list(points[:blocked[0]] if len(blocked) else points)
+
+    return knots(angles[0])[::-1],center+r*normal,knots(angles[1]),(normal,angles[0])
+
+
+def seed(frame, index, marks, prior, bones):
+    route = frame["strings"][index]
+    entries = [(i,key,k) for i,key,k in visits(route) if i]
+    if marks is None:
+        marks = [dict(joint=key,along=0.,side="auto") for _,key,_ in entries]
+    xyz = np.array([anchor(frame,k) for k in route],float)
+    counts = Counter(tuple(p) for p in xyz)
+    skip,arcs,state = set(),{},{}
+    # Retain real junctions and all material references. Discard only the
+    # local samples of the old centre line replaced by the two tangents.
+    for (i,key,k),mark in zip(entries,marks,strict=True):
+        if mark["joint"]!=key:
+            raise ValueError(f"绳路接触与标注不符 {key}")
+        center,axis = section(frame[key[0]],key,mark["along"])
+        ends = []
+        for step in (-1,1):
+            j = i+step
+            if j==len(route):
+                break
+            while (0<j<len(route)-1 and not isinstance(route[j],str)
+                   and counts[tuple(xyz[j])]==1 and np.linalg.norm(xyz[j]-xyz[i])<.022):
+                skip.add(j)
+                j += step
+            ends.append(xyz[j])
+        visit = k,sum(1 for d,_ in state if d==k)
+        left,p,right,state[visit] = wrap(center,axis,DISPLAY[k],ends,mark["side"],
+                                         prior.get(visit),bones)
+        arcs[i] = left,dict(mark,point=p.tolist()),right
+    path,ids = [],[]
+    for i,key in enumerate(route):
+        if i in arcs:
+            left,mark,right = arcs[i]
+            path.extend([*left,mark,*right])
+            ids.extend([None]*(1+len(left)+len(right)))
+        elif i not in skip:
+            path.append(key)
+            ids.append(i)
+    return path,ids,state
+
+
+def penetrations(points, bones, tie):
+    p,q = segment_pairs(*bones,points[:-1],points[1:])
+    delta = q-p
+    gap = np.linalg.norm(delta,axis=2)-RADII[:,None]
+    if tie is not None:
+        first = 1
+        while first<len(points)-1 and np.linalg.norm(points[first]-points[0])<DISPLAY[tie]:
+            first += 1
+        gap[3*tie:3*tie+3,:first] = np.inf
+    return gap,delta,q
+
+
+def sphere_samples(n):
+    i = np.arange(n)
+    angle = np.pi*(3-np.sqrt(5))*i
+    z = 1-(2*i+1)/n
+    radius = np.sqrt(1-z*z)
+    return np.c_[radius*np.cos(angle),radius*np.sin(angle),z]
+
+
+DIRECTIONS_3D = sphere_samples(96)
+
+
+def detour(a,b,point,normal,depth,bones,tie):
+    """Shortest sampled two-edge detour with both chords outside the hand."""
+    # Test only capsules within reach of a candidate segment's bounding box.
+    start,end = bones
+    lo,hi = np.minimum(a,b)-.052,np.maximum(a,b)+.052
+    test = ((np.minimum(start,end)<=hi) & (np.maximum(start,end)>=lo)).all(1)
+    start,end,radii = start[test],end[test],RADII[test,None]
+    def clear(p,q,first):
+        x,y = segment_pairs(start,end,p,q)
+        gap = np.linalg.norm(x-y,axis=2)-radii
+        if first and tie is not None:
+            gap[np.flatnonzero(test)//3==tie] = np.inf
+        return gap.min(0)>=-1e-7
+    for size in (1.,3.,9.,24.):
+        r = min(.04,size*(depth+SKIN))
+        if size==1.:
+            options = point+r*normal[None]
+        else:
+            options = point+r*np.vstack([normal,DIRECTIONS_3D])
+        valid = options[clear(a[None],options,True)]
+        valid = valid[clear(valid,b[None],False)]
+        if len(valid):
+            score = np.linalg.norm(valid-a,axis=1)+np.linalg.norm(valid-b,axis=1)
+            return valid[score.argmin()]
+        if r==.04:
+            break
+    return None
+
+
+def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True, locked=(),
+            preserve_depth=False):
+    """Solve the final mesh. Return the route and next exposure's contact normals."""
+    bones = digits(frame)
+    path,ids,state = seed(frame,index,marks,prior or {},bones)
+    xyz = np.array([anchor(frame,k) for k in path],float)
+    root = path[0]
+    tie = (2 if root=="L10" else 7) if root in ("L10","R10") else None
+    fixed = [isinstance(k,(dict,str)) or i in locked for k,i in zip(path,ids)]
+    fixed[-1] = True
+    # Equal measured guides are a single junction, even after remeshing.
+    repeated = Counter(tuple(p) for p in xyz)
+    groups = {}
+    for j,p in enumerate(xyz):
+        if ids[j] is not None and not fixed[j] and repeated[tuple(p)]>1:
+            groups.setdefault(tuple(p),[]).append(j)
+    source = list(range(len(path)))
+    for group in groups.values():
+        for j in group:
+            source[j] = group[0]
+
+    split_edges = set()
+    for iteration in range(100):
+        gap,diff,near = penetrations(xyz,bones,tie)
+        depth = -float(gap.min())
+        if depth>1e-7:
+            bone,j = np.unravel_index(gap.argmin(),gap.shape)
+            edge = xyz[j+1]-xyz[j]
+            t = np.clip((near[bone,j]-xyz[j])@edge/max(1e-15,edge@edge),0,1)
+            normal = unit(diff[bone,j])
+            if normal@normal<.5:
+                normal = unit(np.cross(bones[1][bone]-bones[0][bone],edge))
+                if normal@normal<.5:
+                    normal = np.eye(3)[np.argmin(abs(edge))]
+            # Trim a clipped sample before inserting a tangent. Subdividing
+            # between two overlapping capsules cannot open a real passage.
+            # Retain interior measurements, including both occurrences of a
+            # junction. Start by pushing an embedded vertex out of the skin.
+            pick = j+int(t>.5)
+            if min(t,1-t)<.02 and not fixed[pick] and ids[pick] is not None:
+                candidate = xyz[pick]+normal*(depth+SKIN)
+                if clearance(candidate[None],*bones).min()>=0:
+                    xyz[np.array(source)==source[pick]] = candidate
+                    continue
+            point = None
+            if min(t,1-t)>1e-5:
+                point = detour(xyz[j],xyz[j+1],near[bone,j],normal,depth,bones,tie if j==0 else None)
+            removable = [k for k in (j,j+1) if not fixed[k] and source.count(source[k])==1]
+            signature = tuple(xyz[j:j+2].round(7).flat)
+            if point is None and signature not in split_edges:
+                # Do not discard a measured bend on the other end of a
+                # long edge. Keep the local normal and progressively split.
+                if min(t,1-t)>.03 and np.linalg.norm(edge)>.018:
+                    candidate = near[bone,j]+normal*(depth+SKIN)
+                    if (clearance(candidate[None],*bones).min()>=0
+                            and np.linalg.norm(xyz-candidate,axis=1).min()>.002):
+                        point = candidate
+                        split_edges.add(signature)
+            if point is not None and len(path)<256:
+                xyz = np.insert(xyz,j+1,point,axis=0)
+                path.insert(j+1,None)
+                ids.insert(j+1,None)
+                fixed.insert(j+1,False)
+                source.insert(j+1,max(source)+1)
+            elif removable:
+                cut = min(removable,key=lambda k:(ids[k] is not None,abs(j+t-k)))
+                xyz = np.delete(xyz,cut,axis=0)
+                for values in (source,ids,fixed,path):
+                    values.pop(cut)
+            else:
+                raise ValueError(f"指骨 {bone} 与不可移动绳段 {j} 重叠 {depth*1000:.2f} mm")
+            continue
+        edges = np.diff(xyz,axis=0)
+        lengths = np.linalg.norm(edges,axis=1)
+        residual = 0. if budget is None else budget-lengths.sum()
+        if abs(residual)<2e-8 or (adaptive and residual>0):
+            return [k if isinstance(k,(str,dict)) else p.round(9).tolist()
+                    for k,p in zip(path,xyz)],state
+        # Minimum-norm change at the movable bends. Keep tangents at the
+        # surface, the two ends and all visits to the axle in place.
+        gradient = np.zeros_like(xyz)
+        gradient[1:-1] = -np.diff(edges/np.maximum(lengths[:,None],1e-12),axis=0)
+        mobile = ~np.asarray(fixed)
+        mobile &= np.array([i is not None for i in ids])
+        mobile &= np.minimum(np.r_[np.inf,gap.min(0)],np.r_[gap.min(0),np.inf])>.0001
+        direction = gradient*mobile[:,None]
+        if preserve_depth:
+            direction[:,2] = 0.
+        for group in groups.values():
+            indices = np.asarray(source)==group[0]
+            direction[indices] = direction[indices].mean(0)
+        norm = (gradient*direction).sum()
+        if norm<1e-10:
+            break
+        step = direction*(residual/norm)
+        step /= max(1.,np.linalg.norm(step,axis=1).max()/.003)
+        # A step must actually reduce the length residual, even on a
+        # shallow bend where the first derivative is nearly zero.
+        for _ in range(12):
+            if abs(arc(xyz+step)[-1]-budget)<abs(residual):
+                break
+            step *= .5
+        else:
+            break
+        xyz += step
+    actual = arc(xyz)[-1]
+    raise ValueError(f"指面绕行后绳长 {actual:.5f} m，预算 {budget}，穿透 {depth*1000:.3f} mm")
+
+
+def align_grip(frame,index=0,scale=1.):
+    """A tracked grip locates the bend, not the centre of the finger.
+    Move a rigid hand towards the two legs by the length of the rounded
+    corner divided by their combined pull. Refit the two-link arm on the
+    elbow circle nearest its original observation.
+    """
+    path = frame["strings"][index]
+    points = np.array([anchor(frame,k) for k in path])
+    for hand in "LR":
+        forces = []
+        for i,key,k in visits(path):
+            if not i or key[0]!=hand:
+                continue
+            legs = []
+            for step in (-1,1):
+                j = i+step
+                while 0<j<len(path)-1 and not isinstance(path[j],str) and np.linalg.norm(points[j]-points[i])<.054:
+                    j += step
+                if 0<=j<len(points):
+                    legs.append(unit(points[j]-points[i]))
+            if len(legs)==2:
+                pull = legs[0]+legs[1]
+                angle = np.arccos(np.clip(-legs[0]@legs[1],-1,1))
+                forces.append(DISPLAY[k]*angle*pull/max(.5,pull@pull))
+        if not forces:
+            continue
+        delta = scale*np.mean(forces,axis=0)
+        shift_hand(frame,hand,delta)
+
+
+def shift_hand(frame,hand,delta):
+    sh = 5 if hand=="L" else 6
+    body = frame["body"]
+    root,elbow,wrist = np.array(body[sh:sh+5:2])
+    a,b = np.linalg.norm(elbow-root),np.linalg.norm(wrist-elbow)
+    d = np.linalg.norm(wrist+delta-root)
+    if min(a,b,d)<.01:
+        return
+    axis = (wrist+delta-root)/d
+    d = np.clip(d,abs(a-b)+1e-5,a+b-1e-5)
+    target = root+d*axis
+    h = (d*d+a*a-b*b)/(2*d)
+    direction = unit(elbow-root-axis*((elbow-root)@axis))
+    if np.linalg.norm(direction)<.5:
+        return
+    body[sh+2] = (root+axis*h+direction*np.sqrt(max(0.,a*a-h*h))).tolist()
+    frame[hand] = (np.asarray(frame[hand])+(target-wrist)).tolist()
+    body[sh+4] = frame[hand][0]
+
+
+def registration_candidates(frame,index,calibrated,transfer,visible=True):
+    """Search a small neighbourhood of the observed grip, with fixed ball XY."""
+    def clone():
+        return dict(frame,body=frame["body"].copy(),strings=frame["strings"].copy())
+    hands = sorted({key[0] for i,key,k in visits(frame["strings"][index]) if i})
+    root = frame["strings"][index][0]
+    if transfer:
+        # The wrist intercept fixes one hand. Recover the extra wrap
+        # length from the other hand along the departing strand.
+        direction = unit(anchor(frame,frame["strings"][index][1])-anchor(frame,root))
+        for amount in (0.,.006,.012,.018,.024,.03):
+            trial = clone()
+            if amount:
+                shift_hand(trial,root[0],amount*direction)
+            yield trial
+        return
+    if not calibrated:
+        yield clone()
+        if root!="CW":
+            return
+    if hands:
+        # Prefer a smaller correction when the grip is occluded.
+        scales = (1.,.75) if visible else (.75,1.)
+        for scale in (*scales,1.25,.5,1.5,0.,1.75,2.):
+            trial = clone()
+            if scale:
+                align_grip(trial,index,scale)
+            yield trial
+    else:
+        yield clone()
+    # A short catch or two opposing contacts on the same hand can have
+    # zero net pull. Vary the uncertain wrist depth before changing XY.
+    if root!="CW" and root[0] not in hands:
+        hands.append(root[0])
+    if root=="CW" and not hands:
+        hands = ["R","L"]
+    for distance in (.006,.012,.020):
+        for hand in hands:
+            for direction in DIRECTIONS.values():
+                trial = clone()
+                align_grip(trial,index)
+                shift_hand(trial,hand,distance*np.array(direction))
+                yield trial
+    if root=="CW":
+        # With a held counterweight the projected paths can be almost
+        # parallel to the camera axis. Refit the uncertain working depth
+        # of the ball within the same envelope used by freehand_bounds.
+        for dz in (.012,-.012,.024,-.024,.04,-.04,.06,-.06):
+            for scale in (1.,.5,1.5):
+                trial = clone()
+                align_grip(trial,index,scale)
+                ball = np.array(frame["balls"][index])
+                ball[2] += dz
+                if np.linalg.norm(ball-frame["weight"])<.05:
+                    continue
+                trial["balls"] = [ball.tolist()]
+                yield trial
+        # Resolve a counterweight hidden inside a grasp along the camera
+        # axis. Its image position and the hand's bone lengths stay fixed.
+        for dz in (.015,-.015,.03,-.03):
+            for scale in (1.,1.5,2.):
+                trial = clone()
+                trial["weight"] = [*frame["weight"][:2],frame["weight"][2]+dz]
+                align_grip(trial,index,scale)
+                yield trial
+
+
+def guard_grip(trial,spec,i,previous):
+    """Keep the swept hand on its measured side of the moving ball."""
+    from copycat.physics.collision import ball_radius, finger_midpoints
+    radius = ball_radius("1A")
+    for side in "LR":
+        back = any(a<=i<=b and key==side for a,b,key in spec.get("behind",()))
+        sign = 1 if back else -1
+        def relative(frame):
+            hand = np.asarray(frame[side])
+            return np.concatenate([hand,finger_midpoints(hand),
+                                   np.linspace(hand[0],hand[9],7)])-frame["balls"][0]
+        offsets = relative(trial)
+        if np.linalg.norm(offsets,axis=1).min()>.18:
+            continue
+        u = (np.arange(1,9)[:,None,None]/8 if previous else np.ones((1,1,1)))
+        offsets = offsets*u
+        if previous:
+            offsets += relative(previous)*(1-u)
+        required = (radius+np.r_[np.full(36,.013),np.full(7,.042)]+.004)**2
+        z2 = required-(offsets[:,:,:2]**2).sum(2)
+        shift = np.where(z2>0,(np.sqrt(np.maximum(z2,0))-sign*offsets[:,:,2])/u[:,:,0],0).max()
+        if shift>.00001:
+            shift_hand(trial,side,np.array([0.,0.,sign*min(.035,shift+.0003)]))
+
+
+def crossing_penalty(points):
+    """Prefer separated layers where two long, observed legs cross in XY."""
+    edges = np.diff(points,axis=0)
+    long = np.flatnonzero(np.linalg.norm(edges[:,:2],axis=1)>.03)
+    i,j = long[np.asarray(np.triu_indices(len(long),1))]
+    def cross(a,b):
+        return a[:,0]*b[:,1]-a[:,1]*b[:,0]
+    a,b = edges[i],edges[j]
+    delta = points[j]-points[i]
+    det = cross(a,b)
+    det[abs(det)<1e-9] = np.inf
+    u,v = cross(delta,b)/det,cross(delta,a)/det
+    inside = (u>0.01)&(u<.99)&(v>.01)&(v<.99)
+    gap = abs(u*a[:,2]-v*b[:,2]-delta[:,2])
+    return np.maximum(0,2*CORD_RADIUS-gap[inside]).sum()
+
+
+def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
+    """Find an exterior route within the measured length and line tolerance."""
+    from copycat.checks.linecheck import compare_lines, distances, projection, samples
+    from copycat.physics.armcord import body_gaps
+
+    row = spec["observations"][i] if spec else {}
+    visible = row.get("status")=="visible"
+    failure = None
+    best = None
+    target = row["limit"]*.6 if visible else 5.
+    strokes = [samples(line) for line in row.get("lines",[])] if row.get("status")=="partial" else []
+    # Until the axle intercepts the strand, both the measured wrist and
+    # the pickup guide in its local frame are independent observations.
+    locked = ()
+    transfer = spec and any(e["lift"]<=i<=e["contact"] for e in spec.get("armTransfers",()))
+    if transfer:
+        from copycat.physics.cord import TRANSFER_SAMPLES
+        locked = (sum(TRANSFER_SAMPLES[:3]+1),)
+    for attempt,trial in enumerate(registration_candidates(frame,index,spec is not None,transfer,visible)):
+        if best and (best[0]<=target or attempt>=(12 if visible else 7)):
+            break
+        try:
+            if spec and spec["division"]=="1A" and not transfer:
+                guard_grip(trial,spec,i,previous)
+            path,state = project(trial,index,marks,prior,budget=budget,adaptive=adaptive,locked=locked,
+                                 preserve_depth=bool(spec and i in spec.rope.traced))
+            trial["strings"][index] = path
+            if transfer:
+                from copycat.physics.armcord import project as project_body
+                from copycat.physics.fingers import finger_report
+                xyz = np.array([anchor(trial,k) for k in path])
+                keep = clearance(xyz,*digits(trial)).min(1)<.004
+                keep[locked[0]:] = True
+                project_body(trial,locked=np.flatnonzero(keep),padding=.001,
+                             budget=budget if adaptive else None)
+                if finger_report(trial)["penetrations"]:
+                    raise ValueError("绕臂校正后绳线与手指冲突")
+                path = trial["strings"][index]
+            error = 0.
+            if visible or strokes:
+                xy = projection(trial,np.asarray(spec["ball"][i][:2]),spec["pixelsPerMeter"])
+            if visible:
+                errors,extra = compare_lines(xy,row["lines"],row["masks"])
+                error = max(*errors,extra)
+                if error>row["limit"]:
+                    raise ValueError(f'线位超限 {error:.2f} px')
+            elif strokes:
+                error = max(distances(line,[xy]).max() for line in strokes)
+            if spec:
+                points = np.array([anchor(trial,k) for k in path])
+                if body_gaps(np.array(trial["body"]),points)[0].min()<0:
+                    raise ValueError("手臂或头部间隙不足")
+                if visible and i in spec.rope.traced:
+                    error += 8*spec["pixelsPerMeter"]*crossing_penalty(points)
+        except ValueError as exc:
+            if failure is None:
+                failure = exc
+            continue
+        if best is None or error<best[0]-.1:
+            best = error,trial,state
+    if best is None:
+        raise failure
+    frame.update(best[1])
+    return best[2]
+
+
+def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True):
+    prior = {}
+    for i,f in enumerate(frames):
+        marks = calibration.rope.supports[i] if calibration else None
+        budget = budgets[i] if budgets is not None else None
+        try:
+            prior = register(f,index,marks,prior,budget,adaptive,calibration,i,frames[i-1] if i else None)
+        except ValueError as exc:
+            raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}，请复核绕行侧、指姿和绳长") from exc
+    if calibration:
+        recheck_arms(frames,calibration,budgets if adaptive else None)
+
+
+def recheck_arms(frames,spec,budgets):
+    """A new wrap changes the material correspondence over a moving sleeve."""
+    from copycat.physics.armcord import clear_body
+    from copycat.physics.fingers import finger_report
+    # A hand correction also moves the elbow. Check the complete swept
+    # pose, including catches and head passes without an explicit armSide.
+    intervals = list(range(len(frames)-1))
+    locked = {}
+    for i,f in enumerate(frames):
+        path = f["strings"][0]
+        xyz = np.array([anchor(f,k) for k in path])
+        bones = digits(f)
+        close = clearance(xyz,*bones).min(1)<.004
+        # Even a long chord with both ends far from the hand can be
+        # tangent to a finger. Keep both ends of these chords together.
+        tie = {"L10":2,"R10":7}.get(path[0])
+        touching = penetrations(xyz,bones,tie)[0].min(0)<.001
+        close[:-1] |= touching
+        close[1:] |= touching
+        close |= np.linalg.norm(xyz-f["balls"][0],axis=1)<.041
+        locked[i] = np.flatnonzero(close)
+    clear_body(frames,spec,locked,budgets=budgets,intervals=intervals)
+    for i,f in enumerate(frames):
+        if finger_report(f)["penetrations"]:
+            raise ValueError(f"第 {i} 帧绕臂约束与指面冲突，请复核绕行侧或指姿")

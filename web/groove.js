@@ -2,7 +2,7 @@
 // surface and follows the open side of the flared gap between the two halves.
 import manifest from '../models/manifest.json' with { type: 'json' }
 import {position} from './cord.js'
-import {fitSurfaceLength} from './contact.js'
+import {approach,fingerCapsules,fitSurfaceLength} from './contact.js'
 
 export const cordRadius=manifest.cordDiameterMm/2000
 export const axleRadius=manifest.geometry.axleRadiusMm/1000
@@ -75,7 +75,9 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
         for(const i of [path.length-1,j]){
           const dz=i===j ? -tailZ : tailZ
           const guide=polar(path[i-1])
-          for(const h of [i-1,i])path[h]=path[h].map((v,k)=>v+n[k]*dz)
+          // A remote guide can be a finger support. Only separate the
+          // lanes locally at the throat.
+          path[i]=path[i].map((v,k)=>v+n[k]*dz)
           if(guide.r>start){
             // Leave clearance for the transition onto the bearing as well.
             const slack=Math.max(0,slot-2*tailZ)
@@ -100,8 +102,87 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
     const length=Math.hypot(...v)
     return v.map(x=>x/length)
   }
+  // A steep approach rounds a cup before reaching the bearing. Its new
+  // rim guides can strike a finger even when the measured path was clear.
+  // Rotate the entire meridian, leaving both endpoints and the signed
+  // bearing turn unchanged. The last chord stays outside the hub for
+  // cos(angle) >= hub/start, wholly within the open slot.
+  const fingers=fingerCapsules(pose)
+  function clearEdge(a,b){
+    return !fingers.some(([p,q,r])=>approach(p,q,a,b,r-1e-7))
+  }
+  function capLead(outer,inner){
+    const dir=outer.dir||inner.dir||perpendicular(), lateral=cross(n,dir), sign=Math.sign(outer.z)
+    const seat=center.map((c,k)=>c+n[k]*inner.z+hub*dir[k])
+    // Prefer a taut lead directly to the rim. Retain the sampled cap
+    // intersection as a bend if a finger blocks that chord.
+    const via=outer.guide&&sign*dot(sub(outer.guide,center),n)>=cap ? outer.guide : outer.p
+    function route(guide,angle){
+      const at=(r,z)=>center.map((c,k)=>c+n[k]*z*sign+
+        r*(dir[k]*Math.cos(angle)+lateral[k]*Math.sin(angle)))
+      const p=at(rim,cap),q=at(rim,mouth),s=at(start,slot)
+      if(clearEdge(guide,p)&&clearEdge(p,q)&&clearEdge(q,s)&&clearEdge(s,seat))
+        return [guide,p,q,s,seat]
+    }
+    for(const guide of via===outer.p?[via]:[via,outer.p]){
+      for(let i=0;i<=40;i++){
+        const step=i%2?-.05:.05, angle=step*Math.ceil(i/2)
+        if(Math.cos(angle)<hub/start)break
+        let lead=route(guide,angle)
+        if(!lead)continue
+        // Resolve the edge of a contact smoothly between angle samples.
+        let hi=angle,lo=angle-step
+        for(let h=0;i&&h<6;h++){
+          const mid=(hi+lo)/2,candidate=route(guide,mid)
+          if(candidate){hi=mid;lead=candidate}
+          else lo=mid
+        }
+        return lead
+      }
+    }
+  }
   const out=[]
+  // A free span cutting across both caps must pass over the rim. Testing
+  // each shell separately can produce a spurious dive to the bearing in
+  // the narrow gap between them. Stop at any real axle visit or exposed
+  // guide so this shortcut never erases a mount or an external support.
+  function acrossCaps(a,i){
+    const sign=Math.sign(a.z),z=sign*cap
+    const first=polar(path[i])
+    if(first.z*sign>=cap)return
+    let previous=a,b=first
+    while(!b.clear){
+      if(b.r<1e-8||i+1===path.length)return
+      previous=b
+      b=polar(path[++i])
+    }
+    if(b.z*sign>-cap)return
+    const entry=polar(mix(a.p,first.p,(z-a.z)/(first.z-a.z)))
+    const exit=polar(mix(previous.p,b.p,(-z-previous.z)/(b.z-previous.z)))
+    if(Math.max(entry.r,exit.r)>=rim)return
+    const dir=polar(mix(entry.p,exit.p,.5)).dir||entry.dir||perpendicular()
+    const p=center.map((c,k)=>c+dir[k]*rim+n[k]*z)
+    const q=center.map((c,k)=>c+dir[k]*rim-n[k]*z)
+    if(!clearEdge(a.p,p)||!clearEdge(p,q)||!clearEdge(q,b.p))return
+    out.push(p,q,b.p)
+    return {i,b}
+  }
   function wrap(a,b,reference=null) {
+    if(!b.p&&b.r===hub&&Math.abs(a.z)>=cap){
+      const lead=capLead(a,b)
+      if(lead){
+        if(lead[0]!==a.p)out.pop()
+        out.push(...lead.slice(1))
+        return
+      }
+    }
+    if(!a.p&&a.r===hub&&Math.abs(b.z)>=cap){
+      const lead=capLead(b,a)
+      if(lead){
+        out.push(...lead.slice(0,-1).reverse())
+        return
+      }
+    }
     // The radial lower bound is convex between the rim and cap levels.
     // Visit their corners in axial order to keep chords outside both cups.
     const stops=[a]
@@ -160,6 +241,14 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
     const t=Math.max(0,Math.min(1,dot(sub(center,a),d)/Math.max(1e-18,dot(d,d))))
     const distance=Math.hypot(...sub(mix(a,b,t),center))
     const length=Math.hypot(...d)
+    if(!inside&&distance<bound&&Math.abs(last.z)>=cap){
+      const crossing=acrossCaps(last,i)
+      if(crossing){
+        i=crossing.i
+        last=crossing.b
+        continue
+      }
+    }
     // Only subdivide the portion in the bounding sphere. Clear straight
     // runs retain their original endpoints and draw as a single cylinder.
     const span=Math.sqrt(Math.max(0,bound*bound-distance*distance))/Math.max(length,1e-12)
@@ -169,13 +258,23 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
       const point=polar(j===steps ? b : mix(a,b,lo+(hi-lo)*j/steps))
       if(!point.clear){
         if(point.r<1e-8 && Math.abs(point.z)<=slot)atAxle=true
-        if(!inside && out.at(-1)!==last.p)out.push(last.p)
+        if(!inside && out.at(-1)!==last.p){
+          last.guide=out.at(-1)
+          out.push(last.p)
+        }
         inside=true
       }else{
         if(inside){
           if(!last.clear)out.push(point.p)
-          else if(atAxle)mount(last,point)
-          else wrap(last,point)
+          else if(atAxle){
+            point.guide=b
+            mount(last,point)
+            if(out.at(-1)===b){
+              last=polar(b)
+              inside=atAxle=false
+              break
+            }
+          }else wrap(last,point)
           atAxle=false
         }else if(j===steps)out.push(point.p)
         inside=false
@@ -192,5 +291,5 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
     const angle=Math.acos(touch/hub), lateral=cross(n,dir)
     out.push(center.map((c,k)=>c+n[k]*tailSeat+touch*(dir[k]*Math.cos(angle)+lateral[k]*Math.sin(angle))))
   }
-  return fitSurfaceLength(out,source,pose,center)
+  return fitSurfaceLength(out,source,pose,center,n,cap)
 }

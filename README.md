@@ -43,12 +43,14 @@
 
 ## 动作与标定格式
 
-当前仅接受 `yoyo/2`。每手存 20 个指节点，腕点从身体恢复。首帧给出球轴，后续只需写发生变化的球轴、收放状态和卷绕量。均匀采样可省略时间戳。标定使用具名的路线、步骤、深度和收放关键帧。旧版导出文件需重新生成。
+当前仅接受 `yoyo/3`。绳头可系在中指，其余手指搭线沿指面绕行。标定记录支撑手指、沿指位置与绕行侧，求解器生成接触点和绕行弧。旧版动作需要用原片重新生成。详见[球、绳与手指的约束](docs/finger-contact.md)。
+
+每手存 20 个指节点，腕点从身体恢复。首帧给出球轴，后续只需写发生变化的球轴、收放状态和卷绕量。均匀采样可省略时间戳。标定使用具名的路线、步骤、深度和收放关键帧。
 
 ```powershell
 $py = ".\.venv\Scripts\python.exe"
 & $py -X utf8 yoyo.py summarize motion.json
-& $py -X utf8 yoyo.py inspect motion.json --frames 40:55 --fields balls,strings
+& $py -X utf8 yoyo.py inspect motion.json --frames 40:55 --fields balls,strings,fingers
 & $py -X utf8 yoyo.py calibration-schema
 ```
 

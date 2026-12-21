@@ -3,10 +3,10 @@ from collections.abc import Mapping
 from math import isclose
 from typing import Annotated, Literal
 
-from pydantic import TypeAdapter, Field, StrictFloat, StrictInt
+from pydantic import TypeAdapter, Field, StrictFloat, StrictInt, model_validator
 
 from copycat.physics.axle import AxlePlan
-from copycat.motion import Record, one_contact_change
+from copycat.motion import FingerJoint, Record, SupportSide, one_contact_change
 
 Index = Annotated[StrictInt, Field(ge=0)]
 Number = StrictFloat
@@ -16,8 +16,9 @@ Phase = Literal["normal", "return", "throw"]
 XY = tuple[Number, Number]
 XYZ = tuple[Number, Number, Number]
 Evidence = Annotated[str, Field(pattern=r"\S")]
-HAND = {f"{side}{i}" for side in "LR" for i in range(21)}
-PINS = HAND | {"Y0"}
+FINGERS = {f"{side}{i}" for side in "LR" for i in range(1,21)}
+PINS = FINGERS | {"Y0"}
+RELEASE_ANCHORS = PINS | {"L0", "R0"}
 
 
 class Observation(Record):
@@ -33,9 +34,34 @@ class ReleaseGuide(Record):
     anchor: str = Field(pattern=r"^([LR]([0-9]|1[0-9]|20)|Y0)$")
 
 
+class FingerSupport(Record):
+    type: Literal["support"]
+    joint: FingerJoint
+    along: Number = Field(ge=0, le=1, description="从 joint 到同指下一关节的比例，指尖只取 0")
+    side: SupportSide = Field(description="绕行指面，原片坐标 +X 向右、+Y 向上、+Z 朝镜头。遮挡不清用 auto")
+    evidence: Evidence = Field(description="注明帧号、接触依据和无法判断的细节")
+
+    @model_validator(mode="after")
+    def check_tip(self):
+        if int(self.joint[1:]) % 4 == 0 and self.along != 0:
+            raise ValueError(f"指尖 {self.joint} 的 along 必须为 0")
+        return self
+
+
+RouteNode = Annotated[str, Field(pattern=r"^[^~\s]\S*$")] | Annotated[
+    ReleaseGuide | FingerSupport, Field(discriminator="type")]
+
+
 class RouteKey(Record):
     startFrame: Index
-    nodes: list[Annotated[str, Field(pattern=r"^[^~\s]\S*$")] | ReleaseGuide] = Field(min_length=2, max_length=64)
+    nodes: list[RouteNode] = Field(min_length=2, max_length=64,
+        description="按材料经过顺序标注。中间手指名简写为 along=0、side=auto 的表面支点")
+
+    @model_validator(mode="after")
+    def check_ends(self):
+        if not isinstance(self.nodes[0], str) or not isinstance(self.nodes[-1], str):
+            raise ValueError("支点和释放点只能出现在绳路两端之间")
+        return self
 
 
 class DepthKey(Record):
@@ -67,7 +93,7 @@ class FingerPose(Record):
 class FingerReturn(Record):
     start: Index
     end: Index
-    joint: str
+    joint: FingerJoint
     side: Literal[-1, 1]
     evidence: Evidence
 
@@ -110,8 +136,8 @@ class CommonSpec(Record):
 
     def solver_input(self):
         data = self.model_dump(mode="json", exclude_none=True)
-        data["routes"] = [(r.startFrame, [node if isinstance(node, str) else "~"+node.anchor
-                                          for node in r.nodes]) for r in self.routes]
+        # Retain the full directives until compaction, including evidence-only edits.
+        data["routes"] = [(r["startFrame"], r["nodes"]) for r in data["routes"]]
         data["depth"] = [[r.frame, r.shoulderYawDeg, r.rightZ, r.leftZ, r.ballZ] for r in self.depth]
         data["phases"] = [[r.endFrame, r.phase, r.woundM] for r in self.phases]
         data["steps"] = [[r.startFrame, r.title, r.note] for r in self.steps]
@@ -182,6 +208,22 @@ def compact_routes(keys):
     return result
 
 
+def split_route(nodes):
+    """Separate topology from per-visit geometry. Do not merge repeated supports."""
+    route, supports = [], []
+    for i, node in enumerate(nodes):
+        if isinstance(node, str):
+            route.append(node)
+            if i and node in FINGERS:
+                supports.append(dict(joint=node, along=0., side="auto"))
+        elif node["type"] == "releaseGuide":
+            route.append("~"+node["anchor"])
+        else:
+            route.append(node["joint"])
+            supports.append({k:node[k] for k in ("joint", "along", "side")})
+    return route, supports
+
+
 class RopePlan:
     def __init__(self, spec, count):
         from copycat.physics.cord import phase_schedule
@@ -189,8 +231,11 @@ class RopePlan:
         check_keys("routes", spec["routes"], count, from_zero=True)
         keys = compact_routes(spec["routes"])
         self.routes = []
+        self.supports = []
         for (start, nodes), (stop, _) in zip(keys, keys[1:]+[(count, None)]):
-            self.routes.extend([nodes] * (stop-start))
+            route, supports = split_route(nodes)
+            self.routes.extend([route] * (stop-start))
+            self.supports.extend([supports] * (stop-start))
         self.tags, self.wound = phase_schedule(range(count), 0, spec["cordLength"], spec)
         self.budgets = spec["cordLength"] - self.wound
         self.traced = {}
@@ -218,7 +263,7 @@ class RopePlan:
         self.returns = {}
         for event in spec.get("fingerReturns", []):
             start, end, joint = event["start"], event["end"], event["joint"]
-            if (not 0 <= start <= end < count or joint not in HAND or joint[1:] == "0"
+            if (not 0 <= start <= end < count or joint not in FINGERS
                     or event["side"] not in (-1, 1) or not event["evidence"].strip()):
                 raise ValueError("请指定有效的绕指回股区间、关节和画面依据")
             for i in range(start, end+1):
@@ -274,7 +319,7 @@ class CalibrationPlan(Mapping):
         self.rope = RopePlan(s, n)
         guides = set(s["guides"])
         for name in guides:
-            if (not name or name.startswith("~") or name in PINS | {"Y1", "CW", "arm"}
+            if (not name or name.startswith("~") or name in RELEASE_ANCHORS | {"Y1", "CW", "arm"}
                     or any(c.isspace() for c in name)):
                 raise ValueError(f"导向点名称无效或与保留节点冲突 {name}")
         if not set(s["curves"]) <= guides:
@@ -286,7 +331,7 @@ class CalibrationPlan(Mapping):
                 raise ValueError(f"第 {i} 帧绳路长度或端点错误")
             for key in route[1:-1]:
                 if (key not in PINS and key not in guides and not (key == "arm" and "armContact" in s)
-                        and not (key.startswith("~") and key[1:] in PINS)):
+                        and not (key.startswith("~") and key[1:] in RELEASE_ANCHORS)):
                     raise ValueError(f"第 {i} 帧引用未知节点 {key}")
                 if i in self.rope.traced and (key in s["curves"] or key == "arm" or key.startswith("~")):
                     raise ValueError(f"第 {i} 帧实测绳路含自动曲线、绕臂或释放点")

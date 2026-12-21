@@ -1,6 +1,6 @@
 // Expand once at the file boundary. Solver and renderer indices include the wrist.
 export function expandMotion(file) {
-  if(file.version!=='yoyo/2') throw Error('需要 yoyo/2 动作文件')
+  if(file.version!=='yoyo/3') throw Error('需要 yoyo/3 动作文件')
   let axes, wound
   let phase=file.frames.some(f=>f.phase!=null) ? file.frames[0].strings.map(()=>'normal') : undefined
   const frames=file.frames.map((f,i)=>{

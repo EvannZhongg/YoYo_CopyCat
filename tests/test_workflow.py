@@ -135,7 +135,7 @@ class MotionWorkflow(unittest.TestCase):
         report = diagnose(restored)
         self.assertEqual(report["weightTrack"]["ball"]["reviewIntervals"],[0,1])
         self.assertEqual(report["weightTrack"]["ball"]["fraction"],.5)
-        data["frames"][1]["strings"] = [["CW","R7","CW","Y0"]]
+        data["frames"][1]["strings"] = [["CW","CW","Y0"]]
         with self.assertRaisesRegex(ValueError,"配重"):
             Motion.model_validate(data)
 
@@ -151,11 +151,11 @@ class MotionWorkflow(unittest.TestCase):
                     f["balls"] *= 2
                     f["strings"] = [["R10","Y0"],["L10","Y1"]]
                 elif division == "4A":
-                    f["strings"] = [["R10","L7"]]
+                    f["strings"] = [["R10",[.4,.1,.3]]]
                 else:
                     f.update(weight=[0,0,.1], strings=[["CW","Y0"]])
             count = len(f["balls"])
-            data["frames"][1]["strings"][0][1:1] = ["L8","R7"]
+            data["frames"][1]["strings"][0][1:1] = ["Y0","Y0"]
             data["frames"][1]["phase"] = ["normal"]*count
             with self.subTest(division=division), self.assertRaisesRegex(ValueError, "接触顺序"):
                 Motion.model_validate(data)

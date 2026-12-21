@@ -30,8 +30,8 @@ def digits(frame):
 
 
 def finger_push(points, a, b, radius=FINGER_CLEARANCE):
-    # Unilateral contact. The string centre can slide tangentially. Named
-    # references pass through a joint by convention and stay Dirichlet pins.
+    # Soft guard for free particles in the image-space prior. The final
+    # surface solve fits the contact arcs and checks entire segments.
     _,_,near = closest(points,a,b)
     diff = points-near
     required = np.sqrt(np.maximum(0,radius**2-diff[:,2]**2))

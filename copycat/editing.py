@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import Field, StrictInt
 
 from copycat.analysis.calibration_spec import CalibrationPlan, RouteKey, compact_routes
-from copycat.motion import Frame, MotionFile, StoredFrame, Record
+from copycat.motion import Frame, MotionFile, StoredFrame, Record, reference
 
 
 def summary(clip, *, geometry=False):
@@ -33,17 +33,21 @@ def summary(clip, *, geometry=False):
             issues["missingConfidenceFrames"].append(i)
         elif 0 in f.confidence:
             issues["zeroConfidenceFrames"].append(i)
-        refs = [[k for k in path if isinstance(k, str)] for path in f.strings]
-        if segments and refs == segments[-1]["orderedRefs"] and f.phase == segments[-1]["phase"]:
+        refs = [[ref for k in path if (ref := reference(k)) is not None] for path in f.strings]
+        supports = [[{k: node[k] for k in ("joint", "along", "side")}
+                     for node in path if isinstance(node, dict)] for path in f.strings]
+        if (segments and refs == segments[-1]["orderedRefs"] and supports == segments[-1]["supports"]
+                and f.phase == segments[-1]["phase"]):
             segments[-1]["endFrame"] = i
         else:
-            segments.append(dict(startFrame=i, endFrame=i, orderedRefs=refs, phase=f.phase))
+            segments.append(dict(startFrame=i, endFrame=i, orderedRefs=refs, supports=supports, phase=f.phase))
     result.update(segments=segments, issues=issues, validation={"structure":"passed",
                   "geometry":"unchecked", "sourceLines":"unchecked"})
     if geometry:
         from copycat.checks.diagnostics import diagnose
         report = diagnose(clip)
-        issues.update(fingerWarnings=report["fingerReview"], otherStrandWarnings=report["otherStrandReview"],
+        issues.update(penetrationFrames=report["penetrationReview"],
+                      fingerWarnings=report["fingerReview"], otherStrandWarnings=report["otherStrandReview"],
                       armCollisions=[r["frame"] for r in report["sourceFrames"] if r["armClearanceMm"] < 0])
         result["validation"]["geometry"] = "sourceFramesOnly"
     return result
@@ -53,9 +57,11 @@ def inspect_frames(clip, frames=None, time=None, fields=None):
     if frames and time:
         raise ValueError("帧号和秒数只能指定一种")
     keys = set(fields.split(",")) if fields else set(Frame.model_fields)
-    unknown = keys - Frame.model_fields.keys()
+    unknown = keys - Frame.model_fields.keys() - {"fingers"}
     if unknown:
         raise ValueError(f"未知帧字段 {sorted(unknown)}")
+    if "fingers" in keys:
+        from copycat.physics.fingers import finger_report
     keys.add("t")
     lo, hi = 0, len(clip.frames)-1
     if frames or time:
@@ -65,8 +71,14 @@ def inspect_frames(clip, frames=None, time=None, fields=None):
         lo, hi = map(float if time else int, parts)
         if not 0 <= lo <= hi <= (clip.duration if time else len(clip.frames)-1):
             raise ValueError("查询范围越界或倒置")
-    return [dict(frame=i, **f.model_dump(include=keys, exclude_none=True))
-            for i, f in enumerate(clip.frames) if lo <= (f.t if time else i) <= hi]
+    rows = []
+    for i, f in enumerate(clip.frames):
+        if lo <= (f.t if time else i) <= hi:
+            row = dict(frame=i, **f.model_dump(include=keys, exclude_none=True))
+            if "fingers" in keys:
+                row["fingers"] = finger_report(f.model_dump())
+            rows.append(row)
+    return rows
 
 
 class UpdateStep(Record):
@@ -93,7 +105,7 @@ def patch_data(raw, changes):
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError("基准文件必须为 JSON 对象")
-    motion = data.get("version") == "yoyo/2"
+    motion = "version" in data
     if motion:
         MotionFile.model_validate(data)
     else:
@@ -146,6 +158,7 @@ def compact_calibration(data):
     result = dict(data, routes=[row for row in data["routes"] if row["startFrame"] in keep])
     if plan["phases"] == [[0, "normal", 0]]:
         result.pop("phases", None)
-    if CalibrationPlan(result).rope.routes != plan.rope.routes:
-        raise ValueError("精简后绳路发生变化")
+    compact = CalibrationPlan(result).rope
+    if compact.routes != plan.rope.routes or compact.supports != plan.rope.supports:
+        raise ValueError("精简后绳路或指面标注发生变化")
     return result

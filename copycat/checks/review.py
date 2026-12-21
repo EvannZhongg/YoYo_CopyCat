@@ -6,6 +6,7 @@ import imageio_ffmpeg
 import numpy as np
 
 from copycat.analysis.calibration import lookup
+from copycat.analysis.calibration_spec import FINGERS
 from copycat.physics.cord import anchor
 from copycat.checks.linecheck import projection, weak_span, check_frames, compare_lines
 from copycat.checks.straight import check_straight
@@ -61,6 +62,24 @@ def line_coverage(rows):
               else "partial" if checked else "unchecked")
     return dict(totalFrames=len(rows), fullyChecked=checked, failed=failed,
                 fullyCheckedRatio=checked/len(rows), verificationStatus=status, **counts)
+
+
+def audit_supports(frames, plan):
+    """Catch stale solves even if two contact routes have the same image projection."""
+    mismatches = []
+    for i, (frame, route, supports) in enumerate(zip(frames, plan.routes, plan.supports, strict=True)):
+        marks = iter(supports)
+        expected = [route[0]]
+        for key in route[1:]:
+            if key in FINGERS:
+                expected.append(next(marks))
+            elif key=="Y0":
+                expected.append(key)
+        actual = [node if isinstance(node,str) else {k:node[k] for k in ("joint","along","side")}
+                  for node in frame["strings"][0] if isinstance(node,(str,dict))]
+        if actual != expected:
+            mismatches.append(dict(frame=i, expected=expected, actual=actual))
+    return dict(mismatchedFrames=[row["frame"] for row in mismatches], mismatches=mismatches)
 
 
 def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None, substeps=8, calibration=None):
@@ -138,10 +157,13 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
             row.update(observation)
         result.update(checked=len(checked_ids), failed=failed, coverage=line_coverage(checked),
                       straight=check_straight(frames,spec),
+                      supportAudit=audit_supports(frames,spec.rope),
                       axle=audit_axes(frames, spec.axle, spec.axes), reviewQueue=hints,
                       meanWorstEdgePx=round(float(np.mean(errors)),3) if errors else None)
         report.write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf8")
         print(f"已标线 {len(errors)} 帧，双向复核 {len(checked_ids)} / {len(frames)} 帧，超限 {failed}")
+        if result["supportAudit"]["mismatchedFrames"]:
+            print("支点与标定不符，请检查是否已重算", result["supportAudit"]["mismatchedFrames"])
         straight = result["straight"]
         if straight["matched"]:
             print(f'直股匹配 {straight["matched"]} 处，最大偏弦 {straight["maxDeviationPx"]} px')

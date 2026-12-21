@@ -22,7 +22,7 @@ npm.cmd test
 | [copycat/](../copycat/) | 动作协议、导入修订、视频资源、示范和播放器采样 | `motion`、`editing`、`assets`、`demo`、`playback` |
 | [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、球位追踪和标定重建 | `sampling`、`analyze`、`calibration_spec`、`calibration` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
-| [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`fingers` |
+| [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`fingers`、`surface` |
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
 | [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js` |
 | [models/](../models/) | 推理权重和几何参数 | `manifest.json` 提供统一骨架、球型尺寸、配重和组别映射 |
@@ -48,7 +48,7 @@ npm.cmd test
 
 肘点在满足上下臂骨长的圆上搜索，代价包括二维观测偏差、相对躯干的深度、躯干避让、掌向和相邻帧位移。前臂与掌向夹角超过 72° 时增加代价。求解后仍超过 76° 时，自动路径绕腕调整整手，标定路径绕握点调整，再求一次手腕和肘点。两个角度都是回放调参值。指位、可达性与避让冲突时，最终夹角可能更大。
 
-自动路径检测到背向镜头时，用手的位置估计球在身体前后的深度，并在同一次头部遮挡中保持避让方向一致。手臂碰撞在采样帧检查，头部还检查相邻帧间的直线运动。骨架定下后才拟合绳路，绳张力不会反向驱动肩肘。播放器在采样帧之间线性插值人体，因此固定骨长只在求解帧上保证。
+自动路径检测到背向镜头时，用手的位置估计球在身体前后的深度，并在同一次头部遮挡中保持避让方向一致。手臂碰撞在采样帧检查，头部还检查相邻帧间的直线运动。标定求解会结合[指面绕行](finger-contact.md)的长度和线位重新拟合手的位置，用两段式逆运动学更新肘、腕，再检查帧间绳臂和头部间隙。这是几何约束，未模拟肩肘受力。播放器在采样帧之间线性插值人体，因此固定骨长只在求解帧上保证。
 
 用 `quality.py` 对比同一视频的两版导出。检查 `rig.L` 和 `rig.R` 的以下字段。
 

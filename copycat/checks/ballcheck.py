@@ -2,6 +2,7 @@
 import numpy as np
 
 from copycat.motion import CATALOG, CORD_RADIUS, GEOMETRY
+from copycat.physics.fingers import sampled_penetrations
 
 PROFILE = CATALOG["profiles"][CATALOG["divisions"]["1A"]["profile"]]
 R = PROFILE["diameter"]/2000
@@ -64,6 +65,9 @@ def clearance(points,center,axis):
 
 
 def inspect_surface(a,b,result):
+    if len(result["surface"])<2:
+        # During a close catch, the entire path can be hidden inside the cup.
+        return None,None
     u = result["u"]
     def blend(key):
         return (1-u)*np.array(a[key][0])+u*np.array(b[key][0])
@@ -74,7 +78,8 @@ def audit_ball(frames,steps=8):
     """Check every recorded pose and the interior samples of each interval."""
     from copycat.playback import sample
     minimum = np.full(2,np.inf)
-    failed = []
+    failed,missing = [],[]
+    deepest = {}
     differences = []
     count = 0
     span = max(1,512//steps)
@@ -91,17 +96,28 @@ def audit_ball(frames,steps=8):
         if first+span>=len(frames):
             queries.append((len(block)-1,len(block)-1,block[-1]["t"]))
         for (i,j,t),result in zip(queries,sample(block,queries,surface=True),strict=True):
-            gaps = np.array(inspect_surface(block[i],block[j],result))
+            gaps = inspect_surface(block[i],block[j],result)
+            # The bearing and rim can change a span beside the hand. Check the
+            # exact path drawn by the viewer too, including source timestamps.
+            u = result["u"]
+            for hit in sampled_penetrations(block[i],block[j],u,result["surface"]):
+                key = start+i,hit["digit"]
+                if key not in deepest or hit["clearanceMm"] < deepest[key]["clearanceMm"]:
+                    deepest[key] = dict(between=[start+i,start+j],fraction=u,t=t,**hit)
             drawn = np.linalg.norm(np.diff(np.asarray(result["surface"]).reshape(-1,3),axis=0),axis=1).sum()
             differences.append((float(drawn-result["length"])*1000,t))
-            minimum = np.minimum(minimum,gaps)
-            if gaps.min() < -1e-9:
-                failed.append(round(t,6))
+            if gaps[0] is None:
+                missing.append(round(t,6))
+            else:
+                minimum = np.minimum(minimum,gaps)
+                if min(gaps) < -1e-9:
+                    failed.append(round(t,6))
             count += 1
     worst,when = max(differences,key=lambda row:abs(row[0]))
     return dict(samples=count,failedSeconds=failed,diameterMm=CORD_RADIUS*2000,
+                penetrations=list(deepest.values()),missingSurfaceSeconds=missing,
                 maxAbsDrawnLengthDeltaMm=round(abs(worst),3),worstDeltaAt=round(when,6),
                 medianAbsDrawnLengthDeltaMm=round(float(np.median(np.abs([d for d,_ in differences]))),3),
-                minShellClearanceMm=round(minimum[0]*1000,3),
-                minBearingClearanceMm=round(minimum[1]*1000,3))
+                minShellClearanceMm=round(minimum[0]*1000,3) if np.isfinite(minimum[0]) else None,
+                minBearingClearanceMm=round(minimum[1]*1000,3) if np.isfinite(minimum[1]) else None)
 

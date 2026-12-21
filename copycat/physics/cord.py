@@ -409,13 +409,38 @@ def phase_schedule(frames,index,budget,calibration):
     return tags,wound
 
 
-def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=None):
-    from copycat.physics.length import candidate_limit, path_length, track_freehand, validate_options
+def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=None,
+              refine_hands=False):
+    """Fit the tracking mesh, then resolve all ten fingers before export."""
+    from copycat.physics.surface import solve_surfaces
+    from copycat.physics.length import path_length, validate_options
     validate_options(division,length_mode,cord_lengths)
     if division not in ("1A","3A","5A"):
+        for index in range(len(frames[0]["strings"])):
+            solve_surfaces(frames,index)
         return
-    plan = calibration.rope if calibration else None
     adaptive = (calibration["lengthMode"] if calibration else length_mode or "adaptive") == "adaptive"
+    totals = _fit_material(frames,division,calibration,adaptive,cord_lengths)
+    if refine_hands:
+        from copycat.physics.fingers import articulate
+        articulate(frames)
+    for index,total in enumerate(totals):
+        inferred = adaptive and calibration is None and not cord_lengths
+        wound = np.array([f["wound"][index] for f in frames])
+        solve_surfaces(frames,index,None if inferred else total-wound,
+                       calibration=calibration,adaptive=adaptive)
+        if adaptive:
+            used = wound+[path_length(f,f["strings"][index]) for f in frames]
+            if inferred:
+                total = max(used)
+            for f,rest in zip(frames,total-used):
+                f["unresolved"][index] = round(max(0.,float(rest)),7)
+
+
+def _fit_material(frames,division,calibration,adaptive,cord_lengths):
+    from copycat.physics.length import candidate_limit, path_length, track_freehand
+    plan = calibration.rope if calibration else None
+    totals = []
     for f in frames:
         f["phase"],f["wound"] = [],[]
         if adaptive:
@@ -443,6 +468,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
             budget = float(calibration["cordLength"])
             tags, wound = plan.tags, plan.wound
             traced, returns = plan.traced, plan.returns
+        totals.append(budget)
         fixed = {}
         crossings = {}
         locked_by_frame = {}
@@ -503,3 +529,4 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
                 if rest < -1e-6:
                     raise ValueError(f"第 {i} 帧绳路超过放出预算，请复核长度和接触")
                 f["unresolved"][index] = round(max(0.,float(rest)),7)
+    return totals

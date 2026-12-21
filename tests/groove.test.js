@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import manifest from '../models/manifest.json' with {type:'json'}
 import {axleRadius,bearingAngles,bearingAt,cordRadius,surfaceCord} from '../web/groove.js'
-import {fitSurfaceLength} from '../web/contact.js'
+import {approach,fitSurfaceLength} from '../web/contact.js'
 
 const spec=manifest.profiles.butterfly
 const center=[0,0,0], axis=[0,0,1]
@@ -28,6 +28,19 @@ test('free bends absorb wrap length while all supports and rim guides stay fixed
   }
 })
 
+test('a steep lead can slide outside the cup without cutting through the cap',()=>{
+  const pose={body:Array(17).fill([1,1,1]),L:Array(21).fill([1,1,1]),R:Array(21).fill([1,1,1])}
+  for(const sign of [-1,1]){
+    const curve=[[.029,0,sign*.024],[.01,.01,sign*.024],[.012,0,sign*.045]]
+    const fit=fitSurfaceLength(curve,[center,[.03,0,0]],pose,center,axis,.024)
+    assert.deepEqual(fit[0],curve[0])
+    assert.deepEqual(fit.at(-1),curve.at(-1))
+    assert.ok(fit.every(p=>p[2]*sign>=.024))
+    const length=fit.slice(1).reduce((s,b,i)=>s+Math.hypot(...b.map((v,j)=>v-fit[i][j])),0)
+    assert.ok(Math.abs(length-.03)<1e-6)
+  }
+})
+
 function signedTurn(points) {
   let sum=0
   for(let i=1;i<points.length;i++){
@@ -44,6 +57,7 @@ test('a steep mounted strand turns at the bearing, with room for the doubled sid
     const input=structuredClone(path)
     const result=surfaceCord(path,center,axis,spec,radians(290))
     assert.deepEqual(path,input)
+    assert.deepEqual(result.filter(p=>p[0]===guide[0]),[guide,guide])
     const first=result.findIndex(bearing)
     const end=result.findIndex((p,i)=>i>first && !bearing(p))
     const arc=result.slice(first,end), tail=result.slice(end).filter(bearing)
@@ -53,6 +67,36 @@ test('a steep mounted strand turns at the bearing, with room for the doubled sid
       assert.ok(Math.hypot(...p.map((v,i)=>v-q[i]))>=2*cordRadius)
     }
     assert.ok(Math.abs(radius(result.at(-1))-axleRadius-cordRadius)<1e-10)
+  }
+})
+
+test('a steep bearing lead rounds the rim without clipping a nearby phalanx',()=>{
+  const guide=[.00458,.01652,-.04204]
+  const a=[.01805,.01379,-.04684],b=[.00975,.02607,-.03197]
+  const L=Array(21).fill([1,1,1])
+  L.splice(9,4,a,a,a,b)
+  const r=manifest.geometry.fingerRadiiMm[2]/1000+cordRadius
+  const clips=points=>points.some((p,i)=>i&&approach(a,b,points[i-1],p,r-1e-7))
+  for(const path of [[guide,center],[ray(180,0),center,guide,[0,0,-.1],ray(0,0),center]]){
+    assert.ok(!clips(path))
+    assert.ok(clips(surfaceCord(path,center,axis,spec)))
+    const visible=surfaceCord(path,center,axis,spec,null,{L})
+    assert.ok(!clips(visible))
+    assert.ok(visible.includes(guide))
+    assert.ok(Math.abs(radius(visible.at(-1))-axleRadius-cordRadius)<1e-10)
+  }
+})
+
+test('a free cap crossing stays on the rim while an actual axle visit is retained',()=>{
+  for(const sign of [-1,1]){
+    const a=[.017,.008,.044*sign],b=[-.001,.004,-.046*sign]
+    const tail=[b,[.1,0,-.06*sign],ray(0,0),center]
+    const free=surfaceCord([a,[.007,.004,.014*sign],[.001,.002,-.015*sign],...tail],center,axis,spec)
+    const crossing=free.slice(1,free.indexOf(b))
+    assert.ok(crossing.length>=2)
+    assert.ok(crossing.every(p=>radius(p)>spec.diameter/2000+cordRadius))
+    const mounted=surfaceCord([a,center,...tail],center,axis,spec)
+    assert.ok(mounted.slice(1,mounted.indexOf(b)).some(bearing))
   }
 })
 

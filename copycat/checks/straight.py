@@ -7,7 +7,9 @@ import numpy as np
 
 from copycat.analysis.calibration_spec import PINS
 from copycat.checks.linecheck import distances, samples
+from copycat.motion import reference
 from copycat.physics.cord import anchor, arc
+from copycat.physics.fingers import DISPLAY, visits
 
 
 # Pixel distances refer to the analysis raster. Require a sustained run within
@@ -18,8 +20,35 @@ STROKE_PX = 2
 CHORD_PX = 5
 
 
-def _pins(frame):
-    return [j for j, k in enumerate(frame["strings"][0]) if isinstance(k, str)]
+def _spans(frame,points):
+    """Measure straight flight between the exit and entry tangents.
+
+    A support marker is on the wrap, not necessarily at its tangent. Trim
+    only the contiguous surface samples beside it. The complete path is
+    still used for line coverage, length, and penetration checks.
+    """
+    path = frame["strings"][0]
+    pins = [j for j,k in enumerate(path) if reference(k) is not None]
+    bounds = np.column_stack((pins[:-1],pins[1:]))
+    for node,joint,k in visits(path):
+        if not isinstance(path[node],dict):
+            continue
+        j = pins.index(node)
+        start = 1+4*(k%5)
+        digit = np.asarray(frame[joint[0]][start:start+4])
+        v = np.diff(digit,axis=0)
+        vv = np.maximum((v*v).sum(1),1e-15)
+        for span,end,step in ((j,0,1),(j-1,1,-1)):
+            if span<0 or span>=len(bounds):
+                continue
+            for h in range(node+step,bounds[span,1-end],step):
+                delta = points[h]-digit[:-1]
+                u = np.clip((delta*v).sum(1)/vv,0,1)
+                gap = np.linalg.norm(delta-u[:,None]*v,axis=1).min()
+                if abs(gap-DISPLAY[k])>.0005:
+                    break
+                bounds[span,end] = h
+    return pins,bounds
 
 
 def _project(points, spec, i):
@@ -27,9 +56,9 @@ def _project(points, spec, i):
     return np.asarray(spec["ball"][i][:2]) + (points[:, :2]-points[-1, :2])*[scale, -scale]
 
 
-def _matches(xy, marks):
+def _matches(chords, marks):
     """Yield each plausible (stroke, span), including ambiguous alternatives."""
-    edges = np.diff(xy, axis=0)
+    edges = chords[:,1]-chords[:,0]
     length = np.linalg.norm(edges, axis=1)
     for j, stroke in enumerate(marks["lines"]):
         line = np.asarray(stroke, float)
@@ -41,7 +70,7 @@ def _matches(xy, marks):
         if (np.maximum.accumulate(along)-along).max() > STROKE_PX:
             continue  # A doubled-back polyline can have zero lateral error.
 
-        delta = line[:, None]-xy[:-1]
+        delta = line[:, None]-chords[:,0]
         u = np.clip((delta*edges).sum(2)/np.maximum(length**2, 1e-12), 0, 1)
         errors = np.linalg.norm(delta-u[:, :, None]*edges, axis=2).max(0)
         coverage = np.abs(u[-1]-u[0])
@@ -66,9 +95,10 @@ def match_straight(frame, spec, i):
     if marks["status"] not in ("visible", "partial"):
         return {}
     path = frame["strings"][0]
-    supports = np.array([anchor(frame, path[j]) for j in _pins(frame)])
+    points = np.array([anchor(frame,k) for k in path])
+    _,bounds = _spans(frame,points)
     best = {}
-    for span, row in _matches(_project(supports, spec, i), marks):
+    for span, row in _matches(_project(points, spec, i)[bounds], marks):
         if row["ambiguous"]:
             continue
         if span not in best or row["coverage"] > best[span]["coverage"]:
@@ -106,24 +136,25 @@ def check_straight(frames, spec):
         if not marks["lines"] and not explicit:
             continue
         path = frame["strings"][0]
-        pins = _pins(frame)
         points = np.asarray([anchor(frame, k) for k in path])
+        pins,bounds = _spans(frame,points)
         xy = _project(points, spec, i)
         route = spec.rope.routes[i]
         keys = [j for j, k in enumerate(route) if k in PINS or k == "CW"]
-        same_route = [route[j] for j in keys] == [path[j] for j in pins]
-        matches = list(_matches(xy[pins], marks))
+        refs = [reference(path[j]) for j in pins]
+        same_route = [route[j] for j in keys] == refs
+        matches = list(_matches(xy[bounds], marks))
         # A named material span can be known even where the image does not
         # identify a strand. Do not invent a line or a perfect pixel fit.
         if same_route:
             identified = {span for span, row in matches if not row["ambiguous"]}
             for span in sorted(explicit-identified):
-                length = np.linalg.norm(xy[pins[span+1]]-xy[pins[span]])
+                length = np.linalg.norm(xy[bounds[span,1]]-xy[bounds[span,0]])
                 matches.append((span, dict(line=None, status=marks["status"], spanPx=float(length),
                                            coverage=None, chordErrorPx=None, ambiguous=False)))
         counted = set()
         for span, row in matches:
-            a, b = pins[span:span+2]
+            a, b = bounds[span]
             chord = xy[[a, b]]
             segment = xy[a:b+1]
             row["explicit"] = same_route and span in explicit
@@ -144,9 +175,10 @@ def check_straight(frames, spec):
                            pathErrorPx=float(distances(line, [xy]).max()))
             deviation = float(distances(segment, [chord]).max())
             extra = arc(points[a:b+1])[-1]-np.linalg.norm(points[b]-points[a])
-            row.update(frame=i, span=span, to=path[b], reason=reason,
+            row.update(frame=i, span=span, to=refs[span+1], reason=reason,
+                       firstNode=int(a), lastNode=int(b),
                        deviationPx=deviation, extraMm=max(0., float(extra)*1000))
-            row["from"] = path[a]
+            row["from"] = refs[span]
             review.append({k: round(v, 3) if isinstance(v, float) else v for k, v in row.items()})
             if reason == "matched" and span not in counted:
                 counted.add(span)

@@ -2,14 +2,14 @@
 import numpy as np
 
 from copycat.physics.cord import anchor, arc
-from copycat.motion import RIG
+from copycat.motion import RIG, contact_id, reference
 from copycat.rig.skeleton import normalize, palm_axis
 
 
 def rope_metrics(frames, index=0, samples=129):
     """Compare equally timed clips on the exposed material common to each triplet."""
     paths = [f["strings"][index] for f in frames]
-    contacts = [tuple(k for k in path if isinstance(k,str)) for path in paths]
+    contacts = [tuple(contact_id(key) for k in path if (key:=reference(k))) for path in paths]
     positions_3d = [np.array([anchor(f,k) for k in path]) for f,path in zip(frames,paths)]
     distances = [arc(p) for p in positions_3d]
     turns = []
@@ -18,7 +18,7 @@ def rope_metrics(frames, index=0, samples=129):
         directions = np.diff(p,axis=0)/np.maximum(lengths[:,None],1e-10)
         cosine = (directions[1:]*directions[:-1]).sum(1)
         visible = (lengths[1:]>1e-9)&(lengths[:-1]>1e-9)
-        free = np.array([not isinstance(k,str) for k in path[1:-1]],bool)
+        free = np.array([reference(k) is None for k in path[1:-1]],bool)
         turns.extend(np.degrees(np.arccos(np.clip(cosine[visible&free],-1,1))))
     all_steps,stable = [],[]
     for i in range(len(frames)-2):

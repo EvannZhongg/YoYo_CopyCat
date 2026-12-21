@@ -9,7 +9,7 @@ from copycat.motion import CATALOG, RIG
 from copycat.checks.ballcheck import audit_ball, inspect_surface
 from copycat.physics.cord import anchor
 from copycat.physics.length import path_length
-from copycat.physics.fingers import audit, contact_timeline, finger_report
+from copycat.physics.fingers import audit, contact_timeline, finger_report, sampled_penetrations
 from copycat.playback import sample
 from copycat.checks.quality import metrics
 
@@ -83,16 +83,18 @@ def player_checks(frames, times, *, annotate=None):
         u = item["u"]
         body = (1-u)*np.asarray(a["body"]) + u*np.asarray(b["body"])
         gaps = body_gaps(body, np.asarray(item["path"]))[0].min(axis=1)
-        surface = head_gaps(body,np.asarray(item["surface"]))[0].min()
+        drawn = np.asarray(item["surface"])
+        surface = head_gaps(body,drawn)[0].min() if len(drawn)>=2 else None
         balls = (1-u)*np.asarray(a["balls"])+u*np.asarray(b["balls"])
         shell, bearing = inspect_surface(a, b, item)
         row = dict(t=t, between=[i, j], fraction=u, length=item["length"],
+                         penetrations=sampled_penetrations(a,b,u,item["surface"]),
                          armClearanceMm=dict(zip(LIMBS, (gaps[:-1]*1000).round(3).tolist())),
                          cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
-                         surfaceHeadClearanceMm=round(float(surface)*1000,3),
+                         surfaceHeadClearanceMm=round(float(surface)*1000,3) if surface is not None else None,
                          ballHeadClearanceMm=ball_head_mm(body,balls,ball_radius("1A")),
-                         shellClearanceMm=round(shell*1000, 3),
-                         bearingClearanceMm=round(bearing*1000, 3))
+                         shellClearanceMm=round(shell*1000, 3) if shell is not None else None,
+                         bearingClearanceMm=round(bearing*1000, 3) if bearing is not None else None)
         if a.get("unresolved") is not None:
             def exposed(f):
                 return path_length(f, f["strings"][0]) + f["unresolved"][0]
@@ -117,6 +119,7 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
     report = dict(metrics(clip, frames), division=clip.division, source=clip.source,
                   ballTracks=[ball_track(frames, i) for i in range(len(frames[0]["balls"]))],
                   fingerTimeline=contact_timeline(frames),
+                  penetrationReview=[r["frame"] for r in rows if r["fingers"]["penetrations"]],
                   fingerReview=[r["frame"] for r in rows if r["fingers"]["nearMm"]],
                   otherStrandReview=[r["frame"] for r in rows if r["fingers"]["otherStrandNear"]],
                   minArmClearanceMm=min(r["armClearanceMm"] for r in rows),

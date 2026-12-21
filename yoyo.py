@@ -20,7 +20,7 @@ def emit(value, output=None):
 
 
 def parser():
-    p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/2")
+    p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/3")
     sub = p.add_subparsers(dest="command", required=True)
     for name in ("models", "demo", "schema", "calibration-schema", "patch-schema"):
         sub.add_parser(name)
@@ -40,7 +40,7 @@ def parser():
             group = cmd.add_mutually_exclusive_group()
             group.add_argument("--frames", help="起帧:止帧，零基，包含两端")
             group.add_argument("--time", help="起秒:止秒，包含两端")
-            cmd.add_argument("--fields", help="帧字段列表，逗号分隔")
+            cmd.add_argument("--fields", help="帧字段列表，逗号分隔。fingers 显示指面支点与穿透")
         cmd.add_argument("-o", "--output", type=Path, required=name not in ("summarize", "inspect"))
     a = sub.add_parser("analyze", description="按原片方向生成回放。镜像显示可在练习台开启。")
     a.add_argument("video", type=Path)

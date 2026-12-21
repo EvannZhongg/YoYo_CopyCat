@@ -161,7 +161,6 @@ def projected_depth(f,route):
 
 def reconstructed(points, scores, times, spec):
     from copycat.physics.collision import freehand_bounds, resolve_depth
-    from copycat.physics.fingers import articulate
 
     indices = np.arange(len(times))
     if len(spec["ball"]) != len(times) or not np.allclose(times,indices/spec["fps"],atol=1e-6):
@@ -250,8 +249,7 @@ def reconstructed(points, scores, times, spec):
     for event in spec.get("armTransfers",[]):
         arm_transfer(frames,spec["hand"],**event)
     fit_depth(frames,spec,bounds)
-    constrain(frames,spec["division"],spec)
-    articulate(frames)
+    constrain(frames,spec["division"],spec,refine_hands=True)
     enforce(frames,spec)
     steps = [dict(t=times[i],title=title,note=note) for i,title,note in spec["steps"]]
     return frames,steps

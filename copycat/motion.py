@@ -5,6 +5,7 @@ import hashlib
 import zipfile
 from pathlib import Path
 from typing import Annotated, Literal
+from typing_extensions import TypedDict
 from functools import cached_property
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -36,6 +37,8 @@ Division = Literal["1A", "2A", "3A", "4A", "5A"]
 
 def resolve_node(body_left, body_right, balls, weight, key):
     """Resolve one protocol node for both model instances and solver arrays."""
+    if isinstance(key, dict):
+        return key["point"]
     if not isinstance(key, str):
         return key
     if key == "CW":
@@ -48,8 +51,23 @@ def resolve_node(body_left, body_right, balls, weight, key):
     return (body_left if key[0] == "L" else body_right)[index]
 
 
+def reference(node):
+    """Material route label, independent of the solved contact position."""
+    if isinstance(node, dict):
+        return node["joint"]
+    return node if isinstance(node, str) else None
+
+
+def contact_id(key):
+    """Sliding past a knuckle does not release or pick up a strand."""
+    if key[0] in "LR" and key[1:].isdigit():
+        return key[0], (int(key[1:])-1)//4
+    return key
+
+
 def one_contact_change(a,b):
     """One pickup or one release, preserving the order of all other contacts."""
+    a,b = list(map(contact_id,a)),list(map(contact_id,b))
     if a==b:
         return True
     if len(a)>len(b):
@@ -60,8 +78,21 @@ def one_contact_change(a,b):
 Coord = Annotated[float, Field(ge=-5, le=5)]
 Point = tuple[Coord, Coord, Coord]
 Hand = Annotated[list[Point], Field(min_length=21, max_length=21)]
-Anchor = Annotated[str, Field(pattern=r"^([LR]([0-9]|1[0-9]|20)|Y[01]|CW)$")]
-Cord = Annotated[list[Anchor | Point], Field(min_length=2, max_length=64)]
+Anchor = Annotated[str, Field(pattern=r"^([LR]10|Y[01]|CW)$")]
+FingerJoint = Annotated[str, Field(pattern=r"^[LR]([1-9]|1[0-9]|20)$")]
+SupportSide = Literal["auto", "left", "right", "up", "down", "front", "back"]
+
+
+class SurfaceSupport(TypedDict):
+    __pydantic_config__ = ConfigDict(extra="forbid")
+    joint: FingerJoint
+    along: Annotated[float, Field(ge=0, le=1, strict=True)]
+    side: SupportSide
+    point: Point
+
+
+# The extra space is for the exterior arcs inserted between authored nodes.
+Cord = Annotated[list[Anchor | SurfaceSupport | Point], Field(min_length=2, max_length=256)]
 Score = Annotated[float, Field(ge=0, le=1)]
 
 
@@ -102,7 +133,7 @@ class Frame(FrameData):
 
 
 class MotionHeader(Record):
-    version: Literal["yoyo/2"]
+    version: Literal["yoyo/3"]
     name: str = Field(min_length=1, max_length=120)
     division: Division
     fps: float = Field(gt=0, le=240)
@@ -171,8 +202,14 @@ class Motion(MotionHeader):
                     raise ValueError("绳尾必须连接对应球轴")
                 if start!=self.frames[0].strings[i][0]:
                     raise ValueError("同一根绳不能切换系绳手")
+                for node in path[1:]:
+                    if isinstance(node,str) and node[0] in "LR":
+                        raise ValueError("仅系绳端能直接引用关节，其余手指接触须指定表面支点")
+                    if isinstance(node,dict):
+                        from copycat.physics.surface import validate_support
+                        validate_support(getattr(f,node["joint"][0]),node,j)
                 if constrained:
-                    contacts = [k for k in path[1:-1] if isinstance(k,str)]
+                    contacts = [ref for k in path[1:-1] if (ref := reference(k))]
                     if previous[i] is not None and not one_contact_change(previous[i],contacts):
                         raise ValueError(f"{f.t:.4f} 秒接触顺序跳变，请补充搭绳或脱绳中间帧")
                     previous[i] = contacts
@@ -217,7 +254,7 @@ def nominal_time(i, fps):
 
 
 class MotionFile(MotionHeader):
-    """yoyo/2 disk and HTTP representation. Expand before all geometry operations."""
+    """yoyo/3 disk and HTTP representation. Expand before all geometry operations."""
     frames: list[StoredFrame] = Field(min_length=2, max_length=18001)
 
     @cached_property

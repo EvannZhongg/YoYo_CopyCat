@@ -8,18 +8,18 @@
 | ball、weight | 各自逐帧提供 `[x,y,评分]`，两表等长，评分范围 0–1。输出分别为 `confidence[0]`、`weightConfidence` |
 | depth | 每个关键帧均给出 frame、shoulderYawDeg、rightZ、leftZ、ballZ 和 weightZ。转身角度连续展开，深度以肩中点为原点，单位米。球和配重各自保留标注的运动极值，绳长不可达时球深度可在估计值附近修正 |
 | grips | 按 `[帧,Rx,Ry,Lx,Ly]` 跟踪两侧食指 7。手离绳后仍跟踪，交叉或转身时沿肘腕确认身份。实际接触以 routes 为准 |
-| routes | 从 CW 到 Y0，配重仅出现一次。每次搭轴按材料顺序保留中间 Y0。相邻帧最多增减一处接触 |
+| routes | 从 CW 到 Y0，配重仅出现一次。每次搭轴按材料顺序保留中间 Y0。相邻帧最多增减一处接触。5A 没有固定系绳指，所有指节均按[指面标注](CALIBRATION.md#指面标注)处理 |
 | phases | 与 1A 相同。松开配重时若球轴没有放绳，继续 normal。仅在明确发球或收球时改卷绕量 |
 
 其余共用字段有 sha256、name、fps、pixelsPerMeter、cordLength、axle、observations、steps，以及可选的 lengthMode、straightSpans、guides、curves、paired、elbows 和 handYaw。直股从 CW 开始编号。对 Y0 到手指再回 Y0 的两股，只有明确归属时才分别指定直股。1A 的绕臂转搭、实测绳路及绕指回股专用参数不用于 5A。
 
-例如配重端脱手，另一手保留双股支撑，随后接回，可依次记录以下路线。仅在双手确实均已脱离、且没有中间搭轴时使用 `["CW","Y0"]`。
+例如配重端脱手，另一手保留双股支撑，随后接回，可依次记录以下路线。示例里 `"R7"` 是标定简写，表示关节 7 附近、绕行侧自动估计。仅在双手确实均已脱离、且没有中间搭轴时使用 `["CW","Y0"]`。
 
 ```json
 [
-  {"startFrame":0,"nodes":["CW","R7","Y0","L7","Y0"]},
-  {"startFrame":8,"nodes":["CW","Y0","L7","Y0"]},
-  {"startFrame":14,"nodes":["CW","R7","Y0","L7","Y0"]}
+  {"startFrame":0,"nodes":["CW","R7","Y0",{"type":"support","joint":"L7","along":0.3,"side":"up","evidence":"0–7 帧双股在左食指上缘折返"},"Y0"]},
+  {"startFrame":8,"nodes":["CW","Y0",{"type":"support","joint":"L7","along":0.3,"side":"up","evidence":"8–13 帧左食指仍托住双股"},"Y0"]},
+  {"startFrame":14,"nodes":["CW","R7","Y0",{"type":"support","joint":"L7","along":0.3,"side":"up","evidence":"14 帧右手接回时左食指未脱绳"},"Y0"]}
 ]
 ```
 

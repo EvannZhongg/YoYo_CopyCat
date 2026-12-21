@@ -1,4 +1,4 @@
-"""检查 yoyo/2 回放几何，无需原片或标定。帧间采样仅支持 1A 和 5A，需要 Node。"""
+"""检查 yoyo/3 回放几何，无需原片或标定。帧间采样仅支持 1A 和 5A，需要 Node。"""
 import argparse
 import json
 from pathlib import Path
@@ -34,3 +34,7 @@ if __name__ == "__main__":
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(f"{clip.division} {len(clip.frames)} 帧，已写入几何检查结果 {args.report}")
+    print(f"绳指穿透涉及 {len(result['penetrationReview'])} 个源帧")
+    if args.substeps:
+        print(f"插值绳路 {len(result['subframes']['penetrations'])} 条穿透记录，"
+              f"含球槽的绘制路径 {len(result['ballSurface']['penetrations'])} 条（含源帧）")

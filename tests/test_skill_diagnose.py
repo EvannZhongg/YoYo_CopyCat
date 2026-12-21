@@ -15,7 +15,7 @@ class GeometryCheck(unittest.TestCase):
     def setUpClass(cls):
         demo = demonstration()
         cls.frames = demo.model_dump()["frames"][:3]
-        cls.data = dict(version="yoyo/2", name="短片", division="1A", source="estimate",
+        cls.data = dict(version="yoyo/3", name="短片", division="1A", source="estimate",
                         fps=60, duration=.05, steps=[demo.steps[0].model_dump()])
 
     def setUp(self):

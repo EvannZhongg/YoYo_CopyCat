@@ -6,7 +6,7 @@ import numpy as np
 from copycat.analysis.analyze import counterweight_track
 from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.checks.straight import check_straight
-from copycat.motion import Motion, MotionFile, motion_json, one_contact_change
+from copycat.motion import Motion, MotionFile, motion_json, one_contact_change, reference
 from copycat.physics.cord import constrain, fit_trace
 from copycat.physics.dynamics import guide_rim
 from copycat.physics.length import path_length, validate_options
@@ -14,7 +14,7 @@ from copycat.physics.length import path_length, validate_options
 
 def exposure(i, x=.4):
     right = [[2., 2., 2.]]*21
-    right[10] = [0., 0., 0.]
+    right[9:13] = [[0.,y,0.] for y in (-.045,0.,.029,.05)]
     return dict(t=round(i/30,6), body=[[2., 2., 2.]]*17, L=[[2., 2., 2.]]*21, R=right,
                 balls=[[x,0.,0.]], strings=[["R10","Y0"]], confidence=[1.], axes=[[0.,0.,1.]])
 
@@ -47,13 +47,14 @@ class Adaptive(unittest.TestCase):
                     guides={"bend":[[0,150,260]]})
         frames = [exposure(i) for i in range(2)]
         for f in frames:
-            f["L"][7] = [.2,0.,0.]
+            f["L"][5:9] = [[.2,0.,z] for z in (-.067,-.026,0.,.019)]
             f["strings"] = [["R10","L7",[.3,-.12,0.],"Y0"]]
         constrain(frames,"1A",spec)
         for f in frames:
             route = f["strings"][0]
-            split = route.index("L7")
-            self.assertAlmostEqual(path_length(f,route[:split+1]),.2,places=6)
+            split = list(map(reference,route)).index("L7")
+            self.assertAlmostEqual(path_length(f,route[:split+1]),.2,delta=.012)
+            self.assertGreater(np.linalg.norm(np.asarray(route[split]["point"])-f["L"][7]),.010)
             self.assertGreater(path_length(f,route[split:]),.21)
         for change in [dict(end=2),dict(span=1),dict(evidence=" ")]:
             with self.assertRaises(ValueError):
@@ -68,7 +69,7 @@ class Adaptive(unittest.TestCase):
     def test_round_trip_and_phase_checks_are_on_material_not_image(self):
         frames = [exposure(i,x) for i,x in enumerate((.4,.5,.45))]
         constrain(frames,"1A",cord_lengths=[.7])
-        clip = Motion(version="yoyo/2", name="test", division="1A", fps=30, duration=.1,
+        clip = Motion(version="yoyo/3", name="test", division="1A", fps=30, duration=.1,
                       source="estimate", steps=[dict(t=0,title="test",note="test")], frames=frames)
         self.assertEqual(MotionFile.model_validate_json(motion_json(clip)).expanded,clip)
         for f in clip.frames:
@@ -89,7 +90,7 @@ class Adaptive(unittest.TestCase):
     def test_auto_and_manual_length_are_independent_for_each_cord(self):
         frames = [exposure(i) for i in range(3)]
         for f in frames:
-            f["L"][10] = [1.,0.,0.]
+            f["L"][9:13] = [[1.,0.,z] for z in (-.045,0.,.029,.05)]
             f["strings"].append(["L10","Y1"])
             f["axes"] *= 2
             f["balls"].append([1.,-.3,0.])
@@ -127,12 +128,12 @@ class Adaptive(unittest.TestCase):
         frames = [exposure(i,.4+i*.005) for i in range(8)]
         for i,f in enumerate(frames):
             f.update(weight=[i*.005,0.,0.],weightConfidence=.9)
-            f["R"][9] = [.1,.05,0.]
-            f["L"][7] = [.3,.08,0.]
+            f["R"][9:13] = [[.1,.05,z] for z in (0.,.045,.074,.095)]
+            f["L"][5:9] = [[.3,.08,z] for z in (-.067,-.026,0.,.019)]
             f["strings"] = [["CW","R9","L7","Y0"] if i<4 else ["CW","Y0"]]
         constrain(frames,"5A",cord_lengths=[.65])
         paths = [f["strings"][0] for f in frames]
-        refs = [[k for k in path if isinstance(k,str)] for path in paths]
+        refs = [[reference(k) for k in path if reference(k)] for path in paths]
         self.assertEqual(refs[0],["CW","R9","L7","Y0"])
         self.assertEqual(refs[-1],["CW","Y0"])
         self.assertTrue(all(one_contact_change(a,b) for a,b in zip(refs,refs[1:])))

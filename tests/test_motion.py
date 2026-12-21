@@ -7,6 +7,7 @@ from copycat.demo import demonstration
 from copycat.motion import Motion, ROOT, CATALOG, weights
 from copycat.analysis.analyze import analyze, lift, chapters, tracks
 from copycat.physics.collision import clearance
+from copycat.physics.surface import solve_surfaces
 
 class Protocol(unittest.TestCase):
     @classmethod
@@ -55,6 +56,11 @@ class Protocol(unittest.TestCase):
                 elif division=="5A":
                     f["weight"] = [0,0,.35]
                     f["strings"] = [["CW","R9","Y0"]]
+            if division in ("4A","5A"):
+                for f in obj["frames"]:
+                    f.pop("phase")
+                    f.pop("wound")
+                solve_surfaces(obj["frames"],0)
             Motion.model_validate(obj)
             obj["frames"][0]["strings"][0][-1] = "Y0" if division=="4A" else "R4"
             with self.assertRaises(ValidationError):
@@ -132,6 +138,6 @@ class Protocol(unittest.TestCase):
         tracks=[(np.array([[x,80],[x,75]]),[.8,.9]) for x in (15,-28)]
         for d in CATALOG["divisions"]:
             poses = lift(p,np.ones((2,133)),tracks,[100,100],[0,.04],d,"R",[{},{}])
-            Motion(version="yoyo/2",division=d,name="test",fps=25,duration=.08,
+            Motion(version="yoyo/3",division=d,name="test",fps=25,duration=.08,
                    frames=poses,steps=chapters(poses,25),source="estimate")
 

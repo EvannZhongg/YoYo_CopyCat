@@ -57,7 +57,7 @@ function makeHand(root,i) {
   const digits=[]
   for(let j=1;j<21;j++){
     const base=j%4===1, tip=j%4===0
-    const radius=(j<5?.011:j>16?.008:.0095)*(tip?.90:1)
+    const radius=manifest.geometry.fingerRadiiMm[Math.floor((j-1)/4)]/1000*(tip?.90:1)
     const metal=tip||base?porcelain:rim
     const knuckle=oval(root,metal,[radius,radius,radius])
     const ref=(i?'R':'L')+j

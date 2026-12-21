@@ -1,0 +1,84 @@
+"""Contact geometry independent of the tracking and arm fitters."""
+import unittest
+
+import numpy as np
+
+from copycat.physics.cord import anchor, arc
+from copycat.physics.fingers import DISPLAY, finger_report
+from copycat.physics.surface import project
+
+
+def frame(route, ball_x=.25):
+    # The index runs along Y at the origin. Only the tied middle finger
+    # and this index intersect the plane containing the measured string.
+    left = [[1., 1., 1.]] * 21
+    right = [[-1., 1., 1.]] * 21
+    left[5:9] = [[0., y, 0.] for y in (-.067, -.026, 0., .019)]
+    right[9:13] = [[-.2, y, 0.] for y in (-.045, 0., .029, .05)]
+    return dict(L=left, R=right, balls=[[ball_x, 0., 0.]], strings=[route])
+
+
+class Surface(unittest.TestCase):
+    def solve(self, f, **options):
+        route, _ = project(f, 0, **options)
+        report = finger_report(dict(f, strings=[route]))
+        self.assertEqual(report["penetrations"], [])
+        self.assertEqual((route[0], route[-1]), ("R10", "Y0"))
+        return route, np.array([anchor(f, k) for k in route])
+
+    def test_requested_hemisphere_and_station_on_a_straight_span(self):
+        f = frame(["R10", "L7", "Y0"])
+        for side, sign in (("front", 1), ("back", -1)):
+            for along in (0., .4, 1.):
+                with self.subTest(side=side, along=along):
+                    mark = dict(joint="L7", side=side, along=along)
+                    route, points = self.solve(f, marks=[mark])
+                    support, = [k for k in route if isinstance(k, dict)]
+                    self.assertEqual(support, dict(mark, point=support["point"]))
+                    x, y, z = support["point"]
+                    self.assertAlmostEqual(x, 0.)
+                    self.assertAlmostEqual(y, .019 * along)
+                    self.assertGreaterEqual(sign * z, DISPLAY[1])
+                    self.assertLessEqual(sign * z, DISPLAY[1] + .00035)
+                    self.assertGreater(arc(points)[-1], .45)
+
+    def test_return_takes_opposite_tangents_and_pays_for_the_arc(self):
+        f = frame(["R10", "Y0", "L7", "Y0"], ball_x=-.1)
+        route, points = self.solve(f, budget=.334)
+        self.assertEqual([k for k in route if isinstance(k, str)], ["R10", "Y0", "Y0"])
+        ring = points[2:-1]
+        self.assertLess(ring[0, 2] * ring[-1, 2], 0.)
+        for p in ring[[0, -1]]:
+            self.assertAlmostEqual(p @ (points[-1] - p), 0., delta=1e-9)
+        # Two tangents from a point d away and the longer of the two
+        # circular arcs between them. Chords slightly shorten the polygon.
+        r, d = np.linalg.norm(ring[0]), .1
+        ideal = .1 + 2 * np.sqrt(d*d - r*r) + r * (np.pi + 2 * np.arcsin(r/d))
+        length = arc(points)[-1]
+        self.assertAlmostEqual(length, ideal, delta=.0002)
+        self.assertLessEqual(length, .334)
+        # A centre-to-centre budget would fit the old fold exactly.
+        with self.assertRaisesRegex(ValueError, "预算"):
+            project(f, 0, budget=.3)
+
+    def test_fixed_budget_adjusts_free_bend_without_shortening_the_wrap(self):
+        f = frame(["R10", [-.15, .025, 0.], "Y0", "L7", "Y0"], ball_x=-.1)
+        _, unrestrained = self.solve(f)
+        _, fitted = self.solve(f, budget=.34, adaptive=False)
+        self.assertGreater(arc(unrestrained)[-1], .34)
+        self.assertAlmostEqual(arc(fitted)[-1], .34, delta=1e-7)
+        np.testing.assert_allclose(fitted[2:], unrestrained[2:], atol=1e-8)
+
+    def test_unmarked_crossing_gets_a_detour_without_a_pickup(self):
+        f = frame(["R10", "Y0"])
+        self.assertEqual(finger_report(f)["nearMm"], {"LIndex": 0.})
+        route, points = self.solve(f, budget=.451)
+        self.assertGreater(len(route), 2)
+        self.assertTrue(all(isinstance(k, list) for k in route[1:-1]))
+        self.assertGreater(arc(points)[-1], .45)
+        self.assertLessEqual(arc(points)[-1], .451)
+
+    def test_parallel_side_is_ambiguous(self):
+        f = frame(["R10", "L7", "Y0"])
+        with self.assertRaisesRegex(ValueError, "平行"):
+            project(f, 0, marks=[dict(joint="L7", side="up", along=.5)])

@@ -23,11 +23,13 @@ test('mirror follows a hand close-up and reflects the CW without editing the sou
 })
 
 test('mirrored contact names follow the reflected hand, pins and cord order stay fixed',()=>{
-  const paths=[['R10','L7','Y0'],['L10','Y1']]
+  const support={joint:'L7',side:'front',along:.3,point:[0,0,.0101]}
+  const paths=[['R10',support,'Y0'],['L10','Y1']]
   const original=fingerContacts(paths)
   const mirrored=fingerContacts(paths,true)
   assert.equal(mirrored.text,'左中指系绳 · 右食指托绳 / 右中指系绳')
+  assert.deepEqual([...original.pins],['R10','L10'])
   assert.deepEqual(mirrored.pins,original.pins)
-  assert.equal(fingerContacts([['CW','L9','Y0']],true).text,'右中指托绳')
+  assert.equal(fingerContacts([['CW',{...support,joint:'L9'},'Y0']],true).text,'右中指托绳')
   assert.deepEqual(fingerContacts(paths),original)
 })

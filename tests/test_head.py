@@ -7,7 +7,7 @@ from copycat.physics.armcord import head_gaps
 from copycat.physics.collision import ball_radius, head_depth, separate
 from copycat.checks.diagnostics import player_checks
 from copycat.checks.quality import rig_metrics
-from copycat.motion import ROOT, RIG, CORD_RADIUS
+from copycat.motion import ROOT, RIG, CORD_RADIUS, reference
 
 
 class HeadContact(unittest.TestCase):
@@ -57,7 +57,7 @@ class HeadContact(unittest.TestCase):
         for side in ("L","R"):
             self.assertLess(rig[side]["wristBendDeg"]["max"],90)
             self.assertLess(rig[side]["elbowStepMm"]["max"],100)
-        self.assertEqual([k for k in frames[135]["strings"][0] if isinstance(k,str)],
+        self.assertEqual([reference(k) for k in frames[135]["strings"][0] if reference(k)],
                          ["R10","L7","Y0"])
         # Both the axle strand and the span between the hands cross the
         # face in projection. Inspect the actual bearing-adjusted player.

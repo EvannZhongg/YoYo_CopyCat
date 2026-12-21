@@ -1,11 +1,16 @@
 import json
 import unittest
 from copy import deepcopy
+from unittest.mock import patch
 
 import numpy as np
 
 from copycat.physics.fingers import (NAMES, articulate, audit, contact_timeline, finger_report,
                      pinned_poses, finger_directions, swept_distance)
+from copycat.physics.surface import solve_surfaces
+from copycat.checks.quality import rope_metrics
+from copycat.checks.ballcheck import audit_ball
+from copycat.checks.diagnostics import player_checks
 
 
 def pose_free_digits(frames,annotations,guard):
@@ -37,6 +42,10 @@ def frame(t, path):
                 strings=[path])
 
 
+def front(along=0.):
+    return dict(joint="L7",along=along,side="front",point=[.2,.019*along,.0103])
+
+
 class FingerContact(unittest.TestCase):
     def test_zero_bend_and_fold_do_not_shorten_bones(self):
         for p in ([0.,.02,0.],[0.,.02,1e-15],[0.,-.04,0.]):
@@ -57,13 +66,20 @@ class FingerContact(unittest.TestCase):
         for f in frames:
             f["R"][11:13] = [[0.,.024,.016],[0.,.041,.028]]
             f["balls"][0] = [.3,.2,.3]
-        self.assertTrue(finger_report(frames[0])["otherStrandNear"])
+        initial, = finger_report(frames[0])["otherStrandNear"]
         before = deepcopy(frames)
         articulate(frames)
         for a,b in zip(before,frames,strict=True):
             self.assertEqual(a["R"][:11],b["R"][:11])
             self.assertEqual(a["strings"],b["strings"])
-            self.assertFalse(finger_report(b)["otherStrandNear"])
+            for hit in finger_report(b)["otherStrandNear"]:
+                self.assertGreater(hit["clearanceMm"],initial["clearanceMm"])
+        # The 12 mm limit on finger motion is binding. The final string
+        # projection takes up any penetration left by the pose fit.
+        solve_surfaces(frames,0)
+        for a,b in zip(before,frames,strict=True):
+            self.assertEqual(a["R"][:11],b["R"][:11])
+            self.assertFalse(finger_report(b)["penetrations"])
         self.assertFalse(audit(frames)["otherStrandReview"])
 
     def test_free_digit_keyframes_keep_the_wrist_and_rigid_links(self):
@@ -98,13 +114,14 @@ class FingerContact(unittest.TestCase):
         self.assertTrue(all(v["role"]=="support" for v in report["contacts"]))
 
     def test_order_multiplicity_and_event_boundaries(self):
-        frames = [frame(0,["R10","L7","Y0"]),
-                  frame(.1,["R10",[.05,0.,0.],"L7","Y0"]),
-                  frame(.2,["R10","L7",[.2,0.,.1],"L7","Y0"]),
-                  frame(.3,["R10","L7","Y0"])]
+        frames = [frame(0,["R10",front(),"Y0"]),
+                  frame(.1,["R10",[.05,0.,0.],front(),"Y0"]),
+                  frame(.2,["R10",front(),[.2,0.,.1],front(),"Y0"]),
+                  frame(.3,["R10",front(),"Y0"])]
         r = finger_report(frames[2])
         self.assertEqual([v["joint"] for v in r["contacts"]],["R10","L7","L7"])
-        self.assertEqual([v["arcMm"] for v in r["contacts"]],[0.,200.,400.])
+        first = np.hypot(200,10.3)
+        self.assertEqual([v["arcMm"] for v in r["contacts"]],[0.,round(first,3),round(first+179.4,3)])
         self.assertEqual(r["contacts"][0]["role"],"tie")
         self.assertFalse(r["otherStrandNear"])
         timeline = contact_timeline(frames)
@@ -117,6 +134,29 @@ class FingerContact(unittest.TestCase):
         self.assertEqual([(e["frame"],e["action"],e["count"]) for e in timeline["events"]],
                          [(2,"pickup",1),(3,"release",1)])
         json.dumps(timeline,allow_nan=False)
+
+    def test_sliding_across_a_joint_keeps_the_material_visit(self):
+        frames = [frame(0,["R10",front(),"Y0"]),frame(.1,["R10",front(.5),"Y0"]),
+                  frame(.2,["R10",dict(front(1.),joint="L8",along=0.),"Y0"])]
+        timeline = contact_timeline(frames)
+        self.assertEqual([e["action"] for e in timeline["events"]],["slide","slide"])
+        self.assertEqual(timeline["events"][-1]["fromJoint"],"L7")
+        self.assertEqual(timeline["events"][-1]["joint"],"L8")
+        self.assertEqual(rope_metrics(frames)["stableTriplets"],1)
+        c = finger_report(frames[1])["contacts"][1]
+        self.assertEqual((c["side"],c["along"],c["offsetMm"]),("front",.5,[0.,0.,10.3]))
+
+    def test_surface_points_do_not_exempt_the_chord_between_them(self):
+        # Both ends of the edge are outside, but it cuts through the digit.
+        f = frame(0,["R10",front(),[.2,0.,-.0103],"Y0"])
+        hit, = finger_report(f)["penetrations"]
+        self.assertEqual((hit["digit"],hit["segment"],hit["clearanceMm"]),("LIndex",1,-10.05))
+        # Check the whole display envelope, even between the old guard
+        # and the full finger radius. Exact tangency is allowed.
+        for z,expected in ((.009,-1.05),(.01005,0.)):
+            f = frame(0,["R10",[.1,0.,z],[.25,0.,z],"Y0"])
+            hits = finger_report(f)["penetrations"]
+            self.assertEqual([h["clearanceMm"] for h in hits],[expected] if expected else [])
 
     def test_tied_digit_still_checks_segment_interiors(self):
         f = frame(0,["R10",[.001,0.,0.],[.04,0.,0.],[.04,.02,0.],[-.04,.02,0.],
@@ -136,24 +176,52 @@ class FingerContact(unittest.TestCase):
         self.assertEqual((hit["cord"],hit["segment"],hit["distanceMm"]),(1,0,0.))
         self.assertEqual(r["attached"],["LMiddle","RMiddle"])
 
+    def test_rendered_paths_check_the_final_exposure_even_when_the_shell_clears(self):
+        frames = [dict(frame(t,["R10","Y0"]),axes=[[0,0,1]]) for t in (0.,.1)]
+        result = audit_ball(frames,2)
+        self.assertFalse(result["failedSeconds"])
+        last = result["penetrations"][-1]
+        self.assertEqual((last["between"],last["digit"]),([1,1],"LIndex"))
+        row, = player_checks(frames,[.1])
+        hit, = row["penetrations"]
+        self.assertEqual(hit["clearanceMm"],-10.05)
+        self.assertEqual(hit["clearanceMm"],last["clearanceMm"])
+
+    def test_hidden_catch_is_reported_as_unmeasurable(self):
+        frames = [dict(frame(t,["R10","Y0"]),axes=[[0,0,1]],balls=[[.003,0.,0.]]) for t in (0.,.1)]
+        result = audit_ball(frames,2)
+        self.assertEqual(result["missingSurfaceSeconds"],[0.,.05,.1])
+        self.assertIsNone(result["minShellClearanceMm"])
+        row, = player_checks(frames,[.05])
+        self.assertIsNone(row["bearingClearanceMm"])
+        self.assertIsNone(row["surfaceHeadClearanceMm"])
+        json.dumps(result,allow_nan=False)
+
     def test_player_remeshing_and_unnamed_return_to_pin(self):
-        a = frame(0,["R10",[.12,0.,0.],"L7","Y0"])
-        b = frame(.1,["R10",[.04,0.,0.],[.14,0.,0.],"L7","Y0"])
+        a = frame(0,["R10",[.12,0.,0.],front(),"Y0"])
+        b = frame(.1,["R10",[.04,0.,0.],[.14,0.,0.],front(),"Y0"])
         result = audit([a,b])
         self.assertFalse(result["otherStrandReview"])
         self.assertFalse(result["transitionReview"])
-        path = ["R10","L7",[.2,0.,.1],[.2,0.,0.],"Y0"]
-        result = audit([frame(0,path),frame(.1,path)])
-        hit, = result["otherStrandReview"]
+        path = ["R10",front(),[.2,0.,.1],[.2,0.,0.],"Y0"]
+        hit, = finger_report(frame(0,path))["otherStrandNear"]
         self.assertEqual((hit["digit"],hit["segment"],hit["distanceMm"]),("LIndex",2,0.))
         self.assertFalse(result["transitionReview"])
         json.dumps(result,allow_nan=False)
 
     def test_release_proximity_is_only_a_transition(self):
-        a = frame(0,["R10","L7","Y0"])
-        b = frame(.1,["R10",[.2,0.,.005],"Y0"])
-        result = audit([a,b])
+        a = frame(0,["R10",front(),"Y0"])
+        b = frame(.1,["R10",[.2,0.,-.03],"Y0"])
+        # Simulate a faulty interpolator. Its intermediate edge crosses
+        # the digit even though both source frames are clear.
+        xyz = np.array([[0.,0.,0.],[.2,0.,0.],[.3,0.,0.]])
+        with patch("copycat.physics.fingers.intervals",return_value=[(0,[xyz])]):
+            result = audit([a,b],steps=2)
+            retained = audit([a,frame(.1,["R10",front(),"Y0"])],steps=2)
+        self.assertEqual(retained["otherStrandReview"],retained["penetrations"])
+        self.assertFalse(retained["transitionReview"])
         self.assertFalse(result["otherStrandReview"])
         hit, = result["transitionReview"]
         self.assertEqual((hit["digit"],hit["between"]),("LIndex",[0,1]))
+        self.assertEqual(result["penetrations"],[hit])
         self.assertEqual(contact_timeline([a,b])["digits"]["LIndex"][-1]["contacts"],[])

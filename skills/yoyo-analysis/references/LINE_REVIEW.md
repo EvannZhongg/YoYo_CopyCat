@@ -33,8 +33,8 @@
 | `sourceFrames[].extra` | 真实遮挡圆外的回投到标注线的最大距离。`visible` 帧两个方向都在 `limit` 内才能通过。遮挡圆只豁免这个方向 |
 | `meanWorstEdgePx` | 每个有线帧先取 `edges` 最大值，再跨帧求平均。包含部分可见的线，不能用它代替 `checked` 和 `failed` |
 | `player[].passed` | 完整标注源帧可直接比较。两帧之间只有 `paired` 区间能比较，参考是逐点插值，采用两帧中较小的容差。其余为 `null`。纯几何检查没有此字段 |
-| `fingerTimeline` | `digits` 是十指各自的接触区间，`events` 是拾取和释放。`fingers.contacts` 保留每次经过的绳序、节点、关节和材料弧长 |
-| `fingerReview`、`otherStrandReview` | 源帧列表按帧计数。`subframes.fingerReview` 按区间列出未挂指，`otherStrandReview` 和 `transitionReview` 按区间和手指列出挂指与交接近距。挂点只豁免自身局部的入线和出线 |
+| `fingerTimeline` | `digits` 是十指各自的接触区间，`events` 是拾取、滑移和释放。`fingers.contacts` 保留每次经过的绳序、节点、关节和材料弧长，以及支点绕行侧与实际偏移 |
+| `penetrationReview` | 源帧穿透列表。仅本绳系绳端的局部出线豁免。按[手指与绳股](DIAGNOSTICS.md#手指与绳股)对照 `subframes.penetrations` 和 `ballSurface.penetrations` 复核搭脱、回股与球槽附近的线段 |
 | `armClearanceMm` | 源帧给出整条中心线到手臂包络的最小净距，已计绳半径。`subframes.minArmClearanceMm` 汇总帧间内点。`player[].armClearanceMm` 将左右上臂、前臂分列 |
 | `ballSurface` | 对实际绘制曲线检查整段球壳和轴承。`minShellClearanceMm` 为保守下界。出现 `failedSeconds` 时在附近加密采样，并查入槽方向。`worstDeltaAt` 定位绘制长度与协议长度差别最大的时刻 |
 | `axle` | 固定轴应为 `fixed=true`、`maxStepDegrees=0`、`mismatchedFrames=[]`。发生转向时，逐项核对 `plan.turns` 的起止与依据 |

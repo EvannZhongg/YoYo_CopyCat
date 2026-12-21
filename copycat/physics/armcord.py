@@ -84,7 +84,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
     if not corrections and gaps.min()>=padding:
         return
     target = arc(p)[-1] if budget is None else budget
-    free = np.array([not isinstance(k,str) and j not in locked for j,k in enumerate(path)])
+    free = np.array([not isinstance(k,(str,dict)) and j not in locked for j,k in enumerate(path)])
     if not free.any():
         if gaps.min()<0:
             raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过头部或手臂，请检查标定')
@@ -157,7 +157,7 @@ def swept_contacts(frames,active,steps=12):
     return worst
 
 
-def clear_body(frames,spec,locked,*,budgets=None):
+def clear_body(frames,spec,locked,*,budgets=None,intervals=None):
     from copycat.physics.length import path_length
 
     def apply(i, *args, **kwargs):
@@ -173,13 +173,14 @@ def clear_body(frames,spec,locked,*,budgets=None):
                 not np.isfinite(direction).all() or not 0<margin<.05):
             raise ValueError("无效的绕臂方向或间距")
         sides.update(dict.fromkeys(range(first,last+1),(direction,margin)))
-    for i,f in enumerate(frames):
-        direction,margin = sides.get(i,(None,.003))
-        apply(i,direction,margin)
+    if intervals is None:
+        for i,f in enumerate(frames):
+            direction,margin = sides.get(i,(None,.003))
+            apply(i,direction,margin)
 
     # Different knot counts and length compensation make a straight
     # interpolation of vertices unreliable. Re-sample the actual player.
-    active = list(range(len(frames)-1))
+    active = list(range(len(frames)-1)) if intervals is None else intervals
     # Deep wrap transfers may need several alternating pushes on opposite
     # sides of the same fold. Recheck only intervals changed by a push.
     max_passes = 20

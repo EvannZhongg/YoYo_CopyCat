@@ -1,28 +1,28 @@
 import manifest from '../models/manifest.json' with {type:'json'}
-import {avoidDigits} from './contact.js'
+import {avoidDigits,bones,supportPoint} from './contact.js'
 
 // String contacts change at keyframes. Between them, move the free strand
 // up to (or away from) the contact without replacing the whole polyline.
 export function position(frame, key) {
-  if (typeof key !== 'string') return key
+  if (typeof key !== 'string') return key.point??key
   if (key === 'CW') return frame.weight
   return (key[0] === 'Y' ? frame.balls : frame[key[0]])[Number(key.slice(1))]
 }
 
-// Highlight only explicit joint references. The closest digit to a rendered
-// strand can change during interpolation without any change of support.
+// Label all contacts in cord order. Only the tied end colors a knuckle.
 export function fingerContacts(strings, mirrored=false) {
   const digits=['拇指','食指','中指','无名指','小指']
   const pins=new Set()
   const lines=strings.map(path=>{
     const labels=[]
-    path.forEach((key,node)=>{
+    path.forEach((entry,node)=>{
+      const key=entry.joint??entry
       if(typeof key!=='string'||!(/^[LR]([1-9]|1[0-9]|20)$/).test(key))return
       // Pins stay in source space. Only the display name follows the model.
       const left=(key[0]==='L')!==mirrored
       const name=(left?'左':'右')+digits[Math.floor((Number(key.slice(1))-1)/4)]
       labels.push(name+(node===0?'系绳':'托绳'))
-      pins.add(key)
+      if(node===0&&(entry==='R10'||entry==='L10'))pins.add(entry)
     })
     return labels.join(' · ')
   })
@@ -62,7 +62,7 @@ function contactKeys(path) {
   path.forEach((p,i)=>{
     // Both material ends are already fixed, even if their coordinates
     // coincide. They cannot also act as a mobile interior junction.
-    if(typeof p==='string'||i===0||i===path.length-1)return
+    if(!Array.isArray(p)||i===0||i===path.length-1)return
     const key=p.join(',')
     if(!visits.has(key))visits.set(key,[])
     visits.get(key).push(i)
@@ -137,7 +137,7 @@ function sourceCord(frame,index) {
   const keys=contactKeys(route),points=route.map(k=>position(frame,k))
   let next=-1
   for(let i=keys.length-1;i>=0;i--){
-    if(typeof keys[i]!=='string')continue
+    if(Array.isArray(keys[i]))continue
     // Any intervening reference, including a repeated guide (#), breaks
     // the free span. A finger-supported return must keep its exact shape.
     if(next>i+1 && keys[i]==='Y'+index && keys[next]===keys[i]){
@@ -154,15 +154,30 @@ function sourceCord(frame,index) {
   return source
 }
 
+function contactId(node){
+  if(node.joint)return node.joint[0]+'@'+Math.floor((Number(node.joint.slice(1))-1)/4)
+  return typeof node==='string'?node:null
+}
+
 // Match common contacts in cord order, reserving both ends so that a new
 // intermediate Y0 can never steal the permanent axle attachment.
 function spans(a,b) {
   const m=a.length-1,n=b.length-1
+  // A strand may slide along the same finger, including over a knuckle.
+  const left=a.map(contactId),right=b.map(contactId)
+  const station=node=>Number(node.joint.slice(1))+node.along
   const score=Array.from({length:m+1},()=>new Float64Array(n+1))
   for(let i=m-1;i>0;i--)for(let j=n-1;j>0;j--){
-    const match=typeof a[i]==='string' && a[i]===b[j]
+    const match=left[i]!==null && left[i]===right[j]
+    // Two visits can share a digit. Prefer retaining the same station
+    // and annotated wrap side over the mesh index of its central knot.
+    let cost=Math.abs(i/m-j/n)
+    if(match && a[i].joint){
+      cost+=Math.abs(station(a[i])-station(b[j]))
+      if(a[i].side!==b[j].side)cost++
+    }
     score[i][j]=Math.max(score[i+1][j],score[i][j+1],
-      match ? 1+score[i+1][j+1]-Math.abs(i/m-j/n)/64 : 0)
+      match ? 1+score[i+1][j+1]-cost/(5*Math.max(m,n)) : 0)
   }
   const result=[[0,0]]
   for(let i=1,j=1;i<m && j<n;){
@@ -176,7 +191,7 @@ function spans(a,b) {
 
 // Sliding at supports shares the remaining length change due to the
 // motion of the hands and axle. Repeated junctions must move together.
-function conserveNetwork(path,pins,target,junctions) {
+function conserveNetwork(path,pins,target) {
   const len=arc(path)
   if(target-len.at(-1)<1e-7)return path
   const bend=path.map(()=>[0,0,0])
@@ -187,11 +202,6 @@ function conserveNetwork(path,pins,target,junctions) {
       const chord=mix(path[i],path[j],f)
       bend[h]=[path[h][0]-chord[0],path[h][1]-chord[1],0]
     }
-  }
-  for(const pair of junctions.values()){
-    if(pair.length!==2)continue
-    const [i,j]=pair
-    bend[i]=bend[j]=mix(bend[i],bend[j],.5)
   }
   if(lengthAt(path,bend,1)-len.at(-1)<1e-7){
     // With no observed bend use the small-sag approximation of a hanging
@@ -206,9 +216,6 @@ function conserveNetwork(path,pins,target,junctions) {
           bend.splice(i+h,0,[0,0,0])
         }
         for(let h=k;h<pins.length;h++)pins[h]+=11
-        for(const pair of junctions.values()){
-          for(let h=0;h<pair.length;h++)if(pair[h]>=j)pair[h]+=11
-        }
       }
       const n=j===i+1?12:j-i
       // A nearly vertical chord can fold back on itself. Separate the
@@ -355,7 +362,7 @@ export function sampleCord(from,to,index,x) {
   if(x>=1)return q.slice()
   const path=[mix(p[0],q[0],x)]
   const contacts=spans(keys,nextKeys)
-  const junctions=new Map()
+  const digits=bones(from,to,index,x)
   const pins=[0]
   const adaptive=from.unresolved?.[index]!=null && to.unresolved?.[index]!=null
   const constrained=adaptive || to.phase?.[index] || Math.abs(before-after)<.0001
@@ -376,19 +383,20 @@ export function sampleCord(from,to,index,x) {
     path.push(...span.slice(1))
     if(closing)pins.push(path.length-2)
     const key=keys[endA]
-    if(branch(key)){
-      if(!junctions.has(key))junctions.set(key,[])
-      junctions.get(key).push(path.length-1)
-    }else pins.push(path.length-1)
+    if(key.joint && nextKeys[endB].joint && contactId(key)===contactId(nextKeys[endB])){
+      path[path.length-1]=supportPoint(from,to,key,nextKeys[endB],x,digits)
+    }
+    // Repeated material visits are tracked junctions. Pin both visits
+    // before compensating for slack so bends do not pull the crossing.
+    pins.push(path.length-1)
   }
-  if(!constrained)return path
   // Linear support motion can shorten even a rotating taut chord. In
   // adaptive mode that deficit remains unresolved, including at zero
   // recorded reserve. Only a real contact can consume the spare length.
   const deployed=before+(after-before)*x
-  const curve=adaptive ? path : conserveNetwork(path,pins,deployed,junctions)
-  const limit=adaptive ? deployed+(1-x)*from.unresolved[index]+x*to.unresolved[index] : null
-  for(const pair of junctions.values())pins.push(...pair)
-  return avoidDigits(curve,pins,from,to,index,x,p,q,limit)
+  const curve=adaptive||!constrained ? path : conserveNetwork(path,pins,deployed)
+  const limit=adaptive ? deployed+(1-x)*from.unresolved[index]+x*to.unresolved[index]
+    : constrained ? deployed : Infinity
+  return avoidDigits(curve,pins,from,to,digits,x,limit,constrained&&!adaptive)
 }
 

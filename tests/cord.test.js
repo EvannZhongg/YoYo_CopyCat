@@ -2,13 +2,18 @@ import {expandMotion} from '../web/motion.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync,readFileSync} from 'node:fs'
+import manifest from '../models/manifest.json' with {type:'json'}
 import {sampleCord,fingerContacts} from '../web/cord.js'
 
-test('grip labels follow the material order and only name explicit finger joints',()=>{
-  const {pins,text}=fingerContacts([['R10','L0','L1','L7',[0,0,0],'Y0','L7','L12','L16','L20','Y0']])
+test('all grips are labeled in order but only a tied knuckle is highlighted',()=>{
+  const support=(joint,along=0)=>({joint,along,side:'auto',point:[0,0,.011]})
+  const {pins,text}=fingerContacts([['R10',support('L1'),support('L7',.3),[0,0,0],'Y0',
+    support('L7'),support('L12'),support('L16'),support('L20'),'Y0']])
   assert.equal(text,'右中指系绳 · 左拇指托绳 · 左食指托绳 · 左食指托绳 · 左中指托绳 · 左无名指托绳 · 左小指托绳')
-  assert.deepEqual([...pins],['R10','L1','L7','L12','L16','L20'])
-  assert.equal(fingerContacts([['CW','R9','Y0']]).text,'右中指托绳')
+  assert.deepEqual([...pins],['R10'])
+  const freehand=fingerContacts([['CW',support('R10',.5),'Y0']])
+  assert.equal(freehand.text,'右中指托绳')
+  assert.equal(freehand.pins.size,0)
   assert.equal(fingerContacts([['CW','Y0']]).text,'')
 })
 
@@ -29,6 +34,21 @@ test('a disappearing bend reaches the moving straight strand continuously',()=>{
   assert.ok(sampleCord(a,flat,0,.5).flat().every(Number.isFinite))
 })
 
+test('slack correction preserves both visits to a moving measured junction',()=>{
+  const pose=sign=>{
+    const junction=[.04*sign,.03,.4]
+    return {phase:['normal'],weight:[-.2,0,.4],balls:[[.23,0,.4]],strings:[[
+      'CW',junction,[.06,.13*sign,.4],[.1,.03,.4],junction,'Y0']]}
+  }
+  const a=pose(-1),b=pose(1)
+  for(const u of [.25,.5,.75,.875]){
+    const p=sampleCord(a,b,0,u),junction=[.04*(2*u-1),.03,.4]
+    assert.equal(p.filter(q=>distance(q,junction)<1e-10).length,2)
+    const target=(1-u)*length(sampleCord(a,b,0,0))+u*length(sampleCord(a,b,0,1))
+    assert.ok(Math.abs(length(p)-target)<1e-7)
+  }
+})
+
 const file=new URL('../motion.json',import.meta.url)
 test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',
   {skip:!existsSync(file)},()=>{
@@ -36,10 +56,13 @@ test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',
   const a=frames[91],b=frames[92]
   const p=sampleCord(a,b,0,(3.05-a.t)/(b.t-a.t))
   const xy=p.map(([x,y])=>[227+338*(x-p.at(-1)[0]),643-338*(y-p.at(-1)[1])])
-  assert.ok(distance(xy[3],[247,611])<3)
-  assert.ok(distance(xy[5],[242,633])<3)
-  assert.ok(distance(xy[4],[275,629])<4)
-  assert.ok(distance(xy[1],[223,574])<3)
+  // Exterior wraps add a variable number of knots between the junctions.
+  const repeated=p.flatMap((pt,j)=>p.slice(j+1).some(q=>distance(q,pt)<1e-8)?[j]:[])
+  const [axle,first,second]=repeated
+  assert.ok(distance(xy[first],[247,611])<3)
+  assert.ok(distance(xy[second],[242,633])<3)
+  assert.ok(xy.slice(first,second).some(pt=>distance(pt,[275,629])<4))
+  assert.ok(xy.slice(1,axle).some(pt=>distance(pt,[223,574])<3))
   assert.ok(Math.abs(length(p)-1.16)<1e-5)
   for(let i=89;i<100;i++){
     for(let h=1;h<8;h++){
@@ -56,11 +79,13 @@ test('4.36 s retains the branch, two long sides and the short closing edge',
   const a=frames[130],b=frames[131]
   const p=sampleCord(a,b,0,(4.36-a.t)/(b.t-a.t))
   const xy=p.map(([x,y])=>[318.8+338*(x-p.at(-1)[0]),665-338*(y-p.at(-1)[1])])
-  assert.deepEqual(p[1],p.at(-2))
-  assert.deepEqual(p[2],p.at(-1))
-  assert.ok(distance(xy[1],[294.4,638.2])<2)
-  assert.ok(distance(xy[1],xy[2])>34)
-  assert.ok(distance(xy[4],xy[6])>15)
+  const branch=p.findIndex(pt=>distance(pt,p.at(-2))<1e-8)
+  assert.ok(branch>0&&branch+1<p.length-2)
+  assert.deepEqual(p[branch+1],p.at(-1))
+  // Both source exposures specify a four-pixel line tolerance.
+  assert.ok(distance(xy[branch],[294.4,638.2])<4)
+  assert.ok(distance(xy[branch],xy[branch+1])>34)
+  assert.ok(Math.max(...xy.slice(branch+2,-3).map(p=>p[0]))-xy.at(-3)[0]>15)
   assert.ok(Math.abs(length(p)-1.16)<1e-5)
 })
 
@@ -73,7 +98,10 @@ test('no boundary jump in the corrected recording',{skip:!existsSync(file)},()=>
       assert.ok(Math.abs(length(curve)-1.16)<.00001,'length drift at '+i)
       const depths=[...sampleCord(a,b,0,0),...sampleCord(a,b,0,1)].map(p=>p[2])
       const low=Math.min(...depths),high=Math.max(...depths)
-      assert.ok(curve.every(p=>p[2]>=low-1e-7 && p[2]<=high+1e-7))
+      // A roll can sweep outside the depth range of the two exposed
+      // surfaces. The correction remains local to one inflated diameter.
+      const pad=(2*Math.max(...manifest.geometry.fingerRadiiMm)+manifest.cordDiameterMm)/1000
+      assert.ok(curve.every(p=>p[2]>=low-pad && p[2]<=high+pad))
       assert.equal(a.strings.length,1)
     }
     for(const t of [0,1]){
@@ -83,9 +111,14 @@ test('no boundary jump in the corrected recording',{skip:!existsSync(file)},()=>
       for(const p of pose)assert.ok(limit.some(q=>distance(p,q)<1e-6),'corner lost at '+i)
     }
   }
+  // Follow the material location of the new axle visit over the remesh.
+  const atContact=sampleCord(frames[45],frames[46],0,1)
+  const run=length(atContact.slice(frames[46].strings[0].indexOf('Y0')))
   const approach=x=>{
     const p=sampleCord(frames[45],frames[46],0,x)
-    return distance(p[frames[46].strings[0].indexOf('Y0')],p.at(-1))
+    const gap=j=>Math.abs(length(p.slice(j))-run)
+    const knot=p.reduce((i,_,j)=>gap(j)<gap(i)?j:i,0)
+    return distance(p[knot],p.at(-1))
   }
   assert.ok(approach(.3)>.05)
   assert.ok(approach(.9)<.015)
@@ -223,7 +256,7 @@ test('compact records restore wrists and tracks without inheriting confidence or
   const hand=Array.from({length:20},(_,i)=>[i+1,0,0])
   const body=Array.from({length:17},(_,i)=>[0,i,0])
   const base={L:hand,R:hand,body,strings:[['R10','Y0']]}
-  const file={version:'yoyo/2',fps:30,frames:[
+  const file={version:'yoyo/3',fps:30,frames:[
     {...base,axes:[[0,0,1]],wound:[0],confidence:[.8]},
     {...base,t:.035,phase:['return'],wound:[.01]},
     {...base}

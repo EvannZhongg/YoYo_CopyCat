@@ -1,15 +1,29 @@
-// Metres. Match dynamics.FINGER_CLEARANCE, including the cord radius.
+// Metres. Inflate the displayed phalanges by the cord radius.
 import manifest from '../models/manifest.json' with {type:'json'}
-const radius=manifest.geometry.fingerGuardMm/1000+manifest.cordDiameterMm/2000
+const radii=manifest.geometry.fingerRadiiMm.map(mm=>(mm+manifest.cordDiameterMm/2)/1000)
+const throat=manifest.profiles.butterfly.diameter*manifest.geometry.throatRatio/2000
+  +manifest.geometry.grooveMarginMm/1000
 const headGuard=manifest.rig.headRadius+manifest.cordDiameterMm/2000+.001
 const headCenter=body=>lerp(body[3],body[4],.5)
 const lerp=(a,b,t)=>a.map((v,i)=>v+t*(b[i]-v))
 const clamp=x=>Math.max(0,Math.min(1,x))
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])
+const sub=(a,b)=>a.map((v,i)=>v-b[i])
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+// Uniformly sample candidate detour directions on a Fibonacci sphere.
+const directions=Array.from({length:64},(_,i)=>{
+  const z=1-(2*i+1)/64,r=Math.sqrt(1-z*z),angle=i*Math.PI*(3-Math.sqrt(5))
+  return [r*Math.cos(angle),r*Math.sin(angle),z]
+})
+// Face normals and corners of a cube, used only if the local solve stalls.
+const exits=[[0,0,1],[0,0,-1],[0,1,0],[0,-1,0],[1,0,0],[-1,0,0]]
+for(const x of [1,-1])for(const y of [1,-1])for(const z of [1,-1]){
+  exits.push([x,y,z].map(v=>v/Math.sqrt(3)))
+}
 
 // Closest points on two finite segments, including nearly parallel edges.
 // u lies on the bone, t on the string. AABB reject before the narrow phase.
-function approach(a,b,c,d,pad){
+export function approach(a,b,c,d,pad){
   for(let k=0;k<3;k++){
     if(Math.min(a[k],b[k])-Math.max(c[k],d[k])>pad ||
        Math.min(c[k],d[k])-Math.max(a[k],b[k])>pad)return
@@ -19,7 +33,7 @@ function approach(a,b,c,d,pad){
   const m=a[0]-c[0],n=a[1]-c[1],o=a[2]-c[2]
   const aa=x*x+y*y+z*z,bb=x*i+y*j+z*k,cc=i*i+j*j+k*k
   const dd=x*m+y*n+z*o,ee=i*m+j*n+k*o,det=aa*cc-bb*bb
-  const s=det>1e-16?clamp((bb*ee-cc*dd)/det):0
+  const s=det>1e-14*aa*cc?clamp((bb*ee-cc*dd)/det):0
   const t=clamp((bb*s+ee)/Math.max(cc,1e-15))
   const u=clamp((bb*t-dd)/Math.max(aa,1e-15))
   const normal=[t*i-u*x-m,t*j-u*y-n,t*k-u*z-o]
@@ -33,22 +47,72 @@ function approach(a,b,c,d,pad){
   return {t,u,gap,normal:normal.map(v=>v/gap)}
 }
 
-function bones(from,to,index,x){
-  const attached=new Set()
-  for(const f of [from,to])for(const key of f.strings[index]){
-    if(typeof key==='string' && /^[LR]\d+$/.test(key)){
-      attached.add(key[0]+Math.floor((Number(key.slice(1))-1)/4))
+// Retain the arc's central contact on the moving bone. Cartesian interpolation
+// of two surface positions cuts a chord through the finger during a roll.
+export function supportPoint(from,to,a,b,x,digits){
+  const side=a.joint[0],j=Number(a.joint.slice(1)),k=Number(b.joint.slice(1))
+  const start=1+4*Math.floor((j-1)/4)
+  const at=(hand,i,u)=>u ? lerp(hand[i],hand[i+1],u) : hand[i]
+  const pos=j+a.along+x*(k+b.along-j-a.along)
+  const hand=[]
+  for(let i=start;i<start+4;i++)hand[i]=lerp(from[side][i],to[side][i],x)
+  const center=at(hand,Math.floor(pos),pos%1)
+  const u=sub(a.point,at(from[side],j,a.along)),v=sub(b.point,at(to[side],k,b.along))
+  const left=Math.hypot(...u),right=Math.hypot(...v)
+  const radius=(1-x)*left+x*right
+  const axis=sub(hand[Math.min(start+3,Math.floor(pos)+1)],hand[Math.max(start,Math.ceil(pos)-1)])
+  const angle=Math.atan2(Math.hypot(...cross(u,v)),u.reduce((s,w,i)=>s+w*v[i],0))
+  const turn=(n,m,t)=>n.map((w,i)=>Math.cos(t)*w+Math.sin(t)*m[i])
+  const unit=p=>{
+    const norm=Math.max(Math.hypot(...p),1e-12)
+    return p.map(v=>v/norm)
+  }
+  const tangent=n=>{
+    const t=cross(axis,n)
+    return unit(Math.hypot(...t)>1e-10 ? t : cross(n,Math.abs(n[1])<.9?[0,1,0]:[1,0,0]))
+  }
+  let normal=unit(u)
+  if(angle>1e-7){
+    // Resolve exact half rolls in a deterministic order when scrubbing.
+    const d=Math.PI-angle<1e-7 ? tangent(unit(from.t<=to.t?u:v)) : unit(cross(cross(u,v),u))
+    normal=turn(normal,d,x*angle)
+  }
+  const place=n=>center.map((c,i)=>c+radius*n[i])
+  const clear=p=>!digits.some(d=>approach(d.a,d.b,p,p,d.radius-1e-7))
+  const point=place(normal)
+  if(clear(point))return point
+  // A flexed joint or a neighbouring digit can occlude part of the ring.
+  // Prefer a slide around the ring before moving toward a rounded end.
+  const across=tangent(normal),along=cross(across,normal)
+  for(let i=1;i<=36;i++){
+    for(const roll of [0,4,1,3,5,7,2,6]){
+      const candidate=place(turn(normal,turn(across,along,roll*Math.PI/4),i*Math.PI/36))
+      if(clear(candidate))return candidate
     }
   }
+  return point
+}
+
+export function bones(from,to,index,x){
+  const root=from.strings[index][0]
+  // The preliminary hand-pose fitter samples the path before the surface
+  // solve. Only its internal, unresolved pins can still be joint strings.
+  const pending=from.strings[index].slice(1).filter(k=>typeof k==='string'
+    && /^[LR]\d+$/.test(k) && to.strings[index].includes(k,1))
   const result=[]
   for(const side of ['L','R']){
     if(from[side]?.length!==21||to[side]?.length!==21)continue
     for(let j=1;j<21;j+=4){
-      if(attached.has(side+((j-1)/4)))continue
+      const radius=radii[(j-1)/4],tie=j===9 && root===side+'10'
+      const centers=[]
+      for(const key of pending){
+        const h=Number(key.slice(1))
+        if(key[0]===side&&h>=j&&h<j+4)centers.push(lerp(from[side][h],to[side][h],x))
+      }
       let a=lerp(from[side][j],to[side][j],x)
       for(let i=j+1;i<j+4;i++){
         const b=lerp(from[side][i],to[side][i],x)
-        result.push([a,b])
+        result.push({a,b,radius,tie,centers})
         a=b
       }
     }
@@ -56,21 +120,29 @@ function bones(from,to,index,x){
   return result
 }
 
-function contacts(path,digits){
+function contacts(path,digits,pad=0){
   const hits=[]
-  for(let j=0;j+1<path.length;j++)for(const [a,b] of digits){
-    const hit=approach(a,b,path[j],path[j+1],radius+.00045)
-    if(hit)hits.push({...hit,j})
+  // Only the short, contiguous departure from the tied knuckle is inside
+  // a digit. Every later return and every supported span must stay outside.
+  let departure=0
+  while(departure<path.length-1&&distance(path[0],path[departure])<radii[2])departure++
+  for(let j=0;j+1<path.length;j++)for(const {a,b,radius,tie,centers} of digits){
+    if(tie && j<departure)continue
+    const hit=approach(a,b,path[j],path[j+1],radius+pad-1e-7)
+    if(!hit || centers.some(c=>distance(c,path[j])<radius||distance(c,path[j+1])<radius))continue
+    hits.push({...hit,j,depth:radius-hit.gap})
   }
-  return hits.sort((a,b)=>a.gap-b.gap)
+  return hits.sort((a,b)=>b.depth-a.depth)
 }
 
 // Reserve the ball's entry guides and the existing gap outside the tapered
 // arm capsules. Each endpoint may move by at most the whole edge's margin.
-function limits(path,pins,from,to,x,walls){
-  const cap=.012*clamp(Math.min(x,1-x)*10)
-  const balls=from.balls.map((p,i)=>lerp(p,to.balls[i],x))
-  const free=path.map(p=>Math.max(0,Math.min(cap,...balls.map(b=>distance(p,b)-.043))))
+function limits(path,pins,from,to,x,walls,reach){
+  const cap=reach*clamp(Math.min(x,1-x)*16)
+  const balls=(from.balls??[]).map((p,i)=>lerp(p,to.balls[i],x))
+  // Keep the bearing and throat fixed. Outside the throat the subsequent
+  // cup projection still has to accommodate the finger clearance.
+  const free=path.map(p=>Math.max(0,Math.min(cap,...balls.map(b=>distance(p,b)-throat))))
   for(const i of pins)free[i]=0
   if(from.body&&to.body){
     const head=lerp(headCenter(from.body),headCenter(to.body),x)
@@ -116,35 +188,49 @@ const length=path=>path.reduce((l,p,i)=>i?l+distance(p,path[i-1]):l,0)
 
 function matchLength(from,to,target,growing) {
   let lo=0,hi=1,step
-  for(let i=0;i<20;i++){
+  for(let i=0;i<30;i++){
     const t=(lo+hi)/2
     step=from.map((p,j)=>p===to[j]?p:lerp(p,to[j],t))
     const diff=length(step)-target
-    if(Math.abs(diff)<1e-7)break
+    if(Math.abs(diff)<1e-9)break
     if((diff>0)===growing)hi=t
     else lo=t
   }
   return step
 }
 
+export function fingerCapsules(pose,pad=0){
+  const obstacles=[]
+  for(const hand of [pose?.L,pose?.R]){
+    if(hand?.length!==21)continue
+    for(let j=1;j<21;j+=4){
+      for(let k=j;k<j+3;k++)obstacles.push([hand[k],hand[k+1],radii[(j-1)/4]+pad])
+    }
+  }
+  return obstacles
+}
+
 // The bearing replaces an axle-centre visit with an arc. Pay for that
 // difference from existing slack, leaving the hub, contacts and crossings
 // intact. Limit each endpoint by the clearance of BOTH incident edges.
-export function fitSurfaceLength(curve,source,pose,center) {
+export function fitSurfaceLength(curve,source,pose,center,axis,cap) {
   if(!pose?.body||!pose.L||!pose.R||curve.length<3)return curve
   const target=length(source),error=length(curve)-target
   if(Math.abs(error)<1e-6)return curve
   const limit=error>0?.022:.006
   const free=curve.map(()=>limit)
+  // The enclosing sphere would lock even a loose strand on the flat
+  // outside of a cup. A chord entirely above that cap can slide in the
+  // same half-space, provided both of its neighbours also allow it.
+  const height=p=>axis.reduce((s,v,k)=>s+v*(p[k]-center[k]),0)
+  const face=curve.map(p=>{
+    if(!axis||error<0)return 0
+    const z=height(p)
+    return Math.abs(z)>=cap-1e-9 ? Math.sign(z) : 0
+  })
   const anchors=new Set([0,curve.length-1])
   const head=headCenter(pose.body)
-  const obstacles=[[head,head,headGuard]]
-  for(const hand of [pose.L,pose.R]){
-    for(let j=1;j<21;j+=4){
-      const radius=j===1?.011:j===17?.008:.0095
-      for(let k=j;k<j+3;k++)obstacles.push([hand[k],hand[k+1],radius+.001])
-    }
-  }
+  const obstacles=[[head,head,headGuard],...fingerCapsules(pose,.00045)]
   for(let j=5;j<9;j++)obstacles.push([pose.body[j],pose.body[j+2],j<=6?.068:.061])
   const seen=new Map()
   for(let i=0;i<curve.length;i++){
@@ -163,7 +249,7 @@ export function fitSurfaceLength(curve,source,pose,center) {
       const h=approach(a,b,curve[i-1],curve[i],r+margin)
       if(h)margin=Math.max(0,h.gap-r)
     }
-    bound(center,center,.04)
+    if(!face[i]||face[i]!==face[i-1])bound(center,center,.04)
     for(const [a,b,r] of obstacles){
       if(!margin)break
       bound(a,b,r)
@@ -188,6 +274,10 @@ export function fitSurfaceLength(curve,source,pose,center) {
         const u=left/Math.max(1e-10,left+right)
         const chord=lerp(a,b,u)
         let q=lerp(p,chord,.8)
+        if(face[i]){
+          const inward=cap-face[i]*height(q)
+          if(inward>0)q=q.map((v,k)=>v+axis[k]*face[i]*inward)
+        }
         const shift=distance(q,curve[i])
         if(shift>free[i])q=lerp(curve[i],q,free[i]/shift)
         if(distance(a,q)+distance(q,b)<left+right)relaxed[i]=q
@@ -218,18 +308,103 @@ export function fitSurfaceLength(curve,source,pose,center) {
   return matchLength(curve,deeper,target,true)
 }
 
-// Resolve a unilateral contact without changing a source frame. All
-// constraints are reconstructed for this time, independent of play order.
-export function avoidDigits(path,pins,from,to,index,x,before,after,limit=null){
-  const digits=bones(from,to,index,x)
-  let hits=contacts(path,digits)
-  if(!hits.length)return path
-  // A straight adaptive span can consist of its two anchors alone.
-  // Give a sweeping finger one movable point at the closest approach.
-  if(limit!=null && limit>length(path)+1e-8){
+function sweepCorrections(p,free,active,first){
+  // Apply the full set of separating planes before projecting length.
+  // A deep, blocked hit at the tie must not starve other fingers.
+  const delta=new Map()
+  const correction=i=>{
+    if(!delta.has(i))delta.set(i,[0,0,0])
+    return delta.get(i)
+  }
+  for(const {j,t,normal,depth} of active){
+    const left=free[j]?1-t:0,right=free[j+1]?t:0
+    const w=left*left+right*right
+    if(w<1e-6)continue
+    const a=correction(j),b=correction(j+1)
+    if(depth>.001 && first){
+      // A swept finger may bisect many short segments. Move this whole
+      // neighbourhood to one side before refining its individual edges.
+      // Independent closest normals on either side would split the strand.
+      const edge=distance(p[j],p[j+1])
+      for(const step of [-1,1]){
+        const start=step===1?j+1:j
+        let d=edge*(step===1?1-t:t)
+        for(let i=start;free[i]&&d<.035;i+=step){
+          const q=correction(i)
+          if(!q.some(Boolean)){
+            const travel=(depth+.0002)*Math.exp(-((d/.02)**2))
+            for(let k=0;k<3;k++)q[k]=normal[k]*travel
+          }
+          d+=distance(p[i],p[i+step])
+        }
+      }
+      if(a.some(Boolean)||b.some(Boolean))continue
+    }
+    let residual=depth+.00005
+    for(let k=0;k<3;k++)residual-=normal[k]*(left*a[k]+right*b[k])
+    if(residual<=0)continue
+    for(let k=0;k<3;k++){
+      a[k]+=normal[k]*left*residual/w
+      b[k]+=normal[k]*right*residual/w
+    }
+  }
+  return delta
+}
+
+// Search for a clear chord or a short detour across a cluster of contacts.
+// Two neighbouring fingers can hide the exit from every single bend. In
+// that case connect a point visible from the left to one from the right.
+function detour(best,path,free,digits,l,r,mid,{j,t,normal,depth}){
+  const clear=(a,b)=>!digits.some(d=>approach(d.a,d.b,a,b,d.radius-1e-7))
+  if(!clear(best[l],best[l])||!clear(best[r],best[r]))return null
+  if(clear(best[l],best[r]))return [lerp(best[l],best[r],(mid-l)/(r-l))]
+  const nearest=lerp(best[j],best[j+1],t)
+  let apex=null,shortest=Infinity
+  const left=[],right=[]
+  for(const radius of [depth+.00025,.003,.006,.009,.012,.015,.018,.022]){
+    for(const n of [normal,...directions]){
+      const q=nearest.map((v,k)=>v+n[k]*radius)
+      const arc=distance(best[l],q)+distance(q,best[r])
+      if(arc>=shortest||distance(path[mid],q)>free[mid])continue
+      const L=clear(best[l],q),R=clear(q,best[r])
+      if(L&&R){
+        shortest=arc
+        apex=[q]
+      }else if(r-l>=3){
+        if(L)left.push([q,arc])
+        if(R)right.push([q,arc])
+      }
+    }
+    if(apex)break
+  }
+  if(apex||!left.length||!right.length)return apex
+  // A route through a single candidate is a lower bound on the length
+  // of every two-bend route through it. Prune longer pairs in both lists.
+  for(const list of [left,right])list.sort((a,b)=>a[1]-b[1])
+  for(const [a,la] of left){
+    if(la>=shortest)break
+    const x=distance(best[l],a)
+    for(const [b,lb] of right){
+      if(lb>=shortest)break
+      const arc=x+distance(a,b)+distance(b,best[r])
+      if(arc<shortest&&clear(a,b)){
+        shortest=arc
+        apex=[a,b]
+      }
+    }
+  }
+  return apex
+}
+
+function subdivide(path,pins,hits,digits){
+  // A straight span can consist of its two anchors alone. Give a sweeping
+  // finger one movable point even when the strand has a support at one end.
+  if(hits.length){
     const insert=new Map()
     for(const {j,t} of hits){
-      if(!insert.has(j) && pins.includes(j) && pins.includes(j+1) && t>0 && t<1){
+      const left=pins.includes(j),right=pins.includes(j+1)
+      const interior=t>.05&&t<.95&&distance(path[j],path[j+1])>.006
+      if(!insert.has(j) && (interior||(left&&right)||(left&&t<.2)||(right&&t>.8)) && t>0 && t<1){
         insert.set(j,lerp(path[j],path[j+1],t))
       }
     }
@@ -250,70 +425,185 @@ export function avoidDigits(path,pins,from,to,index,x,before,after,limit=null){
     pins=pins.map(i=>i?i+1:0)
     hits=contacts(path,digits)
   }
+  return {path,pins,hits}
+}
+
+function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach){
   const walls=path.map(()=>[])
-  const free=limits(path,pins,from,to,x,walls)
-  const depth=[...before,...after].map(p=>p[2])
-  const low=Math.min(...depth),high=Math.max(...depth)
-  const target=limit??length(path)
+  const free=limits(path,pins,from,to,x,walls,reach)
   const p=path.map(v=>v.slice())
   function move(i,d,amount){
     if(!free[i])return
     const q=p[i],a=path[i]
     for(let k=0;k<3;k++)q[k]+=amount*d[k]
-    q[2]=Math.max(low,Math.min(high,q[2]))
     for(const [normal,margin] of walls[i]){
       const h=normal.reduce((s,v,k)=>s+v*(a[k]-q[k]),0)-margin
       if(h>0)for(let k=0;k<3;k++)q[k]+=h*normal[k]
     }
-    q[2]=Math.max(low,Math.min(high,q[2]))
     const gap=distance(q,a)
     if(gap>free[i])for(let k=0;k<3;k++)q[k]=a[k]+(q[k]-a[k])*free[i]/gap
   }
   // Newton projection onto total arc length. Only movable guides can
   // relieve tension, not a hand, repeated junction or protected rim.
-  function restore(){
-    for(let it=0;it<24;it++){
-      const residual=target-length(p)
-      if(Math.abs(residual)<1e-8 || (limit!=null && residual>0))return true
+  function restore(blocked){
+    if(limit<length(p)-1e-8){
+      // A catch can have dozens of sub-millimetre guides. Relax coherent
+      // runs first; independent gradients can fold those tiny edges back.
+      const prior=p.map(v=>v.slice())
+      const s=[0]
+      for(let i=1;i<p.length;i++)s.push(s[i-1]+distance(p[i],p[i-1]))
+      for(let a=0,b=1;b<p.length;b++){
+        if(free[b]&&!blocked?.has(b))continue
+        for(let i=a+1;i<b;i++){
+          const chord=lerp(p[a],p[b],(s[i]-s[a])/Math.max(1e-12,s[b]-s[a]))
+          move(i,sub(chord,p[i]),1)
+        }
+        a=b
+      }
+      if(length(p)<=limit){
+        const fit=matchLength(prior,p,limit,false)
+        for(let i=1;i<p.length-1;i++)p[i]=fit[i]
+        return excess(p)<1e-7
+      }
+      if(blocked)return false
+    }
+    for(let it=0;it<32;it++){
+      const residual=limit-length(p)
+      if(Math.abs(residual)<1e-8 || (!exact && residual>0))return true
       const dir=p.slice(1).map((v,i)=>{
         const d=Math.max(1e-10,distance(v,p[i]))
         return v.map((a,k)=>(a-p[i][k])/d)
       })
       const grad=dir.slice(1).map((v,i)=>{
         const h=i+1,limited=distance(p[h],path[h])>=free[h]-1e-9
+        if(!free[h]||blocked?.has(h))return [0,0,0]
         return v.map((a,k)=>{
           const delta=dir[i][k]-a
-          if(k===2&&((p[h][2]<=low&&delta*residual<0)||
-                     (p[h][2]>=high&&delta*residual>0)))return 0
-          if(limited&&delta*residual*(p[h][k]-path[h][k])>0)return 0
-          return delta
+          return limited&&delta*residual*(p[h][k]-path[h][k])>0 ? 0 : delta
         })
       })
-      let w=0
-      for(let i=0;i<grad.length;i++)if(free[i+1])w+=Math.hypot(...grad[i])**2
+      let w=0,strongest=0
+      for(const v of grad){
+        const size=Math.hypot(...v)
+        w+=size**2
+        strongest=Math.max(strongest,size)
+      }
       if(w<1e-10)return false
-      for(let i=0;i<grad.length;i++)move(i+1,grad[i],residual/w)
+      const step=residual/Math.max(w,Math.abs(residual)*strongest/.003)
+      for(let i=0;i<grad.length;i++)move(i+1,grad[i],step)
     }
-    return false
+    return excess(p)<1e-7
   }
-  const score=rows=>rows.reduce((s,h)=>s+(radius+.00045-h.gap)**2,0)
+  return {free,p,move,restore}
+}
+
+// Resolve a unilateral contact without changing a source frame. All
+// constraints are reconstructed for this time, independent of play order.
+export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact){
+  const collisions=contacts(curve,digits)
+  const excess=p=>exact?Math.abs(length(p)-limit):Math.max(0,length(p)-limit)
+  if(!collisions.length && excess(curve)<1e-7)return curve
+  const solve=(c,h,reach)=>solveDigits(c,anchors,from,to,digits,x,limit,exact,excess,h,reach)
+  let best=solve(curve,collisions,.022)
+  let hits=contacts(best,digits)
+  if(!hits.length)return best
+  const consider=(seed,reach)=>{
+    const candidate=solve(seed,contacts(seed,digits),reach)
+    const active=contacts(candidate,digits)
+    if(score(active)>=score(hits)||excess(candidate)>1e-7)return
+    best=candidate
+    hits=active
+  }
+  // Neighbouring fingers may pinch the strand. Give a blocked span room
+  // to slide around a second digit, keeping all material visits in place.
+  consider(curve,.035)
+  if(!hits.length||!collisions.length)return best
+  // Opposing normals can trap a run inside a closing gap. Restart on
+  // each side of the gap while retaining the best length-feasible fit.
+  const {j,t,normal}=collisions[0],center=lerp(curve[j],curve[j+1],t)
+  const dot=n=>n[0]*normal[0]+n[1]*normal[1]+n[2]*normal[2]
+  for(const n of [...exits].sort((a,b)=>dot(b)-dot(a))){
+    const {p,move}=lengthConstraint(curve,anchors,from,to,x,limit,exact,excess,.022)
+    for(let i=1;i<p.length-1;i++){
+      const w=Math.exp(-((distance(p[i],center)/.043)**2))
+      move(i,n,.022*w)
+    }
+    consider(p,.022)
+    if(!hits.length)return best
+  }
+  return best
+}
+
+const score=rows=>rows.reduce((s,h)=>s+h.depth**2,0)
+
+function solveDigits(curve,anchors,from,to,digits,x,limit,exact,excess,collisions,reach){
+  const {path,pins,hits}=subdivide(curve,anchors,collisions,digits)
+  const {free,p,move,restore}=lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach)
   let active=hits,best=path,cost=score(active)
-  for(let it=0;it<24&&active.length;it++){
-    const {j,t,normal,gap}=active[0]
-    const left=free[j]?1-t:0,right=free[j+1]?t:0
-    const w=left*left+right*right
-    if(w<1e-6)break
-    const push=(radius+.00055-gap)/w
-    move(j,normal,push*left)
-    move(j+1,normal,push*right)
-    if(left)move(j-1,normal,push*left*.4)
-    if(right)move(j+2,normal,push*right*.4)
-    if(!restore())break
+  if(excess(path)>1e-7 && restore()){
+    best=p.map(v=>v.slice())
+    active=contacts(p,digits)
+    cost=score(active)
+  }
+  const blocked=new Set()
+  // Use over-relaxation only for persistent interference. If opposing
+  // normals make the solve oscillate, restart at the best feasible length.
+  for(let it=0;it<48&&active.length;it++){
+    if(it===24){
+      for(let i=0;i<p.length;i++)p[i]=best[i].slice()
+      active=contacts(best,digits)
+      blocked.clear()
+    }
+    const delta=sweepCorrections(p,free,active,it===0)
+    if(!delta.size)break
+    for(const [j,d] of delta){
+      move(j,d,it>=8?1.8:1)
+      blocked.add(j)
+    }
+    if(!restore(blocked)&&!restore())break
     active=contacts(p,digits)
     const error=score(active)
     if(error<cost){
       best=p.map(v=>v.slice())
       cost=error
+    }
+  }
+  // A row of very short wrap samples can get trapped between adjacent
+  // fingers. Try a local chord outside both capsules, preserving every pin
+  // and accepting the remesh only if it also fits the material constraint.
+  if(cost>1e-12){
+    for(const span of [1,2,3,4,6,8,10,12,16,22,32]){
+      const conflicts=contacts(best,digits)
+      if(!conflicts.length)break
+      for(const hit of conflicts.slice(0,3)){
+        const {j,t}=hit
+        let l=j,r=j+1
+        while(l>j-span&&free[l])l--
+        while(r<=j+span&&free[r])r++
+        if(r-l<2)continue
+        const mid=Math.max(l+1,Math.min(r-1,Math.round(j+t)))
+        const apex=detour(best,path,free,digits,l,r,mid,hit)
+        if(!apex)continue
+        const fixed=new Set()
+        for(const {j} of contacts(best,digits,.001)){
+          fixed.add(j)
+          fixed.add(j+1)
+        }
+        for(let i=0;i<p.length;i++)p[i]=best[i].slice()
+        const k=Math.min(mid,r-apex.length)
+        const n=k+apex.length-1
+        for(let i=l;i<=r;i++){
+          fixed.add(i)
+          const target=i<=k?lerp(best[l],apex[0],(i-l)/(k-l)):lerp(apex.at(-1),best[r],(i-n)/(r-n))
+          move(i,sub(target,p[i]),1)
+        }
+        if(!restore(fixed))continue
+        const error=score(contacts(p,digits))
+        if(error>=cost)continue
+        best=p.map(v=>v.slice())
+        cost=error
+        break
+      }
     }
   }
   return best

@@ -5,15 +5,17 @@ import numpy as np
 from copycat.checks.ballcheck import inspect_surface
 from copycat.physics.cord import anchor, arc, fit_return
 from copycat.analysis.calibration_spec import RopePlan
-from copycat.physics.fingers import closest_pairs
+from copycat.physics.fingers import DISPLAY, closest_pairs, sampled_penetrations
+from copycat.physics.surface import project
 from copycat.motion import CORD_RADIUS
 from copycat.playback import sample
 
 
 def exposure(t, ball, tip, tie):
     hand = [[0., 0., 0.] for _ in range(21)]
-    hand[8], hand[10] = tip, tie
-    return dict(t=t, R=hand, balls=[ball], axes=[[0., 0., 1.]],
+    hand[5:9] = [[tip[0],tip[1]+y,tip[2]] for y in (.086,.045,.019,0.)]
+    hand[9:13] = [[tie[0],tie[1]+y,tie[2]] for y in (.045,0.,-.029,-.05)]
+    return dict(t=t, R=hand, L=[[1.,1.,1.]]*21, balls=[ball], axes=[[0., 0., 1.]],
                 phase=["normal"], strings=[["R10", "Y0", "R8", "Y0"]])
 
 
@@ -34,6 +36,8 @@ class FingerReturn(unittest.TestCase):
             route = f["strings"][0]
             self.assertEqual([k for k in route if isinstance(k, str)], ["R10", "Y0", "R8", "Y0"])
             self.assertTrue(set(range(route.index("Y0"), len(route))) <= locked)
+            route, _ = project(f, 0, budget=budget, adaptive=False)
+            f["strings"][0] = route
             xyz = np.array([anchor(f, k) for k in route])
             self.assertAlmostEqual(arc(xyz)[-1], budget, delta=1e-6)
         a, b = self.frames
@@ -45,9 +49,10 @@ class FingerReturn(unittest.TestCase):
             path = np.array(result["surface"])
             dist = np.linalg.norm(path-blend("R8"), axis=1)
             j = dist.argmin()
-            self.assertLess(dist[j], 1e-7)
+            self.assertFalse(sampled_penetrations(a,b,u,path))
+            self.assertAlmostEqual(dist[j], DISPLAY[1], delta=.0004)
             near = np.flatnonzero(np.linalg.norm((path-blend("Y0"))[:, :2], axis=1) < .0051)
-            # Omit only the two segments incident to the common fingertip.
+            # Split at the turn on the finger pad.
             first = path[near[near < j][-1]:j]
             second = path[j+1:near[near > j][0]+1]
             p, q = closest_pairs(first[:-1], first[1:], second[:-1], second[1:])
