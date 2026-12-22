@@ -1,5 +1,7 @@
 """Shared clock and pose with independent tied material tracks."""
+from contextlib import nullcontext
 import json
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,10 +13,12 @@ from copycat.analysis.calibration_spec import PairedPlan
 from copycat.analysis.sampling import SamplingPlan
 from copycat.assets import digest
 from copycat.checks.diagnostics import cord_pair
-from copycat.physics.collision import ball_radius, check_depth_order, resolve_pair_depth
+from copycat.checks.review import compare, compare_reports
+from copycat.demo import demonstration
+from copycat.physics.collision import ball_radius, check_depth_order, resolve_depth
 from copycat.physics.cord import constrain, interlock
 from copycat.physics.length import path_length
-from copycat.motion import CORD_RADIUS
+from copycat.motion import CORD_RADIUS, ROOT, Motion, motion_json
 
 
 def marks():
@@ -105,6 +109,9 @@ class PairedCalibration(unittest.TestCase):
     def test_independent_phase_axis_and_cross_mount(self):
         src = marks()
         src["tracks"][1]["routes"].append(dict(startFrame=1,nodes=["L10","Y0","Y1"],evidence="转折"))
+        with self.assertRaisesRegex(ValueError, "第 1 帧.*crossMounts"):
+            PairedPlan(src)
+        src["crossMounts"] = [dict(start=1, end=2, evidence="短股从第一球回到第二球")]
         p = PairedPlan(src,cord_lengths=[.9,1.])
         self.assertEqual([t["cordLength"] for t in p["tracks"]], [.9,1.])
         self.assertEqual(p.ropes[0].routes[1],["R10","Y0"])
@@ -115,6 +122,51 @@ class PairedCalibration(unittest.TestCase):
         p.check_timeline(SamplingPlan(60.,6,2))
         with self.assertRaisesRegex(ValueError,"帧数"):
             p.check_timeline(SamplingPlan(30.,4,1))
+
+    def test_cross_mount_requires_continuity_between_exposures(self):
+        src = marks()
+        src["crossMounts"] = [dict(start=0, end=2, evidence="两球间的短股持续可见")]
+        first, second = src["tracks"]
+        first["routes"] = [dict(startFrame=0, nodes=["R10","Y1","Y0"], evidence="入球槽"),
+                           dict(startFrame=1, nodes=["R10","Y0"], evidence="第一股离轴")]
+        second["routes"].append(dict(startFrame=2, nodes=["L10","Y0","Y1"], evidence="第二股接入"))
+        with self.assertRaisesRegex(ValueError, "第 1 帧跨轴短股中断"):
+            PairedPlan(src)
+        second["routes"][1]["startFrame"] = 1
+        with self.assertRaisesRegex(ValueError, "第 1 帧跨轴换股"):
+            PairedPlan(src)
+        first["routes"][1]["startFrame"] = 2
+        plan = PairedPlan(src)
+        self.assertEqual([r["cords"] for r in plan.cross_mount_runs], [[0], [0,1], [1]])
+
+    def test_real_release_is_separate_from_interlock_or_local_guides(self):
+        src = marks()
+        first, second = src["tracks"]
+        first["routes"] = [dict(startFrame=i, nodes=["R10",middle,"Y0"], evidence="依次脱出再搭")
+                           for i,middle in enumerate(("Y1","turn","Y1"))]
+        first["guides"] = {"turn": [[1,10,20]]}
+        second["routes"][0]["nodes"].insert(1, "Y1")  # a return to its own bearing
+        src["crossMounts"] = [dict(start=i, end=i, evidence="抛开后再搭") for i in (0,2)]
+        plan = PairedPlan(src)
+        self.assertEqual(plan.cross_mount_runs[1], dict(startFrame=1, endFrame=1, cords=[]))
+        self.assertEqual(plan.interlock_gaps(), [])
+        for start, end in ((0,2),(1,2),(2,1),(2,3)):
+            src["crossMounts"][1].update(start=start,end=end)
+            with self.subTest(start=start,end=end), self.assertRaisesRegex(ValueError,"跨轴区间"):
+                PairedPlan(src)
+
+    def test_paired_side_swing_preserves_the_short_strand_and_pickup_side(self):
+        path = ROOT/"calibrations"/"76912a4b15a2b46db67b361afc5337bc84e06267e7c5b9b47dfeb2499d2ae08e"
+        plan = PairedPlan(json.loads((path/"paired.json").read_bytes()))
+        self.assertEqual(plan.cross_mount_runs, [
+            dict(startFrame=0,endFrame=186,cords=[]),
+            dict(startFrame=187,endFrame=226,cords=[0]),
+            dict(startFrame=227,endFrame=273,cords=[0,1]),
+            dict(startFrame=274,endFrame=290,cords=[1]),
+            dict(startFrame=291,endFrame=309,cords=[])])
+        for rope in plan.ropes:
+            self.assertFalse(rope.supports[298])
+            self.assertEqual([r[0]["side"] for r in rope.supports[299:302]], ["down"]*3)
 
     def test_observed_crossing_survives_independent_material_solves(self):
         src = marks()
@@ -186,6 +238,46 @@ class PairedCalibration(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 PairedPlan(src)
 
+    def test_review_separates_balls_and_duplicate_exposures(self):
+        image = np.zeros((100,200,3), np.uint8)
+        image[34:43,34:67] = image[58:67,34:67] = 255
+        image[34:67,134:143] = image[34:67,158:167] = 255
+        sample = SamplingPlan(30,3,1)
+        src = dict(marks(),pixelsPerMeter=800)
+        for k,track in enumerate(src["tracks"]):
+            track["ball"] = [[50+k*100,50,1]]*3
+            track["axle"]["axis"] = [0,1,0]
+        src["tracks"][1]["routes"][0]["nodes"].insert(1,"Y0")
+        src["crossMounts"] = [dict(start=0,end=2,evidence="对侧搭轴")]
+        demo = demonstration()
+        frame = dict(demo.frames[0].model_dump(),strings=[["R10","Y0"],["L10","Y0","Y1"]],
+                     balls=[[0,-.5,.45],[.35,-.6,.45]],axes=[[0,1,0],[1,0,0]],
+                     phase=["normal","normal"],wound=[0,0],unresolved=[.01,.36])
+        clip = Motion(version="yoyo/3",division="3A",name="双球",source="agent",fps=30,duration=.1,
+                      steps=[demo.steps[0]],frames=[dict(frame,t=sample.time(i)) for i in range(3)])
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            video, motion, report = (root/name for name in ("input.video","motion.json","review.json"))
+            video.write_bytes(b"paired")
+            src["sha256"] = digest(video)
+            (root/"paired.json").write_text(json.dumps(src),encoding="utf8")
+            motion.write_text(motion_json(clip),encoding="utf8")
+            with patch("copycat.checks.review.open_video",return_value=nullcontext((sample,[image]*3))):
+                compare(video,motion,report=report,calibration=root,substeps=2,at=[.01])
+            result = json.loads(report.read_bytes())
+        self.assertEqual(result["coverage"]["verificationStatus"],"unavailable")
+        self.assertEqual(result["supportAudit"]["mismatchedFrames"],[])
+        self.assertEqual([row["cord"] for row in result["player"]],[0,1])
+        first,second = result["axles"]
+        self.assertEqual([first["ball"],second["ball"]],[0,1])
+        self.assertEqual(first["mismatchedFrames"],[])
+        self.assertEqual(second["mismatchedFrames"],[0,1,2])
+        for row,angle in zip(result["axles"],[90,0]):
+            evidence, = row["cupProjection"]["samples"]
+            self.assertEqual((evidence["frame"],evidence["angleDeg"],evidence["errorDeg"]),(0,angle,0))
+        with self.assertRaisesRegex(ValueError,"分层"):
+            compare_reports(result,result)
+
     def test_binding(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -207,7 +299,7 @@ class PairedCalibration(unittest.TestCase):
                             evidence="两球错开，斜股掠过另一根绳")
                 p = PairedPlan(dict(marks(),depthOrder=[mark]))
                 frames = pass_frames((-.3,-.2,-.1))
-                resolve_pair_depth(frames,p)
+                resolve_depth(frames,p)
                 check_depth_order(frames,p)
                 for i,frame in enumerate(frames):
                     first,second = frame["balls"]
@@ -221,14 +313,14 @@ class PairedCalibration(unittest.TestCase):
         mark = dict(start=1,end=1,relativeTo="Y1",side="front",evidence="前股遮住后球")
         p = PairedPlan(dict(marks(),depthOrder=[mark]))
         frames = pass_frames((-.2,.2,.3))
-        resolve_pair_depth(frames,p)
+        resolve_depth(frames,p)
         for f in frames[:2]:
             near,far = f["balls"]
             self.assertGreater(near[2]-far[2],2*ball_radius(p["division"]))
         reverse = dict(mark,start=0,end=0,side="back")
         p = PairedPlan(dict(marks(),depthOrder=[mark,reverse]))
         with self.assertRaisesRegex(ValueError,"连续重叠"):
-            resolve_pair_depth(pass_frames((-.2,.2,.3)),p)
+            resolve_depth(pass_frames((-.2,.2,.3)),p)
         with self.assertRaisesRegex(ValueError,"标注重叠"):
             PairedPlan(dict(marks(),depthOrder=[mark,mark]))
         with self.assertRaisesRegex(ValueError,"越界"):
@@ -237,7 +329,7 @@ class PairedCalibration(unittest.TestCase):
     def test_swept_overlap_between_exposures_preserves_xy_and_near_ball(self):
         p = PairedPlan(marks())
         frames = pass_frames((-.2,.2,.3))
-        resolve_pair_depth(frames,p)
+        resolve_depth(frames,p)
         for i,x in enumerate((-.2,.2)):
             near,far = reversed(frames[i]["balls"])
             self.assertEqual([far[0],near[0]],[x,-x])

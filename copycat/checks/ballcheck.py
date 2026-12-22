@@ -92,7 +92,7 @@ def surface_samples(frames,division,steps,cord):
             yield start+i,start+j,t,result
 
 
-def audit_ball(frames,division,steps=8):
+def audit_ball(frames,division,steps=8,*,cross_mounts=()):
     """Check every cord against every ball at recorded and interpolated times."""
     profile = ball_profile(division)
     cords,balls = range(len(frames[0]["strings"])),range(len(frames[0]["balls"]))
@@ -100,6 +100,8 @@ def audit_ball(frames,division,steps=8):
     torso_min = neck_min = np.inf
     torso_hits,missing = set(),set()
     failed = {(cord,ball):[] for cord in cords for ball in balls}
+    mounted = [r["cords"] for r in cross_mounts for _ in range(r["startFrame"],r["endFrame"]+1)]
+    holds = {}
     deepest = {}
     differences = []
     for cord in cords:
@@ -130,6 +132,10 @@ def audit_ball(frames,division,steps=8):
                 minimum[cord,ball] = np.minimum(minimum[cord,ball],gaps)
                 if min(gaps) < -1e-9:
                     failed[cord,ball].append(round(t,6))
+                # At pickup/release only the marked exposure is constrained.
+                # A sustained visit should stay close even between exposures.
+                if mounted and cord!=ball and cord in mounted[i] and (u==0 or cord in mounted[j]):
+                    holds.setdefault((cord,ball),[]).append((gaps[1],t))
 
     def mm(m):
         return round(float(m)*1000,3) if np.isfinite(m) else None
@@ -137,6 +143,11 @@ def audit_ball(frames,division,steps=8):
     pairs = [dict(cord=c,ball=b,failedSeconds=hits,
                   minShellClearanceMm=mm(minimum[c,b,0]),minBearingClearanceMm=mm(minimum[c,b,1]))
              for (c,b),hits in failed.items()]
+    for pair in pairs:
+        visits = holds.get((pair["cord"],pair["ball"]))
+        if visits:
+            gap, at = max(visits, key=lambda row:row[0])
+            pair.update(crossMountSamples=len(visits), maxMountClearanceMm=mm(gap), worstMountAt=round(at,6))
     worst,when,cord = max(differences,key=lambda row:abs(row[0]))
     return dict(samples=len(differences),diameterMm=CORD_RADIUS*2000,pairs=pairs,
                 failedSeconds=sorted({t for hits in failed.values() for t in hits}),

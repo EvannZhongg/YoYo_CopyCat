@@ -48,9 +48,18 @@ node yoyo.mjs start
 
 上传和命令行分析会按原片摘要和组别自动匹配 `calibrations/<原片 SHA-256>/`，试算时可用 `--calibration` 指定独立目录。先从原片核对每颗球的[双杯与球轴](skills/yoyo-analysis/references/AXLE.md)。未标定的自动分析使用固定轴。
 
-**3A** 使用[双绳标定](docs/annotation-flow.md#3a-双绳标定)。目录中的 `paired.json` 共用一副骨架和时间轴，逐球记录轨迹与球轴，逐绳记录搭脱、收放和长度。用 `depthOrder` 指定右手球相对左手球的前后位置，明确相互穿套的区间用 `interlocks` 绑定两条绳的折返点，普通的画面交叉保持独立。用 `validate-calibration` 的 `interlockGaps` 复查两段相扣之间是否真的脱套。按[双球分析步骤](skills/yoyo-analysis/references/DUAL.md)抽帧、重算并用 `diagnose` 检查两根绳与两颗球。
+1A、3A、5A 共用[候选提取](skills/yoyo-analysis/references/CANDIDATES.md)。先运行 `node yoyo.mjs scratch`，替换下方目录、原片和组别。
 
-**1A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。[observe 带候选](skills/yoyo-analysis/references/CANDIDATES.md)时另写 `cups.json`，重算后可用 `review` 对照原片的双杯投影和绳线。
+```text
+node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 3A
+node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --candidates scratch/run-example/frames/candidates.json --frames 0:1
+```
+
+`candidates.json` 的 `tracks[k].samples` 按球号保存逐帧坐标与置信度。先核对球心，再按 `cups.json` 的球号与帧号检查双杯。标定重算后，`review` 的 `axles[k]` 分别报告计划偏差和原片投影误差。候选和报告请重新生成，动作协议仍为 `yoyo/3`。
+
+**3A** 使用[双绳标定](docs/annotation-flow.md#3a-双绳标定)。目录中的 `paired.json` 共用一副骨架和时间轴，逐球记录轨迹与球轴，逐绳记录搭脱、收放和长度。用 `depthOrder` 记录球心前后，用 `interlocks` 绑定两绳的共同折返点。搭上对侧球轴时，用 `crossMounts` 标明持续区间并在各绳路中写出球轴。普通投影交叉保持独立。用 `validate-calibration` 查看跨轴分段 `crossMountRuns` 和穿套间隔 `interlockGaps`。按[双球分析步骤](skills/yoyo-analysis/references/DUAL.md)重算并用 `review` 检查每球轴向、两绳支点和几何。双绳缺少逐线标注，线位验收状态为 `unavailable`。无原片时用 `diagnose`。
+
+**1A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。可在 `takeCandidates` 中选择已核对的球、握点和配重。`review` 还按逐线标注验收线位。
 
 下面用同一批观测试算一个名为 pickup 的假设。先用 `node yoyo.mjs scratch` 创建输出目录，替换示例路径、原片和假设名。只有一个假设时可以省略 `--hypothesis`，多个假设可用 selected 指定默认项。
 
@@ -63,7 +72,7 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 复杂接触可加[相对深度](skills/yoyo-analysis/references/DEPTH.md)，绳芯可按经过 id 指定[股归属、拟合权重和留出复核](skills/yoyo-analysis/references/EVIDENCE.md)。两版动作使用同一观测基准，各自用 `review --report` 生成报告，再将两份报告传给 [compare-reviews](skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告) 比较目标区间。
 
-当前仅接受 `yoyo/3`。求解、回放和几何检查按组别读取[模型清单](models/manifest.json)中的球型尺寸。绳头可系在中指，其余手指搭线沿指面绕行。标定记录支撑手指、沿指位置与绕行侧。求解器生成接触点和绕行弧，在持续折返时保持两股的绕行顺序。旧版动作需要用原片重新生成。详见[球、绳与手指的约束](docs/finger-contact.md)。
+当前仅接受 `yoyo/3`。求解、回放和几何检查按组别读取[模型清单](models/manifest.json)中的球型尺寸。绳头可系在中指，其余手指搭线沿指面绕行。标定记录支撑手指、沿指位置与绕行侧。自动搭指时，求解器参考上帧同股来向，随指骨转动延续绕行侧。用 `diagnose` 的 `supportTurns` 排查持续接触中的大角度转动。旧版动作需要用原片重新生成。详见[球、绳与手指的约束](docs/finger-contact.md)。
 
 每手存 20 个指节点，腕点从身体恢复。首帧给出球轴，后续只需写发生变化的球轴、收放状态和卷绕量。均匀采样可省略时间戳。标定使用具名的路线、步骤、深度和收放关键帧。
 

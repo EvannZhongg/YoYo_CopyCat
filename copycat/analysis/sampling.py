@@ -30,6 +30,14 @@ def resize_frame(image):
     return image
 
 
+def new_exposure(grey, previous):
+    """Screen recordings can repeat a decoded image across multiple samples."""
+    if previous is None:
+        return True
+    change = cv2.absdiff(grey, previous)
+    return cv2.mean(change)[0] > .2 or cv2.minMaxLoc(cv2.blur(change, (9, 9)))[1] > 48
+
+
 def sampled_frames(cap, plan):
     for index in range(plan.total):
         if not cap.grab():

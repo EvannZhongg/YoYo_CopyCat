@@ -1,4 +1,4 @@
-"""Same-camera review for a calibrated single-cord clip using the source and replay only."""
+"""Same-camera review for a calibrated clip using the source and replay only."""
 import hashlib
 import json
 import re
@@ -17,7 +17,7 @@ from copycat.motion import DIVISIONS, MotionFile
 from copycat.assets import digest
 from copycat.physics.axle import audit_axes
 from copycat.checks.diagnostics import diagnose, player_checks as geometry_checks
-from copycat.analysis.sampling import frame_range, open_video
+from copycat.analysis.sampling import frame_range, new_exposure, open_video
 
 
 def panel(image, title, color, lines, corner, zoom):
@@ -78,7 +78,7 @@ def line_coverage(rows):
                 fullyCheckedRatio=checked/len(rows), verificationStatus=status, **counts)
 
 
-def audit_supports(frames, plan):
+def audit_supports(frames, plan, cord):
     """Catch stale solves even if two contact routes have the same image projection."""
     mismatches = []
     for i, (frame, route, supports) in enumerate(zip(frames, plan.routes, plan.supports, strict=True)):
@@ -87,13 +87,13 @@ def audit_supports(frames, plan):
         for key in route[1:]:
             if key in FINGERS:
                 expected.append(next(marks))
-            elif key=="Y0":
+            elif key in ("Y0", "Y1"):
                 expected.append(key)
         actual = [node if isinstance(node,str) else {k:node[k] for k in ("joint","along","side")}
-                  for node in frame["strings"][0] if isinstance(node,(str,dict))]
+                  for node in frame["strings"][cord] if isinstance(node,(str,dict))]
         if actual != expected:
-            mismatches.append(dict(frame=i, expected=expected, actual=actual))
-    return dict(mismatchedFrames=[row["frame"] for row in mismatches], mismatches=mismatches)
+            mismatches.append(dict(frame=i, cord=cord, expected=expected, actual=actual))
+    return mismatches
 
 
 def observation_digest(spec, *, assignments=True):
@@ -150,6 +150,8 @@ def compare_reports(first, second, frames=None):
 
     try:
         for r in (first, second):
+            if "observationsSha256" not in r and "axles" in r:
+                raise ValueError("compare-reviews 需要分层标定的原片标线报告")
             if not all(re.fullmatch("[0-9a-f]{64}",r[k]) for k in
                        ("motionSha256","calibrationSha256","videoSha256","observationsSha256","projectionSha256")):
                 raise ValueError("报告摘要无效，请重新运行 review")
@@ -223,13 +225,12 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
     if not 2<=substeps<=128:
         raise ValueError("帧间等分数须在 2 到 128 之间")
     clip = MotionFile.model_validate_json(motion.read_bytes()).expanded
-    if not DIVISIONS[clip.division]["calibration"]:
-        raise ValueError("原片线位验收仅适用于单绳标定，双绳请使用 diagnose --substeps 和 --at")
-    side = clip.frames[0].strings[0][0][0]
+    if not DIVISIONS[clip.division]["calibrationMode"]:
+        raise ValueError("该组别不支持原片标定，请使用 diagnose")
     spec = lookup(video,clip.division,calibration,hypothesis=hypothesis)
-    if not spec or len(spec["ball"])!=len(clip.frames):
-        raise ValueError("须使用与标定同帧的 1A 或 5A 数据")
-    if "hand" in spec and side != spec["hand"]:
+    if not spec or len(spec.axes) != len(clip.frames):
+        raise ValueError("须使用与标定同帧的动作")
+    if "hand" in spec and clip.frames[0].strings[0][0][0] != spec["hand"]:
         raise ValueError("动作与标定的系绳端不一致，请按原片方向复核")
     fps = spec["fps"]
     if not np.allclose([f.t for f in clip.frames],np.arange(len(clip.frames))/fps,atol=1e-6):
@@ -242,12 +243,14 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
     if len(set(paths))!=len(paths):
         raise ValueError("对照视频、报告和输入文件必须使用不同路径")
     frames = [f.model_dump() for f in clip.frames]
-    checked = check_frames(frames,spec)
+    layered = "observations" in spec
+    checked = check_frames(frames,spec) if layered else []
     if at and not report:
         raise ValueError("--at 需要 --report 保存实际插值线位")
     checked_ids = {row["frame"] for row in checked if row["passed"] is not None}
     hints = []
-    pairs = []
+    pairs = [[] for _ in spec.tracks]
+    previous = None
     ppm = spec["pixelsPerMeter"]
     writer = None
     with open_video(video) as (plan, images):
@@ -258,27 +261,37 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
                 if min(x,y)<0 or min(w,h)<=0 or y+h>image.shape[0] or x+w>image.shape[1]:
                     raise ValueError("裁剪区域超出画面")
                 roi = image[y:y+h,x:x+w]
-                ball = np.asarray(spec["ball"][i][:2])
-                xy = projection(frames[i],ball,ppm)
+                centers = [track["ball"][i] for track in spec.tracks]
                 if report:
-                    pairs.append(cup_pair(image, spec["ball"][i], clip.division, ppm))
+                    grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+                    fresh = new_exposure(grey, previous)
+                    previous = grey
+                    for samples, center in zip(pairs, centers, strict=True):
+                        samples.append(cup_pair(image, center, clip.division, ppm) if fresh else None)
+                if output or layered:
+                    paths = [projection(frames[i], np.asarray(center[:2]), ppm, k)
+                             for k,center in enumerate(centers)]
+                if report and layered:
+                    ball = np.asarray(centers[0][:2])
                     masks = [[*ball,12]]
-                    for hand in ("L","R"):
-                        center = anchor(frames[i],hand+("10" if hand==side else "7"))
+                    for hand,index in spec.grip_indices.items():
+                        center = anchor(frames[i],hand+str(index))
                         pos = ball+(center[:2]-frame.balls[0][:2])*[ppm,-ppm]
                         masks.append([*pos,23])
                     if frame.weight is not None:
                         pos = ball+(np.asarray(frame.weight[:2])-frame.balls[0][:2])*[ppm,-ppm]
                         masks.append([*pos,10])
-                    weak = weak_span(cv2.cvtColor(image,cv2.COLOR_BGR2GRAY),xy,masks)
+                    weak = weak_span(grey,paths[0],masks)
                     hints.append(dict(frame=i,t=frame.t,weakRunPx=weak,checked=i in checked_ids,
                                       ballConfidence=frame.confidence[0] if frame.confidence else None))
                 if not output:
                     continue
-                marks = spec["observations"][i]
-                tiles = [panel(roi,f"Source   {i:03d}   {frame.t:05.2f} s",(255,255,255),[],(x,y),zoom),
-                         panel(roi,"Observed   /   "+marks["status"],(255,225,80),marks["lines"],(x,y),zoom)]
-                tiles.append(panel(roi,"3D replay   /   front projection",(70,150,255),[xy],(x,y),zoom))
+                tiles = [panel(roi,f"Source   {i:03d}   {frame.t:05.2f} s",(255,255,255),[],(x,y),zoom)]
+                if layered:
+                    marks = spec["observations"][i]
+                    tiles.append(panel(roi,"Observed   /   "+marks["status"],(255,225,80),marks["lines"],(x,y),zoom))
+                for k,path in enumerate(paths):
+                    tiles.append(panel(roi,f"3D replay   /   Y{k}",(70,150,255),[path],(x,y),zoom))
                 result = np.hstack(tiles)
                 if writer is None:
                     writer = imageio_ffmpeg.write_frames(str(output),result.shape[1::-1],fps=fps,
@@ -290,39 +303,45 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
             if writer:
                 writer.close()
     if report:
-        hints.sort(key=lambda row:-row["weakRunPx"])
-        failed = [r["frame"] for r in checked if r["passed"] is False]
-        errors = [max(r["edges"]) for r in checked if "edges" in r]
-        result = diagnose(clip, substeps, at, frames=frames, annotate=line_annotation(spec))
-        result.update(spec.provenance)
-        for row, names in zip(checked, spec.line_ids, strict=True):
-            row["lineIds"] = names
-            for hint in row.get("lineEvidence", []):
-                hint["lineId"] = names[hint["line"]]
-        result["motionSha256"] = digest(motion)
-        result["videoSha256"] = spec["sha256"]
-        result["observationsSha256"] = observation_digest(spec)
-        result["projectionSha256"] = observation_digest(spec, assignments=False)
-        for row, observation in zip(result["sourceFrames"], checked, strict=True):
-            row.update(observation)
-        result.update(checked=len(checked_ids), failed=failed, coverage=line_coverage(checked),
-                      straight=check_straight(frames,spec),
-                      supportAudit=audit_supports(frames,spec.rope),
-                      axle=audit_axes(frames, spec.axle, spec.axes), reviewQueue=hints,
-                      meanWorstEdgePx=round(float(np.mean(errors)),3) if errors else None)
-        cups = compare_cups(pairs, [frame.axes[0] for frame in clip.frames])
-        result["axle"]["cupProjection"] = cups
-        print(f'双杯投影候选 {cups["measured"]} 帧，需复核 {len(cups["reviewFrames"])} 帧')
-        report.write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf8")
-        print(f"已标线 {len(errors)} 帧，双向复核 {len(checked_ids)} / {len(frames)} 帧，超限 {failed}")
-        if result["supportAudit"]["mismatchedFrames"]:
+        result = diagnose(clip, substeps, at, frames=frames, annotate=line_annotation(spec) if layered else None)
+        result.update(spec.provenance, motionSha256=digest(motion), videoSha256=spec["sha256"], axles=[])
+        mismatches = []
+        for k,(plan, expected) in enumerate(zip(spec.axles, zip(*spec.axes), strict=True)):
+            actual = [f["axes"][k] for f in frames]
+            cups = compare_cups(pairs[k], actual)
+            result["axles"].append(dict(ball=k, cupProjection=cups, **audit_axes(actual, plan, expected)))
+            mismatches.extend(audit_supports(frames, spec.ropes[k], k))
+            print(f'Y{k} 双杯投影候选 {cups["measured"]} 帧，需复核 {len(cups["reviewFrames"])} 帧')
+        result["supportAudit"] = dict(mismatchedFrames=sorted({m["frame"] for m in mismatches}),
+                                      mismatches=mismatches)
+        if mismatches:
             print("支点与标定不符，请检查是否已重算", result["supportAudit"]["mismatchedFrames"])
-        straight = result["straight"]
-        if straight["matched"]:
-            print(f'直股匹配 {straight["matched"]} 处，最大偏弦 {straight["maxDeviationPx"]} px')
-        print("按弱对比连续长度优先复核", [r["frame"] for r in hints[:10]])
-        for row in result.get("player", []):
-            print(row["t"],"秒",row["between"],{True:"通过",False:"超限",None:"未判定"}[row["passed"]])
+        if layered:
+            hints.sort(key=lambda row:-row["weakRunPx"])
+            failed = [r["frame"] for r in checked if r["passed"] is False]
+            errors = [max(r["edges"]) for r in checked if "edges" in r]
+            for row, names, source in zip(checked, spec.line_ids, result["sourceFrames"], strict=True):
+                row["lineIds"] = names
+                for hint in row.get("lineEvidence", []):
+                    hint["lineId"] = names[hint["line"]]
+                source.update(row)
+            result.update(observationsSha256=observation_digest(spec),
+                          projectionSha256=observation_digest(spec, assignments=False),
+                          checked=len(checked_ids), failed=failed, coverage=line_coverage(checked),
+                          straight=check_straight(frames,spec), reviewQueue=hints,
+                          meanWorstEdgePx=round(float(np.mean(errors)),3) if errors else None)
+            print(f"已标线 {len(errors)} 帧，双向复核 {len(checked_ids)} / {len(frames)} 帧，超限 {failed}")
+            straight = result["straight"]
+            if straight["matched"]:
+                print(f'直股匹配 {straight["matched"]} 处，最大偏弦 {straight["maxDeviationPx"]} px')
+            print("按弱对比连续长度优先复核", [r["frame"] for r in hints[:10]])
+            for row in result.get("player", []):
+                print(row["t"],"秒",row["between"],{True:"通过",False:"超限",None:"未判定"}[row["passed"]])
+        else:
+            result["coverage"] = dict(verificationStatus="unavailable", reason="noLineObservations")
+            result["interlockGaps"] = spec.interlock_gaps()
+            print("双绳标定没有逐线观测，未做线位验收")
+        report.write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),encoding="utf8")
     if not output:
         return
     check = cv2.VideoCapture(str(output))

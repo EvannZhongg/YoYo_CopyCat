@@ -54,7 +54,7 @@ class DepthOrderTests(unittest.TestCase):
                         order(other,"back",start=1,minGapMm=10),root=root)
             for f in frames:
                 f[other][7,2] = .41
-            lo,hi = resolve_depth(frames,[set()]*3,spec)
+            (lo,hi), = resolve_depth(frames,spec)
             np.testing.assert_allclose(lo,[.155,.38235,.38235])
             np.testing.assert_allclose(hi,[1.1,.4,.4])
             check_depth_order(frames,spec)
@@ -65,15 +65,15 @@ class DepthOrderTests(unittest.TestCase):
     def test_intersection_with_capsules_other_grip_and_cord_reach(self):
         frames = poses()
         with self.assertRaisesRegex(ValueError,"第 0 帧.*depthOrder"):
-            resolve_depth(frames,[set()]*3,plan(order("L","front"),order("R","back")))
+            resolve_depth(frames,plan(order("L","front"),order("R","back")))
         for f in frames:
             f["L"][7,0] = .3
         with self.assertRaisesRegex(ValueError,"第 0 帧.*depthOrder"):
-            resolve_depth(frames,[{"L"}]*3,plan(order("L","front")))
+            resolve_depth(frames,plan(order("L","front"),behind=[[0,2,"L"]]))
         for gap in (20,50):
             spec = plan(order("R","front",minGapMm=gap),cordLength=.205)
             frames = poses()
-            bounds = resolve_depth(frames,[set()]*3,spec)
+            bounds, = resolve_depth(frames,spec)
             if gap == 50:
                 with self.assertRaisesRegex(ValueError,"第 0 帧球深度与绳长"):
                     fit_depth(frames,spec,bounds)
@@ -88,7 +88,7 @@ class DepthOrderTests(unittest.TestCase):
             for f,x in zip(frames,[-.12,.12,.13]):
                 f.update(weight=[-x,0.,.4],balls=[[x,0.,.4-sign*.01]])
             spec = plan(order("CW",side,end=0),root="CW")
-            resolve_depth(frames,[set()]*3,spec)
+            resolve_depth(frames,spec)
             check_depth_order(frames,spec)
             for f in frames[:2]:
                 self.assertGreater(sign*(f["balls"][0][2]-.4),.04)
@@ -101,7 +101,7 @@ class DepthOrderTests(unittest.TestCase):
             f["weight"] = [.3,0.,.4]
         spec = plan(order("CW","front",end=0),order("CW","back",start=1),root="CW")
         with self.assertRaisesRegex(ValueError,"扫掠冲突.*depthOrder"):
-            resolve_depth(frames,[set()]*3,spec)
+            resolve_depth(frames,spec)
 
     def test_weight_and_free_grip_orders_share_the_depth_window(self):
         frames = poses(.47)
@@ -109,11 +109,11 @@ class DepthOrderTests(unittest.TestCase):
             f["weight"] = [-.2,0.,.47]
             f["R"][7,2] = .56
         spec = plan(order("CW","front",minGapMm=80),order("R","back"),root="CW")
-        resolve_depth(frames,[set()]*3,spec)
+        resolve_depth(frames,spec)
         self.assertEqual(frames[0]["balls"][0][2],.55)
         self.assertEqual(frames[0]["weight"],[-.2,0.,.47])
         with self.assertRaisesRegex(ValueError,"第 0 帧.*depthOrder"):
-            resolve_depth(frames,[set()]*3,plan(order("CW","back"),root="CW"))
+            resolve_depth(frames,plan(order("CW","back"),root="CW"))
 
     def test_reconstruction_uses_order_and_empty_list_is_neutral(self):
         points = np.zeros((3,133,2))

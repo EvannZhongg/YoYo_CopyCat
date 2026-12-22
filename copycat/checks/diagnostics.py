@@ -1,15 +1,17 @@
 """Shared geometry for motion-only diagnostics and calibrated source review."""
 from bisect import bisect_left
+from itertools import zip_longest
 
 import numpy as np
 
 from copycat.physics.armcord import LIMBS, TORSO, body_gaps, neck_frame
 from copycat.physics.collision import ball_radius
-from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, RIG, ball_profile
+from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, RIG, ball_profile, contact_id, cross_mount_runs
 from copycat.checks.ballcheck import audit_ball, inspect_surface
-from copycat.physics.cord import anchor
+from copycat.physics.cord import anchor, arc
 from copycat.physics.length import path_length
 from copycat.physics.fingers import audit, contact_timeline, finger_report, sampled_penetrations, segment_pairs
+from copycat.physics.surface import section, transport_normal, unit
 from copycat.playback import sample
 from copycat.checks.quality import metrics
 
@@ -83,6 +85,81 @@ def source_frame(i, frame, radius):
                 cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
                 ballHeadClearanceMm=ball_head_mm(body,np.asarray(frame["balls"]),radius),
                 fingers=finger_report(frame))
+
+
+def support_pairs(first, second):
+    """Pair visits in material order. A changing multiplicity is ambiguous."""
+    def indices(path):
+        groups = {}
+        for node, entry in enumerate(path):
+            if isinstance(entry, dict):
+                groups.setdefault(contact_id(entry["joint"]), []).append(node)
+        return groups
+    left, right = indices(first), indices(second)
+    for digit in left | right:
+        a, b = left.get(digit, []), right.get(digit, [])
+        if a and b and len(a) != len(b):
+            continue
+        yield from zip_longest(a, b)
+
+
+def support_turns(frames):
+    """Flag changes over a quarter turn after removing the finger's swing."""
+    def normal(frame, visit):
+        joint = visit["joint"]
+        center, axis = section(frame[joint[0]], joint, visit["along"])
+        offset = visit["point"] - center
+        return unit(offset - axis * (axis @ offset)), axis
+    rows = []
+    for i, (a, b) in enumerate(zip(frames, frames[1:])):
+        for cord, (first, second) in enumerate(zip(a["strings"], b["strings"], strict=True)):
+            for j, k in support_pairs(first, second):
+                if j is None or k is None:
+                    continue
+                before, old_axis = normal(a, first[j])
+                after, axis = normal(b, second[k])
+                cosine = transport_normal(before, old_axis, axis) @ after
+                if cosine < -1e-10:
+                    rows.append(dict(between=[i, i+1], cord=cord, nodes=[j, k],
+                                     joints=[first[j]["joint"], second[k]["joint"]],
+                                     angleDeg=round(float(np.degrees(np.arccos(max(-1., cosine)))), 3)))
+    return rows
+
+
+def support_offsets(a, b, cord, u, drawn):
+    """Probe the rendered cord at an estimated arc fraction, never the closest unrelated leg.
+
+    At pickup/release only one source fraction exists. Changing slack and
+    bearing arcs can shift the sample, so the offset is not a contact test.
+    """
+    first, second = a["strings"][cord], b["strings"][cord]
+    pairs = list(support_pairs(first, second))
+    if not pairs or len(drawn) < 2:
+        return []
+    def fractions(frame, path):
+        s = arc(np.array([anchor(frame, node) for node in path]))
+        return s / max(s[-1], 1e-12)
+    left, right = fractions(a, first), fractions(b, second)
+    s = arc(drawn)
+    rows = []
+    for j, k in pairs:
+        visits = [path[n] for path, n in ((first, j), (second, k)) if n is not None]
+        side = visits[0]["joint"][0]
+        start, end = (int(v["joint"][1:]) + v["along"] for v in (visits[0], visits[-1]))
+        station = start + u * (end - start)
+        joint, along = side + str(int(station)), station % 1
+        hand = (1-u)*np.asarray(a[side]) + u*np.asarray(b[side])
+        center, _ = section(hand, joint, along)
+        if j is None:
+            state, fraction = "pickup", right[k]
+        elif k is None:
+            state, fraction = "release", left[j]
+        else:
+            state, fraction = "held", (1-u)*left[j] + u*right[k]
+        point = np.array([np.interp(fraction*s[-1], s, x) for x in drawn.T])
+        rows.append(dict(joint=joint, along=round(along, 6), state=state, nodes=[j, k],
+                         arcFraction=round(float(fraction), 6), offsetMm=((point-center)*1000).round(3).tolist()))
+    return rows
 
 
 def cord_pair(first, second):
@@ -189,6 +266,7 @@ def player_checks(frames, times, *, division, annotate=None):
                     clearances.append(dict(ball=ball,shellClearanceMm=round(shell*1000,3),
                                            bearingClearanceMm=round(bearing*1000,3)))
             row = dict(t=t, between=[i, j], fraction=u, cord=cord, length=item["length"],
+                         supportOffsets=support_offsets(a,b,cord,u,drawn),
                          penetrations=sampled_penetrations(a,b,u,item["surface"],cord),
                          armClearanceMm=dict(zip(LIMBS, (gaps[:len(LIMBS)]*1000).round(3).tolist())),
                          cordTorsoClearanceMm=round(float(gaps[TORSO].min())*1000,3),
@@ -204,6 +282,8 @@ def player_checks(frames, times, *, division, annotate=None):
                          bearingClearanceMm=min((c["bearingClearanceMm"] for c in clearances),default=None))
             if len(items)==2:
                 row["cordPair"] = pair
+                row["mountAnglesDeg"] = [round(float(np.degrees(v)),3) if v is not None else None
+                                         for v in item["turns"]]
             if a.get("unresolved") is not None:
                 def exposed(f):
                     return path_length(f, f["strings"][cord]) + f["unresolved"][cord]
@@ -229,6 +309,7 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
     report = dict(metrics(clip, frames), division=clip.division, source=clip.source,
                   ballTracks=[ball_track(frames, i) for i in range(len(frames[0]["balls"]))],
                   fingerTimeline=contact_timeline(frames),
+                  supportTurns=support_turns(frames),
                   penetrationReview=[r["frame"] for r in rows if r["fingers"]["penetrations"]],
                   fingerReview=[r["frame"] for r in rows if r["fingers"]["nearMm"]],
                   otherStrandReview=[r["frame"] for r in rows if r["fingers"]["otherStrandNear"]],
@@ -239,12 +320,15 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
                   minBallHeadClearanceMm=min(r["ballHeadClearanceMm"] for r in rows), sourceFrames=rows)
     if spec["counterweight"]:
         report["weightTrack"] = weight_track(frames, radius)
+    if spec.get("pairedCords"):
+        report["crossMountRuns"] = cross_mount_runs(f["strings"] for f in frames)
     if spec["count"] == 2:
         balls = np.asarray([f["balls"] for f in frames])
         report["ballSweep"] = sweep(balls[:,0]-balls[:,1], 2*radius)
     if substeps is not None:
         report.update(substeps=substeps, subframes=audit(frames, clip.division, substeps),
-                      ballSurface=audit_ball(frames, clip.division, substeps))
+                      ballSurface=audit_ball(frames, clip.division, substeps,
+                                             cross_mounts=report.get("crossMountRuns", ())))
     if at:
         report["player"] = player
     return report

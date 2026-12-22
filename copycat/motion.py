@@ -82,6 +82,18 @@ def one_contact_change(a,b):
     return len(b)==len(a)+1 and any(b[:i]+b[i+1:]==a for i in range(len(b)))
 
 
+def cross_mount_runs(paths):
+    """Partition the paired clock by which cords visit the opposite bearing."""
+    runs = []
+    for i, pair in enumerate(paths):
+        cords = [k for k, path in enumerate(pair) if f"Y{1-k}" in path[1:-1]]
+        if runs and cords == runs[-1]["cords"]:
+            runs[-1]["endFrame"] = i
+        else:
+            runs.append(dict(startFrame=i, endFrame=i, cords=cords))
+    return runs
+
+
 Coord = Annotated[float, Field(ge=-5, le=5)]
 Point = tuple[Coord, Coord, Coord]
 Hand = Annotated[list[Point], Field(min_length=21, max_length=21)]

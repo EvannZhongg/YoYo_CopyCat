@@ -249,7 +249,7 @@ class MotionWorkflow(unittest.TestCase):
             result = json.loads(report.read_bytes())
             geometry = diagnose(Motion.model_validate(data), at=[.01])
             self.assertEqual(result["coverage"]["verificationStatus"], "unchecked")
-            self.assertEqual(result["axle"]["cupProjection"], dict(measured=0, samples=[], reviewFrames=[]))
+            self.assertEqual(result["axles"][0]["cupProjection"], dict(measured=0, samples=[], reviewFrames=[]))
             self.assertEqual(result["ropes"], geometry["ropes"])
             for key, value in geometry["player"][0].items():
                 self.assertEqual(result["player"][0][key], value)

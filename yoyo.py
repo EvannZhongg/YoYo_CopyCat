@@ -141,11 +141,10 @@ def run(args):
         if (args.file/"paired.json").is_file():
             from copycat.analysis.calibration import load_paired
             plan = load_paired(args.file, args.hypothesis)
-            details = dict(division=plan["division"], sha256=plan["sha256"],
-                           interlockGaps=plan.interlock_gaps())
+            details = dict(interlockGaps=plan.interlock_gaps(), crossMountRuns=plan.cross_mount_runs)
         else:
             _, plan = resolve(sources(args.file), args.hypothesis)
-            details = plan.provenance
+            details = {}
         if args.video:
             from copycat.analysis.sampling import open_video
             if plan["sha256"] != file_digest(args.video):
@@ -153,7 +152,8 @@ def run(args):
             with open_video(args.video) as (sampling, _):
                 plan.check_timeline(sampling)
         return emit(dict(valid=True, frameCount=len(plan.axes), videoChecked=bool(args.video),
-                         **details))
+                         division=plan["division"], sha256=plan["sha256"], fps=plan["fps"],
+                         ballCount=len(plan.tracks), **plan.provenance, **details))
     if args.file.is_dir() and command in ("inspect-calibration", "apply-patch"):
         files = sources(args.file)
         if command == "apply-patch":

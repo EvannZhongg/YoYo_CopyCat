@@ -2,7 +2,7 @@
 import os
 from dataclasses import dataclass
 from itertools import islice
-from copycat.analysis.sampling import SamplingPlan, open_video
+from copycat.analysis.sampling import SamplingPlan, new_exposure, open_video
 from copycat.physics.collision import separate
 from copycat.rig.hand import hand_pose
 from copycat.rig.skeleton import estimate_pose, filtered, normalize
@@ -483,9 +483,7 @@ def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, sav
                         grey = cv2.cvtColor(im,cv2.COLOR_BGR2GRAY)
                         # Screen recordings often duplicate frames. Interpolate missing
                         # detections in distinct exposures, then restore the timestamps.
-                        change = cv2.absdiff(grey,prev) if prev is not None else None
-                        if (change is None or cv2.mean(change)[0]>.2 or
-                                cv2.minMaxLoc(cv2.blur(change,(9,9)))[1]>48):
+                        if new_exposure(grey, prev):
                             unique.append(len(points))
                             records.append(candidates(im,prev if prev is not None else grey,p,span,diameter))
                         source_frame.append(len(records)-1)
@@ -514,10 +512,12 @@ def extract_pixels(file, division, report=lambda n:None, *, spec_marks=None, sav
 
 def annotation_candidates(data, division):
     """Pixel-space estimates for human/agent review, before applying any 3D assumptions."""
-    from copycat.analysis.calibration_spec import grip_joints
+    from copycat.analysis.calibration_spec import CALIBRATED, grip_joints
 
-    freehand = DIVISIONS[division]["counterweight"]
-    joints = grip_joints(None if freehand else data.grip)
+    spec = DIVISIONS[division]
+    if division not in CALIBRATED:
+        raise ValueError("该组别不支持标定候选")
+    joints = grip_joints(division, data.grip)
     indices = [base+int(ref[1:]) for base,ref in zip((112,91),joints)]
     # Repeated exposures keep their own clock but share one set of observations.
     src = data.exposures
@@ -528,16 +528,20 @@ def annotation_candidates(data, division):
                  gripJoints=joints,
                  grips=[[i,*p.flatten().round(2).tolist()] for i,p in enumerate(hands)],
                  gripConfidence=scores.astype(float).round(3).tolist())
-    tracks_ = {"ball":data.paths[0]}
-    if freehand:
+
+    def samples(xy, confidence):
+        return np.column_stack((xy.round(2),confidence.round(3))).tolist()
+
+    tracks_ = {f"Y{k}":data.paths[k] for k in range(spec["count"])}
+    draft["tracks"] = [dict(ball=k, samples=samples(*path)) for k,path in enumerate(tracks_.values())]
+    if spec["counterweight"]:
         weight,q = data.paths[1]
         origin = data.points[:,[5,6]].mean(1)
         scale = data.spans[:,None]
         hand = hands[:,0 if data.grip=="R" else 1]
         local = counterweight_track((weight-origin)/scale,q,(hand-origin)/scale,data.times)
         tracks_["weight"] = ((origin+local*scale)[src],np.where(q>MIN_WEIGHT_SCORE,q,0.))
-    for key,(xy,confidence) in tracks_.items():
-        draft[key] = np.column_stack((xy.round(2),confidence.round(3))).tolist()
+        draft["weight"] = samples(*tracks_["weight"])
 
     queue = []
     for i,first in enumerate(src):

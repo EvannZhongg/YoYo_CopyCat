@@ -8,9 +8,48 @@ import unittest
 
 import numpy as np
 
-from copycat.checks.diagnostics import cord_pair
+from copycat.checks.diagnostics import cord_pair, support_offsets, support_turns
 from copycat.demo import demonstration
 from copycat.motion import CORD_RADIUS, ROOT, Motion, motion_json
+
+
+class SupportDiagnostics(unittest.TestCase):
+    @staticmethod
+    def frame(*normals, angle=0., joint="L7"):
+        # Rotate the whole finger about Z, with its support at the origin.
+        c, s = np.cos(angle), np.sin(angle)
+        rotation = np.array([[c,-s,0],[s,c,0],[0,0,1]])
+        hand = np.zeros((21,3))
+        hand[5:9] = (np.arange(5,9)-int(joint[1:])-.5)[:,None]*.02*rotation[:,0]
+        nodes = [dict(joint=joint, along=.5, side="auto", point=.01*rotation@n) for n in normals]
+        return dict(L=hand, strings=[[[-.1,0,0], *nodes, [.1,0,0]]])
+
+    def test_finger_swing_slide_and_material_order(self):
+        up, down = [0,1,0], [0,-1,0]
+        start = self.frame(up, down, joint="L6")
+        swung = self.frame(up, down, angle=2.3)
+        turned = self.frame(up, up, angle=2.3)
+        # A pickup and an ambiguous release must not be paired with a survivor.
+        frames = [self.frame(), start, swung, turned, self.frame(down)]
+        self.assertEqual(support_turns(frames), [
+            dict(between=[2,3], cord=0, nodes=[2,2], joints=["L7","L7"], angleDeg=180.)
+        ])
+        self.assertEqual(support_turns([self.frame(up), self.frame([0,0,1])]), [])
+
+    def test_offset_tracks_the_rendered_strand_in_cord_order(self):
+        a, b = self.frame(), self.frame([0,1,0], [0,-1,0])
+        path = np.array([[-.1,0,0], [0,.012,0], [0,-.012,0], [.1,0,0]])
+        rows = support_offsets(b,b,0,.5,path)
+        self.assertEqual([row["state"] for row in rows], ["held","held"])
+        self.assertGreater(rows[0]["offsetMm"][1], 0)
+        self.assertLess(rows[1]["offsetMm"][1], 0)
+        single = self.frame([0,1,0])
+        line = np.array([[-.1,-.02,0],[.1,-.02,0]])
+        row, = support_offsets(a,single,0,.3,line)
+        self.assertEqual(row["state"], "pickup")
+        self.assertEqual(row["offsetMm"], [0,-20,0])
+        self.assertEqual(support_offsets(single,a,0,.7,line)[0]["state"], "release")
+        self.assertEqual(support_offsets(single,b,0,.7,path), [])
 
 
 class RenderedCordPair(unittest.TestCase):
@@ -81,11 +120,14 @@ class GeometryCheck(unittest.TestCase):
         self.assertEqual(report["subframes"]["samples"], 6)
         self.assertEqual(report["ballSurface"]["samples"], 9)
         mid, frame = report["player"]
+        self.assertIn("supportTurns", report)
+        self.assertIn("supportOffsets", mid)
         self.assertEqual(mid["between"], [0, 1])
         self.assertAlmostEqual(mid["fraction"], .5)
         self.assertEqual(frame["between"], [1, 1])
         self.assertNotIn("passed", mid)
         self.assertNotIn("cordPair", mid)
+        self.assertNotIn("crossMountRuns", report)
 
     def test_two_cord_cross_mount_uses_both_bearings_and_budgets(self):
         frame = dict(self.frames[0], strings=[["R10","Y0"],["L10","Y0","Y1"]],
@@ -99,6 +141,7 @@ class GeometryCheck(unittest.TestCase):
         self.assertEqual(report["subframes"]["samples"], 6)
         self.assertLess(report["subframes"]["maxLengthErrorMm"], 1e-5)
         self.assertEqual(report["ballSweep"]["reviewIntervals"], [])
+        self.assertEqual(report["crossMountRuns"], [dict(startFrame=0,endFrame=1,cords=[1])])
         surface = report["ballSurface"]
         self.assertEqual(surface["samples"], 10)
         self.assertEqual(surface["failedSeconds"], [])
@@ -106,6 +149,9 @@ class GeometryCheck(unittest.TestCase):
         self.assertEqual(set(pairs), {(0,0),(0,1),(1,0),(1,1)})
         self.assertEqual((pairs[0,0],pairs[1,1]), (0,0))
         self.assertLess(pairs[1,0], pairs[0,1])
+        mount, = [p for p in surface["pairs"] if "crossMountSamples" in p]
+        self.assertEqual((mount["cord"],mount["ball"],mount["crossMountSamples"]), (1,0,5))
+        self.assertLess(mount["maxMountClearanceMm"], CORD_RADIUS*1000)
         self.assertEqual([r["cord"] for r in report["player"]], [0,1,0,1])
         pair = report["player"][0]["cordPair"]
         self.assertEqual(pair,report["player"][1]["cordPair"])

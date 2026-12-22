@@ -264,27 +264,15 @@ def capsule_bounds(poses, behind, radius, *, moving_depth=False):
     return lower, upper
 
 
-def resolve_pair_depth(frames, spec):
+def _pair_bounds(balls, radius, orders, lower, upper):
     """Keep one front/back order over a continuous overlap, even between frames."""
-    radius = ball_radius(spec["division"])
-    poses = {k:np.array([f[k] for f in frames]) for k in ("body","L","R","balls")}
-    balls = poses["balls"]
-    bounds = []
-    for k,track in enumerate(spec["tracks"]):
-        behind = [set() for _ in frames]
-        for start,stop,side in track["behind"]:
-            for row in behind[start:stop+1]:
-                row.add(side)
-        bounds.append(capsule_bounds(dict(poses,balls=balls[:,k:k+1]), behind, radius,
-                                     moving_depth=True))
-    lower,upper = (np.column_stack(pair) for pair in zip(*bounds))
     target = balls[:,:,2]
     gap = swept_depth_gap(balls[:,0,:2]-balls[:,1,:2], 2*radius+.001)
     # The leading ball can pass behind the other string without the two
     # projected ball discs ever meeting. Keep such observations independent
     # of the swept collision interval, including both ends of a clear pass.
-    order = np.zeros(len(frames))
-    for i, marks in spec.depth_order.items():
+    order = np.zeros(len(balls))
+    for i, marks in orders.items():
         order[i] = marks["Y1"]
     edges = np.flatnonzero(np.diff(np.r_[False,gap>0,False]))
     for start,stop in edges.reshape(-1,2):
@@ -309,33 +297,32 @@ def resolve_pair_depth(frames, spec):
     far = -_depth_ceil(half-center)
     lower[rows,front] = np.maximum(lower[rows,front],near)
     upper[rows,back] = np.minimum(upper[rows,back],far)
-    if (lower>upper).any():
-        raise ValueError(f"双球遮挡与骨架冲突，请检查帧 {np.where(lower>upper)[0]}")
-    for k in range(2):
-        depth = _smooth_depth(target[:,k],lower[:,k],upper[:,k])
-        for f,z in zip(frames,depth):
-            f["balls"][k][2] = round(float(z),5)
 
 
-def resolve_depth(frames, behind, spec):
-    """Project the depth prior onto visibility constraints at subframe times."""
+def resolve_depth(frames, spec):
+    """Apply per-ball visibility, then coupled constraints, returning bounds per ball."""
     division = spec["division"]
-    limits = list(_depth_limits(frames,spec))
     if DIVISIONS[division]["counterweight"]:
-        # Overhead turns may pass behind the shoulders. Retain the calibrated
-        # working plane and constrain the swept pair of moving endpoints.
-        return freehand_bounds(frames,division,limits)
+        # Keep measured extrema on both moving ends during overhead turns.
+        return [freehand_bounds(frames, division, list(_depth_limits(frames, spec)))]
     radius = ball_radius(division)
     poses = {k:np.array([f[k] for f in frames]) for k in ("body","L","R","balls")}
-    target = poses["balls"][:,0,2]
-    lower,upper = capsule_bounds(poses,behind,radius)
+    balls = poses["balls"]
+    paired = len(spec.tracks) == 2
+    bounds = [capsule_bounds(dict(poses, balls=balls[:,k:k+1]), rope.behind, radius, moving_depth=paired)
+              for k,rope in enumerate(spec.ropes)]
+    lower,upper = (np.column_stack(pair) for pair in zip(*bounds))
+    if paired:
+        _pair_bounds(balls, radius, spec.depth_order, lower, upper)
+    else:
+        _restrict_depth(lower[:,0], upper[:,0], _depth_limits(frames, spec))
     if (lower>upper).any():
-        raise ValueError(f"遮挡标定与骨架冲突，请检查帧 {np.flatnonzero(lower>upper)}")
-    _restrict_depth(lower,upper,limits)
-    z = _smooth_depth(target,lower,upper)
-    for f,value in zip(frames,z):
-        f["balls"][0][2] = round(float(value),5)
-    return lower,upper
+        raise ValueError(f"遮挡标定与骨架冲突，请检查帧 {np.where(lower>upper)[0]}")
+    for k in range(len(spec.tracks)):
+        depth = _smooth_depth(balls[:,k,2], lower[:,k], upper[:,k])
+        for f,z in zip(frames,depth):
+            f["balls"][k][2] = round(float(z),5)
+    return list(zip(lower.T, upper.T))
 
 
 def _smooth_depth(target,lower,upper):

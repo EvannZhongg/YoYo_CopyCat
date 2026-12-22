@@ -2,27 +2,38 @@
 
 一个原片可以有多种合理的搭绳解释。最有用的检验是固定原片、描线、尺度、材料长度与留出集，只改有争议的经过，再检查两侧边界和整片。单机位通常不能唯一确定深度、绕行面和球槽内的真实绕法。
 
+## 共用观测和复核
+
+1A、3A、5A 使用同一条 `observe --candidates` 流程。先读[候选与观测](../skills/yoyo-analysis/references/CANDIDATES.md)，独立看原片，再按球号核对 `tracks[k].samples`。重复曝光保留逐帧位置，共享首帧索引。`cups.json` 仅记录有双杯候选的独立曝光，每条以 `ball`、`frame` 定位。
+
+确认球心后，先按[球轴识别与校准](../skills/yoyo-analysis/references/AXLE.md)记录每颗球的初值和转向，再判搭轴。完成标定后按同一份原片执行 `validate-calibration`、`analyze` 和 `review`。逐球核对 `axles[].mismatchedFrames` 和 `axles[].cupProjection`。前者检查回放与计划的一致性，后者检查独立曝光中双杯方向与回放轴的投影夹角。投影不可比或误差超过 15° 时回看原片。
+
 ## 3A 双绳标定
 
-3A 按[双球分析步骤](../skills/yoyo-analysis/references/DUAL.md)制作 `paired.json`。两颗球共用原片摘要、采样帧率、尺度、双手握点、深度关键帧和教学步骤。`tracks[0]` 从 R10 到 Y0，`tracks[1]` 从 L10 到 Y1。双球交会时用 `depthOrder` 标出 Y0 相对 Y1 的前后顺序。每项提供 start、end、relativeTo（Y1）、side（front 或 back）、minGapMm 和 evidence，帧号含两端。球心深度与交叉处的绳股深度分别复核。两条轨迹的 `ball` 帧数相同，每条独立填写 `axle`、`cordLength`、`phases` 和 `routes`。换层时沿绳追踪同一颗球，只有确认搭上对侧球轴才把它写成中间节点。每段路线用 `evidence` 记录依据和不确定处。按画面模式下，双绳各自的 `guides` 像素折点在重采样和平滑时保持位置。在两条绳弯尚未拉紧时，按出入股的遮挡关系填写各自的 `guideDepthMm`。每行给出帧号和局部导向点相对本球球心的偏移量（毫米，正值朝镜头），未标注的点沿投影绳路插值。明确穿套时用顶层 `interlocks` 给出名称、像素时间线、上侧交叉的前股和证据。两条路线只在该时间线区间内各引用一次同名穿套点，不能再定义同名局部导向点。在绳股暂时重叠、局部离轴或脱指时，沿相邻帧跟踪同一处共享折返。持续相扣就保留同一名称并注明遮挡，确认脱出后才结束这段标记。核对 `validate-calibration` 列出的所有 `interlockGaps` 及前后帧。示例见[两绳穿套](../skills/yoyo-analysis/references/DUAL.md#区分普通交叉与两绳穿套)。
+3A 按[双球分析步骤](../skills/yoyo-analysis/references/DUAL.md)制作 `paired.json`。两颗球共用原片摘要、采样帧率、尺度、双手握点、深度关键帧和教学步骤。`tracks[0]` 从 R10 到 Y0，`tracks[1]` 从 L10 到 Y1。双球交会时用 `depthOrder` 标出 Y0 相对 Y1 的前后顺序。每项提供 start、end、relativeTo（Y1）、side（front 或 back）、minGapMm 和 evidence，帧号含两端。球心深度与交叉处的绳股深度分别复核。两条轨迹的 `ball` 帧数相同，每条独立填写 `axle`、`cordLength`、`phases` 和 `routes`。换层时沿绳追踪同一颗球，只有确认搭上对侧球轴才把它写成中间节点。每段路线用 `evidence` 记录依据和不确定处。
 
-先运行 `node yoyo.mjs scratch`。把下面的 `scratch/run-example` 换成返回目录，`practice.mp4` 换成原片。3A 抽帧时省略 `--candidates` 和 `-d`，从抽帧目录的 `observations.json` 读取摘要和帧率。
+先独立标出两球间持续跨轴的区间，再填写每条绳的路线。顶层 `crossMounts` 每项含 `start`、`end` 和非空 `evidence`，从 0 编号，含两端。区间内至少有一根绳经过对方球轴。换股时先搭上再松开，确保每个帧间隔有一根绳持续跨轴。确认完全脱开时留出无跨轴的帧，再另起一段。区间外若有跨轴，校验也会报错。`validate-calibration` 和 `diagnose` 的 `crossMountRuns` 可对照两条绳的实际分工。各绳自己的搭指、离指和本球回股单独记录。
+
+按画面模式下，双绳各自的 `guides` 像素折点在重采样和平滑时保持位置。在两条绳弯尚未拉紧时，按出入股的遮挡关系填写各自的 `guideDepthMm`。每行给出帧号和局部导向点相对本球球心的偏移量（毫米，正值朝镜头），未标注的点沿投影绳路插值。明确穿套时用顶层 `interlocks` 给出名称、像素时间线、上侧交叉的前股和证据。两条路线只在该时间线区间内各引用一次同名穿套点，不能再定义同名局部导向点。在绳股暂时重叠、局部离轴或脱指时，沿相邻帧跟踪同一处共享折返。持续相扣就保留同一名称并注明遮挡，确认脱出后才结束这段标记。核对 `validate-calibration` 列出的所有 `interlockGaps` 及前后帧。示例见[两绳穿套](../skills/yoyo-analysis/references/DUAL.md#区分普通交叉与两绳穿套)。
+
+先运行 `node yoyo.mjs scratch`。把下面的 `scratch/run-example` 换成返回目录，`practice.mp4` 换成原片。从抽帧目录的 `observations.json` 读取摘要和帧率。用候选时需本地模型，按下方示例分段查询。
 
 ```text
-node yoyo.mjs observe practice.mp4 scratch/run-example/frames
+node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 3A
+node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --candidates scratch/run-example/frames/candidates.json --frames 0:1
 node yoyo.mjs calibration-schema --layer paired
 ```
 
-将复核后的标定保存到 `scratch/run-example/paired.json`。校验和分析都传入所在目录。3A 每个目录保存一种解释，试算不同解释时使用独立目录。
+将复核后的 `tracks[k].samples` 填入对应的 `tracks[k].ball`，逐球填 `axle`，标定保存到 `scratch/run-example/paired.json`。校验和分析都传入所在目录。3A 每个目录保存一种解释，试算不同解释时使用独立目录。
 
 ```text
 node yoyo.mjs validate-calibration scratch/run-example --video practice.mp4
 node yoyo.mjs analyze practice.mp4 -d 3A --calibration scratch/run-example -o scratch/run-example/motion.json
 node yoyo.mjs validate scratch/run-example/motion.json
-node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 8 --at 0 --report scratch/run-example/geometry.json
+node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration scratch/run-example --substeps 8 --at 0 --report scratch/run-example/review.json
 ```
 
-把 `--at 0` 改为交叉、搭脱或收球的秒数。按[双绳几何检查](finger-contact.md#如何复核)核对各球与各绳，再在工作台关闭镜像，对照原片确认球位与股序。几何报告不提供原片线位覆盖率。
+把 `--at 0` 改为交叉、搭脱或收球的秒数。按[双绳几何检查](finger-contact.md#如何复核)核对各球与各绳，再在工作台关闭镜像，对照原片确认球位与股序。双绳工程没有逐线观测，`coverage.verificationStatus` 为 `unavailable`。只看几何时可独立运行 `diagnose`。
 
 ## 1A、5A 分层标注
 
@@ -46,8 +57,6 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 8 --at 0 --rep
 可选的 `candidates.json` 是模型建议。只有 takeCandidates 选中的轨迹才参与求解。候选可以被稀疏修订覆盖，实测球和配重位置优先。零分估计只能放在假设或候选中。复核报告独立于四层，重算后应重新生成。
 
 ## Agent 何时读哪些内容
-
-球心核实后，在判断搭轴或入槽之前执行[球轴识别与校准](../skills/yoyo-analysis/references/AXLE.md)。用 `cups.json` 辅助选择双杯可辨的独立曝光，记录初始轴、转向区间及遮挡。重算后核对 review 中的 `axle.cupProjection` 与工作台正面投影。若球轴朝镜头且能看到两个分离的杯体，即使与计划一致也要回看原片。
 
 1. 从 [Skill](../skills/yoyo-analysis/SKILL.md) 判断工作类型。新片读[候选与观测](../skills/yoyo-analysis/references/CANDIDATES.md)，已有工程读 [局部窗口](../skills/yoyo-analysis/references/TIMELINE.md)，已有动作可直接 summarize、inspect、diagnose。看原片时保持解码方向，先描线再查看估计。
 2. inspect-calibration 读取观测表，优先处理 pending、低置信与重复曝光边界。填写具名短线，遮挡两侧各一条。只在可观察的事实发生纠正时修订这一层。观测原始字节的 SHA-256 写入 hypotheses 的 observationsSha256。改动观测后须重新核对引用。

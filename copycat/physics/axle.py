@@ -56,14 +56,13 @@ class AxlePlan(Direction):
 
 
 def fixed_axes(division):
-    # Front camera. The looping plane is sagittal, the other defaults frontal.
-    axis = [1.,0.,0.] if division == "2A" else [0.,0.,1.]
-    return [axis.copy() for _ in range(DIVISIONS[division]["count"])]
+    spec = DIVISIONS[division]
+    return [spec["defaultAxis"].copy() for _ in range(spec["count"])]
 
 
-def audit_axes(frames, plan, track=None):
-    actual = np.array([f["axes"][0] for f in frames])
-    expected = np.asarray(plan.track(len(frames)) if track is None else track)
+def audit_axes(actual, plan, expected):
+    actual = np.asarray(actual)
+    expected = np.asarray(expected)
     changes = np.linalg.norm(np.diff(actual,axis=0),axis=1)
     return dict(plan=plan.model_dump(), fixed=bool(np.all(changes < 1e-7)),
                 maxStepDegrees=round(float(np.degrees(2*np.arcsin(min(1.,changes.max()/2)))),6),

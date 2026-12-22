@@ -37,13 +37,38 @@ class CandidateTracks(unittest.TestCase):
         self.assertEqual(result["source"],"estimate")
         self.assertEqual(result["exposureFrames"],[0,0,2])
         self.assertEqual(result["gripJoints"],["R10","L7"])
-        self.assertEqual(result["ball"],[[10,30,.8],[10,30,.8],[50,30,.55]])
+        self.assertEqual(result["tracks"],[dict(ball=0,samples=[[10,30,.8],[10,30,.8],[50,30,.55]])])
         self.assertEqual(result["grips"],[[0,10,0,0,20],[1,10,0,0,20],[2,12,0,0,21]])
         self.assertEqual(result["gripConfidence"][2],[1,0])
-        self.assertEqual(result["reviewQueue"],[dict(frame=2,reasons=["ballLow","ballJump","LGripLow"])])
+        self.assertEqual(result["reviewQueue"],[dict(frame=2,reasons=["Y0Low","Y0Jump","LGripLow"])])
         self.assertNotIn("weight",result)
         data.grip = "L"
         self.assertEqual(annotation_candidates(data,"1A")["gripJoints"],["R7","L10"])
+
+    def test_dual_candidates_keep_ties_and_check_every_exposure(self):
+        plan = SamplingPlan(30,3,1)
+        points = np.zeros((3,133,2))
+        points[:,122,0] = 12
+        points[:,101,1] = 14
+        data = PixelTracks(plan,points,np.ones((3,133)),[plan.time(i) for i in range(3)],
+                           np.full(3,100.),[(np.zeros((3,2)),np.ones(3)),
+                               (np.array([[20,30],[20,30],[90,60]]),np.array([.9,.9,0.]))],
+                           None,[],[0,0,2])
+        ledger = dict(sha256="a"*64,fps=30,observations=[
+            dict(frame=i,status="pending",lines={}) for i in range(3)])
+        result = dict(sha256="a"*64,fps=30,**annotation_candidates(data,"3A"))
+        checked_candidates(ledger,result)
+        self.assertEqual(result["gripJoints"],["R10","L10"])
+        self.assertEqual(result["grips"][1],[1,12,0,0,14])
+        self.assertEqual(result["reviewQueue"],[dict(frame=2,reasons=["Y1Low","Y1Jump"])])
+        a,b = result["tracks"]
+        self.assertEqual(b,dict(ball=1,samples=[[20,30,.9],[20,30,.9],[90,60,0]]))
+        for tracks in ([a],[b,a],[a,a],[a,dict(b,samples=b["samples"][:2])],
+                       [a,dict(b,samples=[[20,30,1]]+b["samples"][1:])]):
+            with self.subTest(tracks=tracks), self.assertRaises(ValueError):
+                checked_candidates(ledger, dict(result,tracks=tracks))
+        with self.assertRaisesRegex(ValueError,"握点"):
+            checked_candidates(ledger, dict(result,gripJoints=["R10","L7"]))
 
     def test_estimated_weight_keeps_a_zero_score(self):
         plan = SamplingPlan(30,3,1)
@@ -78,7 +103,8 @@ class DraftCompilation(unittest.TestCase):
         self.candidates = dict(sha256="a"*64, fps=30, source="estimate", division="1A",
                                exposureFrames=[0,1,1], gripJoints=["R10","L7"],
                                grips=[[i,10,20,30,40] for i in range(3)], gripConfidence=[[1,1]]*3,
-                               ball=[[10,30,.8],[15,45,0],[15,45,0]],reviewQueue=[dict(frame=1,reasons=["ballLow"])])
+                               tracks=[dict(ball=0,samples=[[10,30,.8],[15,45,0],[15,45,0]])],
+                               reviewQueue=[dict(frame=1,reasons=["Y0Low"])])
 
     def compile(self, plan, candidates=None):
         rules = dict(pixelsPerMeter=400, cordLength=1.2)
@@ -100,7 +126,7 @@ class DraftCompilation(unittest.TestCase):
         result = self.compile(plan,self.candidates)
         self.assertEqual(result["ball"], [[10,30,.8],[15,48,.6],[15,45,0]])
         self.assertEqual(result["grips"][2],[2,13,23,33,43])
-        self.assertEqual(self.candidates["ball"][1],[15,45,0])
+        self.assertEqual(self.candidates["tracks"][0]["samples"][1],[15,45,0])
         self.assertEqual(result["routes"][1],dict(startFrame=1, nodes=["R10","L7","Y0"],ids=["tie","left","end"]))
         self.assertNotIn("timeline",result)
         self.assertNotIn("takeCandidates",result)
@@ -117,11 +143,12 @@ class DraftCompilation(unittest.TestCase):
 
     def test_candidate_identity_and_clock(self):
         for changes in [dict(source="agent"), dict(sha256="b"*64), dict(fps=60),
-                        dict(division="4A"),dict(division="5A"),dict(weight=None),dict(weight=self.candidates["ball"]),
+                        dict(division="4A"),dict(division="5A"),dict(weight=None),dict(weight=self.candidates["tracks"][0]["samples"]),
                         dict(gripJoints=["L7","R10"]), dict(gripConfidence=[[1,1]]),
                         dict(exposureFrames=[0,1,0]),dict(grips=[[1,1,2,3,4]]*3),
-                        dict(reviewQueue=[dict(frame=2,reasons=["ballLow"])]),
-                        dict(ball=[[10,30,1]]), dict(ball=[[0,0,-1]]*3),dict(ball=[[0,0,1],[1,1,1],[2,2,1]])]:
+                        dict(reviewQueue=[dict(frame=2,reasons=["Y0Low"])]),
+                        dict(ball=[[10,30,1]]), dict(tracks=[dict(ball=0,samples=[[0,0,-1]]*3)]),
+                        dict(tracks=[dict(ball=0,samples=[[0,0,1],[1,1,1],[2,2,1]])])]:
             with self.subTest(changes=changes),self.assertRaises(ValueError):
                 checked_candidates(self.ledger,self.candidates | changes)
         with self.assertRaisesRegex(ValueError,"握点"):

@@ -9,10 +9,10 @@ from typing import NamedTuple
 
 import numpy as np
 
-from copycat.motion import CORD_RADIUS, contact_id
+from copycat.motion import CORD_RADIUS, contact_id, reference
 from copycat.physics.cord import anchor, arc
 from copycat.physics.dynamics import digits
-from copycat.physics.fingers import DISPLAY, incident_edges, segment_pairs, visits
+from copycat.physics.fingers import DISPLAY, closest_pairs, incident_edges, segment_pairs, visits
 
 DIRECTIONS = dict(front=(0,0,1), back=(0,0,-1), right=(1,0,0),
                   left=(-1,0,0), up=(0,1,0), down=(0,-1,0))
@@ -71,18 +71,30 @@ def clearance(points, a, b, radii=RADII):
 
 class WrapState(NamedTuple):
     normal: np.ndarray
+    axis: np.ndarray
     entry: float
     folded: bool
     neighbors: tuple
 
 
-def wrap(center, axis, radius, ends, side, previous, bones, neighbors):
+def transport_normal(normal, old_axis, axis):
+    """Carry a pad normal by the shortest rotation between unit finger axes."""
+    cosine = old_axis@axis
+    if cosine<=-1+1e-10:
+        # A half turn has no unique rotation axis. Preserve the radial side.
+        return unit(normal-axis*(axis@normal))
+    turn = np.cross(old_axis,axis)
+    change = np.cross(turn,normal)
+    return normal+change+np.cross(turn,change)/(1+cosine)
+
+
+def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=None):
     """Tangents from the two free legs to a circular section of the pad.
 
     A fold must take opposite tangents even for two coincident axle visits.
     The selected side is a hemisphere in the source camera frame. In auto
-    mode the reaction opposes the sum of the tensions, with a prior from
-    the preceding exposure when the strands are nearly collinear.
+    mode the reaction opposes the sum of the tensions. At a straightening
+    span, the arriving strand determines which side of the pad it occupies.
     """
     def radial(v):
         return v-axis*(axis@v)
@@ -92,8 +104,21 @@ def wrap(center, axis, radius, ends, side, previous, bones, neighbors):
     pull = sum(unit(v) for v in legs)
     if side=="auto":
         desired = -pull
+        # For an open span the bisector of the two legs has two branches.
+        # The pull vanishes and reverses at collinearity. Changing branch
+        # there would teleport the strand through the finger.
         if previous is not None:
-            desired += .6*radial(previous.normal)
+            prior = transport_normal(previous.normal,previous.axis,axis)
+            if previous.neighbors==neighbors:
+                approach = prior
+        if approach is not None and len(legs)==2 and legs[0]@legs[1]<=0:
+            direction = np.cross(axis,unit(legs[0])-unit(legs[1]))
+            if direction@approach<0:
+                direction = -direction
+            if abs(direction@approach)>1e-7:
+                desired = unit(direction)
+        if previous is not None:
+            desired += .6*prior
     else:
         desired = radial(np.asarray(DIRECTIONS[side]))
         if np.linalg.norm(desired)<1e-6:
@@ -113,6 +138,11 @@ def wrap(center, axis, radius, ends, side, previous, bones, neighbors):
     cost = abs(theta) + 1e5*np.maximum(0,.00005-gaps)
     if side!="auto":
         cost[abs(theta)>np.pi/2+1e-7] = np.inf
+    elif previous is not None:
+        # A fold can tighten as the neighbouring contact changes. Allow
+        # rolling around the pad, but keep the next sample on its visible
+        # hemisphere instead of jumping directly to the far face.
+        cost[normals@prior < -1e-7] = np.inf
     normal = normals[cost.argmin()]
     across = np.cross(axis,normal)
     turns = []
@@ -153,7 +183,7 @@ def wrap(center, axis, radius, ends, side, previous, bones, neighbors):
         blocked = np.flatnonzero(clearance(points,*bones).min(1)<-.0005)
         return list(points[:blocked[0]] if len(blocked) else points)
 
-    state = WrapState(normal,angles[0],folded and angles[0]*angles[1]<0,neighbors)
+    state = WrapState(normal,axis,angles[0],folded and angles[0]*angles[1]<0,neighbors)
     return knots(angles[0])[::-1],center+r*normal,knots(angles[1]),state
 
 
@@ -220,7 +250,25 @@ def reserve_folds(frames,i,marks,prior,division):
                 f[key[0]][joints] = poses[cost.argmin()].tolist()
 
 
-def seed(frame, index, marks, prior, bones):
+def pickup_normal(previous, index, route, i, mark, axis):
+    """Find the incoming material span before a new support splits it."""
+    path = previous["strings"][index]
+    pins = [j for j,node in enumerate(path) if reference(node)]
+    before = [contact_id(reference(path[j])) for j in pins]
+    after = [contact_id(key) for key in route if isinstance(key,str)]
+    pos = sum(isinstance(key,str) for key in route[:i])
+    if before!=after[:pos]+after[pos+1:] or not 0<pos<len(pins):
+        return None
+    a,b = pins[pos-1:pos+1]
+    xyz = np.array([anchor(previous,node) for node in path[a:b+1]])
+    joint = mark["joint"]
+    center,old_axis = section(previous[joint[0]],joint,mark["along"])
+    _,point = closest_pairs(center[None],center[None],xyz[:-1],xyz[1:])
+    delta = point[0]-center
+    return transport_normal(unit(delta-old_axis*(old_axis@delta)),old_axis,axis)
+
+
+def seed(frame, index, marks, prior, bones, previous):
     route = frame["strings"][index]
     entries = [(i,key,k) for i,key,k in visits(route) if i]
     if marks is None:
@@ -237,8 +285,11 @@ def seed(frame, index, marks, prior, bones):
         ends,local,neighbors = support_legs(route,xyz,counts,i)
         skip.update(local)
         visit = k,sum(1 for d,_ in state if d==k)
+        approach = None
+        if previous and mark["side"]=="auto" and visit not in prior:
+            approach = pickup_normal(previous,index,route,i,mark,axis)
         left,p,right,state[visit] = wrap(center,axis,DISPLAY[k],ends,mark["side"],
-                                         prior.get(visit),bones,neighbors)
+                                         prior.get(visit),bones,neighbors,approach)
         arcs[i] = left,dict(mark,point=p.tolist()),right
     path,ids = [],[]
     for i,key in enumerate(route):
@@ -302,10 +353,10 @@ def detour(a,b,point,normal,depth,bones,tie):
 
 
 def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True, locked=(),
-            preserve_depth=False):
+            preserve_depth=False, previous=None):
     """Solve the final mesh. Return the route and next exposure's contact normals."""
     bones = digits(frame)
-    path,ids,state = seed(frame,index,marks,prior or {},bones)
+    path,ids,state = seed(frame,index,marks,prior or {},bones,previous)
     xyz = np.array([anchor(frame,k) for k in path],float)
     root = path[0]
     tie = (2 if root=="L10" else 7) if root in ("L10","R10") else None
@@ -604,6 +655,7 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
             if spec and "hand" in spec and not transfer:
                 guard_grip(trial,spec,i,previous)
             path,state = project(trial,index,marks,prior,budget=budget,adaptive=adaptive,locked=locked,
+                                 previous=previous,
                                  preserve_depth=bool(spec and i in spec.rope.traced))
             trial["strings"][index] = path
             if transfer:

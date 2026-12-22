@@ -43,7 +43,7 @@ class SkillExamples(unittest.TestCase):
         source["observationsSha256"] = summary["baseSha256"]
         candidates = dict(**clock, division=source["division"],source="estimate",
                           gripJoints=["R10","L7"], exposureFrames=[0,1,2], reviewQueue=[],
-                          ball=[[300,400,.9]]*3, gripConfidence=[[1,1]]*3,
+                          tracks=[dict(ball=0,samples=[[300,400,.9]]*3)], gripConfidence=[[1,1]]*3,
                           grips=[[i,228,340,449,310] for i in range(3)])
         files = dict(observations=reviewed,hypotheses=encode(source),
                      constraints=encode(constraints),candidates=encode(candidates))

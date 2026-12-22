@@ -256,8 +256,9 @@ test('3A opposite mounts cross the angle cut independently and end at their own 
   for(const j of [0,1]){
     const sign=j===0?1:-1
     const mid=mountAt(turns,j,0,.5)
-    assert.equal(mid[j],null)
-    assert.ok(Math.abs(mid[1-j]-sign*Math.PI)<1e-10)
+    assert.equal(mid.angles[j],null)
+    assert.deepEqual(mid.shared,[1,1])
+    assert.ok(Math.abs(mid.angles[1-j]-sign*Math.PI)<1e-10)
     const pose=frames[1],route=pose.strings[j].map(k=>position(pose,k))
     const result=surfacePath(route,j,pose,paired,mountAt(turns,j,0,1))
     const relative=(p,k)=>p.map((v,d)=>v-balls[k][d])
@@ -265,11 +266,14 @@ test('3A opposite mounts cross the angle cut independently and end at their own 
     const angle=signedTurn(arc.map(p=>j===0 ? p.slice(1) : p))
     assert.ok(Math.abs(angle-sign*radians(190))<1e-8)
     const tail=relative(result.at(-1),j)
-    assert.ok(Math.abs(Math.hypot(...tail)-axleRadius-cordRadius)<1e-10)
-    assert.ok(Math.abs(tail[j===0 ? 2 : 0])<1e-9)
+    const axial=j===0 ? 2 : 0
+    assert.ok(Math.abs(Math.hypot(...tail.filter((_,i)=>i!==axial))-axleRadius-cordRadius)<1e-10)
+    assert.ok(sign*tail[axial]>cordRadius)
+    assert.ok(arc.every(p=>sign*p[j===0 ? 0 : 2]>cordRadius))
   }
-  assert.deepEqual(mountAt(turns,0,2,0),[null,null])
-  assert.ok(Math.abs(mountAt(turns,1,2,0)[0]+radians(190))<1e-8)
+  assert.deepEqual(mountAt(turns,0,2,0),{angles:[null,null],shared:[1,0]})
+  assert.deepEqual(mountAt(turns,0,1,.5).shared,[1,.5])
+  assert.ok(Math.abs(mountAt(turns,1,2,0).angles[0]+radians(190))<1e-8)
   assert.deepEqual(frames,original)
 })
 
@@ -307,4 +311,17 @@ test('one and a half laps on the bearing do not trace the same centreline twice'
   const next=arc.find((p,i)=>signedTurn(arc.slice(0,i+1))>=2*Math.PI)
   assert.ok(next[2]-arc[0][2]>=2*cordRadius)
   assert.ok(arc.every(p=>Math.abs(p[2])+cordRadius<spec.gap/2000))
+})
+
+test('a shared bearing leaves space for the other strand through a full revolution',()=>{
+  const balls=[[.25,.06,0],center], axes=[axis,axis]
+  const route=[ray(0,0),center,ray(180,0),balls[0]]
+  const result=surfacePath(route,0,{balls,axes},paired,{angles:[null,3*Math.PI],shared:[0,1]})
+  const throat=result.filter(p=>radius(p)<paired.diameter*manifest.geometry.throatRatio/2000)
+  assert.ok(throat.length>40)
+  assert.ok(throat.every(p=>p[2]>cordRadius && p[2]+cordRadius<paired.gap/2000))
+  const radii=throat.map(radius)
+  const arc=throat.slice(radii.indexOf(Math.min(...radii)))
+  const next=arc.find((p,i)=>signedTurn(arc.slice(0,i+1))>=2*Math.PI)
+  assert.ok(next && radius(next)-radius(arc[0])>=2*cordRadius)
 })

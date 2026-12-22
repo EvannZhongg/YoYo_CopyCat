@@ -110,8 +110,9 @@ def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=N
                                               gripJoints=c["gripJoints"], reviewQueue=[
             r for r in c["reviewQueue"] if lo<=r["frame"]<=hi])
         if frames:
-            item["frames"] = [dict(frame=i, **{k:c[k][i] for k in (
-                "ball","weight","grips","gripConfidence","exposureFrames") if k in c})
+            item["frames"] = [dict(frame=i,
+                tracks=[dict(ball=t["ball"], sample=t["samples"][i]) for t in c["tracks"]],
+                **{k:c[k][i] for k in ("weight","grips","gripConfidence","exposureFrames") if k in c})
                               for i in range(lo,hi+1)]
     if report is not None:
         if draft or not isinstance(report,dict) or report.get("calibrationSha256") != digest:
@@ -123,7 +124,7 @@ def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=N
             summary["review"] = detail = dict(motionSha256=report["motionSha256"],
                 weak=[r["frame"] for r in report["reviewQueue"] if lo<=r["frame"]<=hi][:10])
             for key, indices in (("failed",report["failed"]),("support",report["supportAudit"]["mismatchedFrames"]),
-                                 ("axle", report["axle"]["mismatchedFrames"])):
+                                 ("axle", report["axles"][0]["mismatchedFrames"])):
                 detail[key] = [i for i in indices if lo<=i<=hi]
             if frames:
                 detail["frames"] = [{k:r[k] for k in ("frame","passed","edges","extra","lineEvidence",

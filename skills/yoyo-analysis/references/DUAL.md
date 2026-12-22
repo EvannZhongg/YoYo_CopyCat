@@ -8,11 +8,13 @@
 
 ~~~text
 node yoyo.mjs scratch
-node yoyo.mjs observe practice.mp4 scratch/run-example/frames
+node yoyo.mjs models --check
+node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 3A
+node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --candidates scratch/run-example/frames/candidates.json --frames 0:1
 node yoyo.mjs calibration-schema --layer paired
 ~~~
 
-看起手、两次放绳、手或头遮挡、交会、侧身、片尾及前后独立曝光。沿每只手的系绳端分别追踪。每球放大检查杯缘、轴槽和圆面，参见[球轴识别](AXLE.md)。无可靠证据的交叉保留自由股，不凭相交像素添加搭轴。
+按[候选说明](CANDIDATES.md)分段核对 `tracks[k].samples` 和 R10、L10。把修正后的两条轨迹分别填到下表的 `ball`，遮挡估计用零分。按 `cups.json` 的 `ball` 与 `frame` 查原片，先定轴再判断跨轴。看起手、两次放绳、手或头遮挡、交会、侧身、片尾及前后独立曝光。沿每只手的系绳端分别追踪。每球放大检查杯缘、轴槽和圆面，参见[球轴识别](AXLE.md)。无可靠证据的交叉保留自由股，不凭相交像素添加搭轴。
 
 在 scratch/run-example/paired.json 写一份对象。帧号从 0 起，像素按原片左上角为原点，深度以朝向镜头为正。字段类型、长度及范围用上面的 schema 核对。
 
@@ -23,6 +25,8 @@ node yoyo.mjs calibration-schema --layer paired
 | grips | 每行 [帧号, R10 横坐标, R10 纵坐标, L10 横坐标, L10 纵坐标]。手腕交叉时加密 |
 | depth | 每行 [帧号, 肩转角度数, R10 深度, L10 深度, Y0 深度, Y1 深度]，深度单位米。交会前后分别标明近球 |
 | depthOrder | 已知两球前后顺序时，按下面的区间标记约束 Y0 相对 Y1 的深度 |
+| crossMounts | 跨轴时必填。先按原片写出每段持续跨轴的 start、end、evidence，再核对两条路线。区间含两端 |
+| interlocks | 两绳相互穿套的共享折返。可与跨轴、搭指同时存在 |
 | tracks | 两项，按 R、L 顺序填写下表。两球球心观测必须等长 |
 | steps | 从第 0 帧开始，按事件依次写 startFrame、title、note。说明哪只手放绳、哪股跨轴、何时离开、球如何换层 |
 
@@ -41,6 +45,27 @@ node yoyo.mjs calibration-schema --layer paired
 ~~~json
 ["L10", {"type":"support","joint":"R7","along":0.5,"side":"auto","evidence":"第 75 帧食指处有折角，手套遮挡绕行侧"}, "Y0", "Y1"]
 ~~~
+
+## 沿球间短股检查整段跨轴
+
+先查起始帧、结束帧和每次换股前后。两球靠拢、短股被球杯挡住、一道竖股分成两道斜股时，把两手到各球的出线与两球间的回股分开追踪。沿材料顺序判断哪根绳经过了对方球轴。只有像素交叉时不写跨轴。单绳搭上本球后折返也不算跨轴。
+
+例如第 40 至 64 帧保持球间连接，最初由橙绳承担，第 51 帧青绳接入，第 54 帧橙绳离轴。把下列片段放在顶层，另在各自 `routes` 中按表写接触，保留其他真实节点。
+
+~~~json
+{"crossMounts":[{"start":40,"end":64,"evidence":"40 帧橙股在 Y1 转折。51–53 帧球间两股可见，54 帧后青股经 Y0 回到 Y1，65 帧两股分别向外摆开。"}]}
+~~~
+
+| 帧号 | 橙绳 | 青绳 | crossMountRuns 中的 cords |
+| --- | --- | --- | --- |
+| 40–50 | R10 → Y1 → Y0 | L10 → Y1 | [0] |
+| 51–53 | R10 → Y1 → Y0 | L10 → Y0 → Y1 | [0,1] |
+| 54–64 | R10 → Y0 | L10 → Y0 → Y1 | [1] |
+| 65 起 | R10 → Y0 | L10 → Y1 | [] |
+
+- 同段内逐帧至少有一根绳经过对方球轴，相邻两帧必须有一根相同的绳持续跨轴。换股先接入、再脱离。两根绳分别只改一个支点仍可能造成整体断开。核对夹在两个非空段之间的 `[]`，即使只持续一帧。各绳的长度余量不能证明球间连接还在。
+- 看到脱出再搭时分成两段，留出实际无跨轴的帧。连续区间不可重叠或首尾紧接。没有可辨的交接时刻时回看独立曝光，注明不确定性，保留不同假设供试算，避免为通过校验虚构双搭。`interlockGaps` 只检查两绳穿套。
+- 接近手套时，区分直股从指下掠过、真正压出折角和球翻过手指后落到横股。入线下方可辨时用 `down`，实际绕侧被挡时才用 `auto`。同一支点保持时不靠删掉再补回支点改变绕向。抽查首次折角之前、当时、之后及两帧之间的 `supportOffsets`。
 
 ## 先确认球和绳股分别在哪一侧
 
@@ -84,7 +109,7 @@ start 和 end 均含在内。front 表示 Y0 较近，back 表示 Y0 较远。mi
 node yoyo.mjs validate-calibration scratch/run-example --video practice.mp4
 node yoyo.mjs analyze practice.mp4 -d 3A --calibration scratch/run-example -o scratch/run-example/motion.json
 node yoyo.mjs validate scratch/run-example/motion.json
-node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 16 --at 0 --report scratch/run-example/geometry.json
+node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration scratch/run-example --substeps 16 --at 0 --report scratch/run-example/review.json
 ~~~
 
 双绳 validate-calibration 输出的 interlockGaps 列出两次相扣之间完全没有穿套标记的区间。startFrame 和 endFrame 从 0 开始，包含两端。逐段对照原片确认脱出和再入套的依据。没有标记或仅有一段时列表为空，仍需检查起止位置。两根绳共用一根手指时，复核指节上两股的相对位置，避免两股沿同一条绕指弧重叠。
@@ -93,4 +118,4 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 16 --at 0 --re
 
 1. 检查两球 confidence 和 axes，尤其是在两手重合时。检查 ballSweep 的最小球间距、两根绳各自的接触变化和材料余量。复核球槽前后的股是否属于正确的绳。
 2. 按[几何诊断](DIAGNOSTICS.md)检查源帧、帧间和绘制路径，逐绳读 player 和 ballSurface.pairs，包含两颗球与两根绳的四种组合。绘制弧长变化与 unresolved 分开报告。余量大时先检查误追、漏标、尺度、松圈和深度。
-3. 关闭镜像，正面对照原片，侧面检查前后层次。橙绳连蓝球，青绳连紫球。单绳 review 不适用于双球标定。几何通过不能证明线位、交叉顺序或绳间无碰撞。列出估计区间和未检查项。
+3. 关闭镜像，正面对照原片，侧面检查前后层次。橙绳连蓝球，青绳连紫球。检查 `axles` 中两球的计划偏差和双杯角度。`review -o` 的三栏为原片、Y0 绳回投、Y1 绳回投。双绳没有逐线观测，`coverage.verificationStatus` 为 `unavailable`。仅查几何可直接用 `diagnose`。几何通过不能证明线位、交叉顺序或绳间无碰撞。列出估计区间和未检查项。

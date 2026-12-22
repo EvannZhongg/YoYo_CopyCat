@@ -11,23 +11,31 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 0.05 -
 
 **3A 双绳。** [双球分析](DUAL.md)中，`player` 每个时刻有两行，按 `cord` 区分。核对 `ballSweep` 及 `ballSurface.pairs` 四种组合。样本数包含两根绳，不能当作视频帧数。
 
+对照 `validate-calibration` 与 `diagnose` 的 `crossMountRuns`。每段 `startFrame` 至 `endFrame` 含首尾，`cords` 列出经过对方球轴的绳序，0 对应 R10，1 对应 L10，空数组表示该段没有跨轴。检查两段之间的空帧及换股时是否有一根绳持续搭轴。与 `interlockGaps` 分开读，只拿到动作文件时也能查跨轴。
+
+加 `--substeps` 后看 `ballSurface.pairs` 里发生跨轴的组合。`crossMountSamples` 统计标有对方轴的源帧及两端都标有该轴的帧间绘制样本。`maxMountClearanceMm` 是这些样本中整根绘制绳到该轴承的最大净距，`worstMountAt` 给出秒数。异常增大时检查轴心访问是否在插值或绕壳时丢失。最靠近球轴的可能是同绳另一股，不能独立证明指定股的搭轴方向。`player[].mountAnglesDeg` 按 Y0、Y1 给出绘制用的有向搭轴角，空值表示没有唯一的中间访问可跟踪。角度可以跨过 360°，并非测得的球体自转角。
+
 双绳的 `--at` 在同一时刻两行共用 `cordPair`，读取其中一行即可。它取实际绕壳绘制路径的全局最近边，`centerDistanceMm` 是中心距，`clearanceMm` 是扣除一根绳径后的净距。净距为负须检查绳管重叠。无有效边时为 null。`ballDepthDeltaMm` 是同一时刻 Y0 球心深度减去 Y1 球心深度，单位毫米。负值表示选手右手球在后方。即使没有绳股交点也要复核球的前后。按第 0 根绳的材料顺序看 `crossings`，其中 `depthDeltaMm` 为 Z0 减 Z1，正值表示第 0 根绳在前。`depthAlternates` 表示相邻投影交点发生前后反转。结合 `xyMm` 核实两次交叉是否属于同一处穿套。全局最近边也可能属于其他接触，不能仅凭该值判定穿套或受力。
 
 检查穿套的起止边界时，给 `--at` 传入边界前一帧、边界帧、后一帧及其间的小数秒，包含 `interlockGaps` 内部。沿相邻帧追踪同一对交点，核对手指或球轴的局部搭脱是否误删了共享折返。仅采样已标为相扣的区间会漏掉中途松开的情况。
 
-**用原片验收 1A、5A 线位。** 原片、标定、回放共用采样时间轴。高帧率原片自动按分析步长抽帧。标定由原片摘要匹配，试算时在下方命令中明确传入同一份候选标定。插帧或修改时间轴后使用纯几何检查。
+**用原片复核球轴、支点和几何。** 原片、标定、回放共用采样时间轴。高帧率原片自动按分析步长抽帧。标定由原片摘要匹配，试算时在下方命令中明确传入同一份候选标定。插帧或修改时间轴后使用纯几何检查。
 
 ```text
 node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration "scratch/run-example/project" --substeps 32 --report "scratch/run-example/review.json" -o "scratch/run-example/projection.mp4"
 ```
 
-选分支时追加与 analyze 相同的 --hypothesis 名称。使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，三栏依次为原片、观测和回投。两种工具在 1A、5A 下均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
+选分支时追加与 analyze 相同的 --hypothesis 名称。使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，分层三栏为原片、观测和回投，双绳为原片和两绳各自的回投。`supportAudit.mismatches` 按 `frame`、`cord` 记录支点差异。3A 不做逐线验收，`coverage.verificationStatus` 为 `unavailable`，不使用 `compare-reviews`。两种工具在 1A、3A、5A 下均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
 
 ### 球轴是否符合原片
 
-查看 `axle.cupProjection`。review 用标定球心和尺度在原片重新检测，`measured` 为有候选的采样帧数，可能包含重复曝光。`samples[].errorDeg` 是双杯方向与回放轴 XY 投影的最小夹角，两端等价。投影为零时角度不可比，记为 null。`reviewFrames` 列出无法比较或偏差大于 15° 的候选帧，供优先目检。此阈值不参与验收。没有找到杯对的帧不计入比较，不能据此判断轴向正确。按[球轴复核](AXLE.md)检查稳定段、转向与遮挡。
+按 `axles[].ball` 区分各球。`mismatchedFrames` 检查所有帧的轴向与标定是否一致。`cupProjection` 用标定球心和尺度在原片重新检测，`measured` 为有候选的独立曝光数。`samples[].errorDeg` 是双杯方向与回放轴 XY 投影的最小夹角，两端等价。投影为零时角度不可比，记为 null。`reviewFrames` 列出无法比较或偏差大于 15° 的候选帧，供优先目检。此阈值不参与验收。没有找到杯对的帧不计入比较，不能据此判断轴向正确。按[球轴复核](AXLE.md)检查稳定段、转向与遮挡。
 
 ### 手指与绳股
+
+1. 先查 `supportTurns`。同一根绳持续经过同一手指时，扣除指骨方向的最短旋转后，若接触法线仍转过 90° 以上，记录 `between`、`cord`、`nodes`、`joints` 和 `angleDeg`。同指的多次经过按材料顺序配对，前后次数不同且两端都非零时跳过，另行查原片。首次搭指、脱指也要单独检查。
+2. 对转动或搭脱边界传入 `--at`，含两侧源帧和帧间时刻。`player[].supportOffsets` 给出 `held`、`pickup`、`release`，以及同一股的估计弧长占比 `arcFraction`。两端都没有支点时回看 `inspect --fields strings,L,R`。精确源帧只与自身配对。
+3. `offsetMm` 是在实际绘制绳上按该比例取点，相对于对应指节截面中心的 XYZ 偏移。Y 正为上，Z 正为朝向镜头。搭脱时采用有支点一侧的弧长比例。球槽绕行、松量和滑移都可能使取样位置偏移。核实接触用源帧支点坐标与穿透检查，避免把采样偏移当成真实接触或间隙。
 
 遇到绕指突然变成同侧双股时，即使穿透报告为空，也要逐帧核对入线、出线是否仍分居指骨两侧。短暂折返用 `--at` 抽检跳变前后，检查邻指间隙和绳股顺序。持续托绳时不要用虚构的脱绳、重搭去消除跳变。若原片遮挡，说明保留绕向的连续性依据。
 
@@ -83,7 +91,7 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 2.80 3
 3. **沿整绳追踪。** 对照 `fingerTimeline.digits` 和 `events`，逐次核实拾取、支撑、滑移、释放。查看 `sourceFrames` 中的 `fingers.contacts`。查两手不同出线口、三角短边、松圈弧顶、入槽股与球后股。交叉或近距本身不足以新增接触。跨过 180° 时检查绕轴是否突然换边。
 4. **检查穿插。** 按[手指与绳股](#手指与绳股)逐项检查，再核对绳臂净距、`ballSurface.failedSeconds`、球壳与轴承净距。负值提示穿插，轴承允许相切。`substeps=N` 每段取 N−1 个内点，无法排除采样之间的碰撞。若 `subframes.minArmClearanceMm` 为负，在一个 `--at` 后列出多个时刻，加密抽检可疑区间，在 `player[].armClearanceMm` 定位具体手臂和时间。
 5. **同时检查平滑和保真。** 用 `node yoyo.mjs quality scratch/run-example/free.json scratch/run-example/pickup.json` 比较同片、同时间轴的两份动作 JSON。看每根 `ropes` 的 `turnsOver140`、`secondDifferenceMm` 和接触稳定时的 `stableSecondDifferenceMm`。二阶差分按三帧共同放出的弧长采样，也受真实加速影响。保留有证据的翻绳与接触，优先调整自由绳段。分别核对 `subframes.maxLengthErrorMm` 与 `ballSurface.maxAbsDrawnLengthDeltaMm`、`worstDeltaAt`，后者包含绘制时绕开球壳产生的额外路径。
-6. **有标线才验收线位。** 确认 `axle.mismatchedFrames` 为空。记录双向覆盖 `checked/frames`，看 `failed`、每条标线到回投的偏差 `edges`、遮挡外多余线段的偏差 `extra` 和 `player[].passed`。`null` 表示未判定。`reviewQueue` 的弱对比只用于排序。命令成功退出仍可能有超限和穿插。投影误差只度量对标注的拟合。
+6. **有标线才验收线位。** 确认 每球的 `axles[].mismatchedFrames` 为空。记录双向覆盖 `checked/frames`，看 `failed`、每条标线到回投的偏差 `edges`、遮挡外多余线段的偏差 `extra` 和 `player[].passed`。`null` 表示未判定。`reviewQueue` 的弱对比只用于排序。命令成功退出仍可能有超限和穿插。投影误差只度量对标注的拟合。
 
 
 两条命令共用 `sourceFrames`、`ropes` 和几何指标。原片报告的 `coverage.verificationStatus` 只描述双向线位复核。全片通过为 `passed`，部分覆盖且没有超限为 `partial`，完全未判定为 `unchecked`，存在任何超限为 `failed`。引用结论时给出 `fullyChecked/totalFrames`，另列 `partial`、`uncertain`、`not_visible` 的数量。几何检查不生成原片验收结论。

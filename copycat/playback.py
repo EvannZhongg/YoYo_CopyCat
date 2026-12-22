@@ -10,7 +10,7 @@ from copycat.motion import DIVISIONS, ROOT, ball_profile
 def sample(frames,queries,*,division,surface=False,cord=0):
     script = ROOT/"skills/yoyo-analysis/scripts/sample.mjs"
     data = json.dumps(dict(frames=frames,queries=queries,profile=ball_profile(division),surface=surface,
-                           cord=cord,pairedCalibration=DIVISIONS[division].get("pairedCalibration",False)))
+                           cord=cord,pairedCords=DIVISIONS[division].get("pairedCords",False)))
     try:
         result = subprocess.run(["node",str(script)],input=data,
                                 capture_output=True,check=True,text=True)

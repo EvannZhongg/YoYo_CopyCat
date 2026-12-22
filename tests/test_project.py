@@ -82,7 +82,7 @@ class ExplanationBranches(unittest.TestCase):
         candidates = dict(sha256="a"*64,fps=30,source="estimate",division="1A",
             exposureFrames=[0,1,2,3],gripJoints=["R10","L7"],
             grips=[[i,10,20,30,40] for i in range(4)],gripConfidence=[[1,1]]*4,
-            ball=[[10,30,.8]]*4,reviewQueue=[])
+            tracks=[dict(ball=0,samples=[[10,30,.8]]*4)],reviewQueue=[])
         files["candidates"] = encode(candidates)
         with_extra = resolve(files,"free")[1].provenance
         _, without = resolve(self.files(),"free")

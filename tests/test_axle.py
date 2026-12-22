@@ -46,7 +46,7 @@ class AxleTests(unittest.TestCase):
                                    [0,0,0,15,30,45,45,45],atol=1e-6)
         frames = [dict(axes=[v]) for v in a]
         frames[1]["axes"] = [[1,0,0]]
-        self.assertEqual(audit_axes(frames,plan)["mismatchedFrames"],[1])
+        self.assertEqual(audit_axes([f["axes"][0] for f in frames],plan,a)["mismatchedFrames"],[1])
 
     def test_identical_axis_ends_and_invalid_turns(self):
         turn = dict(start=1,end=3,axis=[0,0,-1],evidence="端面标记")

@@ -1,5 +1,6 @@
 """Content-bound annotations. Pixel coordinates use the analysis raster."""
 from copycat.assets import digest as file_digest
+import hashlib
 import json
 from pathlib import Path
 
@@ -20,12 +21,16 @@ from copycat.checks.linecheck import enforce
 def load_paired(path, hypothesis=None, **options):
     if hypothesis:
         raise ValueError("双绳标定不含分支，请直接指定标定目录")
-    return PairedPlan(json.loads((path/"paired.json").read_bytes()), **options)
+    raw = (path/"paired.json").read_bytes()
+    plan = PairedPlan(json.loads(raw), **options)
+    digest = hashlib.sha256(raw).hexdigest()
+    plan.provenance = dict(calibrationSha256=digest, sourceSha256={"paired":digest})
+    return plan
 
 
 def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, cord_lengths=None):
-    paired = DIVISIONS[division].get("pairedCalibration")
-    if not paired and not DIVISIONS[division]["calibration"]:
+    mode = DIVISIONS[division]["calibrationMode"]
+    if mode is None:
         if override is not None or hypothesis:
             raise ValueError("标定与组别不匹配")
         return None
@@ -35,7 +40,7 @@ def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, 
     path = Path(override) if override else ROOT/"calibrations"/digest
     if not override and not hypothesis and not path.exists():
         return None
-    if paired:
+    if mode == "paired":
         if not (path/"paired.json").is_file() and not (override or hypothesis):
             return None
         plan = load_paired(path, hypothesis, length_mode=length_mode, cord_lengths=cord_lengths)
@@ -182,7 +187,7 @@ def projected_depth(f, index=0):
 
 
 def reconstruct_pair(body, hands, times, spec, project, positions):
-    from copycat.physics.collision import check_depth_order, resolve_pair_depth
+    from copycat.physics.collision import check_depth_order, resolve_depth
 
     guides = []
     for track in spec["tracks"]:
@@ -196,7 +201,7 @@ def reconstruct_pair(body, hands, times, spec, project, positions):
                            L=hands["L"][i].round(5).tolist(), R=hands["R"][i].round(5).tolist(),
                            balls=[p[i].round(5).tolist() for p in positions], axes=spec.axes[i],
                            confidence=[track["ball"][i][2] for track in spec["tracks"]]))
-    resolve_pair_depth(frames, spec)
+    resolve_depth(frames, spec)
     for i,(f,marks) in enumerate(zip(frames,spec.interlocks,strict=True)):
         for k,rope in enumerate(spec.ropes):
             offsets = rope.offsets.get(i)
@@ -220,7 +225,6 @@ def reconstructed(points, scores, times, spec):
     indices = np.arange(len(times))
     if len(spec.axes) != len(times) or not np.allclose(times,indices/spec["fps"],atol=1e-6):
         raise ValueError("标定帧数或时间基准不匹配")
-    axes = spec.axes
     scale = spec["pixelsPerMeter"]
     origin = filtered(points[:,[5,6]].mean(1),2)
     def project(pixels):
@@ -240,17 +244,13 @@ def reconstructed(points, scores, times, spec):
     reach = arm_scale(xy,scores,yaw)
     body = reconstruct_body(xy,scores,yaw=yaw,scale=reach)
     grips = interpolate(spec["grips"], indices)
+    positions = [np.c_[project(np.asarray(track["ball"])[:,:2]), depth[:,3+k] if paired else bz]
+                 for k,track in enumerate(spec.tracks)]
     catches = {}
-    if paired:
-        positions = [np.c_[project(np.array(track["ball"])[:,:2]),depth[:,3+k]]
-                     for k,track in enumerate(spec["tracks"])]
-        for side, pos, rope in zip("RL", positions, spec.ropes, strict=True):
+    if not freehand:
+        for pos,rope in zip(positions, spec.ropes, strict=True):
+            side = rope.routes[0][0][0]
             catches[side] = pos[:,:2], rope.budgets
-    else:
-        observations = np.array(spec["ball"])
-        balls = np.c_[project(observations[:,:2]),bz]
-        if not freehand:
-            catches[spec["hand"]] = balls[:,:2], spec.rope.budgets
     hands = {}
     for key,side,base,pixels,z in (("R",1,112,grips[:,:2],rz),("L",-1,91,grips[:,2:],lz)):
         index = spec.grip_indices[key]
@@ -301,10 +301,6 @@ def reconstructed(points, scores, times, spec):
         theta = np.radians(angle)
         offset = np.column_stack([.027*sign*np.cos(theta),.062*np.sin(theta),.062*np.cos(theta)])
         guides["arm"] = ratio*body[:,sh]+(1-ratio)*body[:,el]+offset
-    behind = [set() for _ in times]
-    for start,stop,key in spec.get("behind",[]):
-        for row in behind[start:stop+1]:
-            row.add(key)
     def rounded(v):
         return np.round(v,5).tolist()
     frames = []
@@ -322,14 +318,14 @@ def reconstructed(points, scores, times, spec):
                 route.append(k)
         expanded_routes.append(route)
         frames.append(dict(t=t,body=rounded(body[i]),L=rounded(hands["L"][i]),
-                           R=rounded(hands["R"][i]),balls=[rounded(balls[i])],
-                           strings=[path],axes=[axes[i]],confidence=[observations[i,2]]))
+                           R=rounded(hands["R"][i]),balls=[rounded(positions[0][i])],
+                           strings=[path],axes=spec.axes[i],confidence=[spec["ball"][i][2]]))
     if freehand:
         weights = np.asarray(spec["weight"])
         for f,w,q in zip(frames,np.c_[project(weights[:,:2]),wz],weights[:,2]):
             f["weight"] = rounded(w)
             f["weightConfidence"] = q
-    bounds = resolve_depth(frames,behind,spec)
+    bounds, = resolve_depth(frames, spec)
     for f,route in zip(frames,expanded_routes,strict=True):
         release_guides(f,route)
         round_loops(f,route,spec.get("curves",[]))

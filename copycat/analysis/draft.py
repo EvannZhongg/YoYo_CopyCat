@@ -5,11 +5,11 @@ from typing import Annotated, Literal
 from pydantic import Field, TypeAdapter
 
 from copycat.analysis.calibration_spec import (
-    Evidence, GripSample, Index, Number, Positive, TrackSample, TrackScore, VideoClock,
+    CALIBRATED, BallTrack, Evidence, GripSample, Index, Number, Positive, TrackSample, TrackScore, VideoClock,
     VisitId, XY, check_keys, grip_joints,
 )
 from copycat.checks.linecheck import validate_observations
-from copycat.motion import DIVISIONS, Division, FingerJoint, Record
+from copycat.motion import DIVISIONS, FingerJoint, Record
 
 
 class Reading(Record):
@@ -31,14 +31,19 @@ class ReviewItem(Record):
     reasons: list[Evidence] = Field(min_length=1)
 
 
+class BallCandidate(Record):
+    ball: Index
+    samples: BallTrack
+
+
 class Candidates(VideoClock):
     source: Literal["estimate"]
-    division: Division
+    division: Literal[CALIBRATED]
     exposureFrames: list[Index]
     gripJoints: tuple[FingerJoint, FingerJoint]
     grips: list[GripSample]
     gripConfidence: list[tuple[TrackScore, TrackScore]]
-    ball: list[TrackSample]
+    tracks: list[BallCandidate] = Field(min_length=1, description="按材料顺序排列，ball 从 0 连续编号")
     weight: list[TrackSample] | None = None
     reviewQueue: list[ReviewItem]
 
@@ -66,12 +71,15 @@ def checked_candidates(ledger, candidates):
         raise ValueError("候选与观测表的原片摘要或采样帧率不符")
     division = DIVISIONS[data.division]
     freehand = division["counterweight"]
-    if not division["calibration"] or freehand != ("weight" in candidates) or (freehand and data.weight is None):
-        raise ValueError("候选组别不支持标定或配重字段不符")
-    hands = [None] if freehand else ["R", "L"]
-    if list(data.gripJoints) not in [grip_joints(hand) for hand in hands]:
+    if freehand != ("weight" in candidates) or (freehand and data.weight is None):
+        raise ValueError("候选配重字段与组别不符")
+    if [t.ball for t in data.tracks] != list(range(division["count"])):
+        raise ValueError("候选球轨迹须与组别球数一致，按 Y0、Y1 顺序排列")
+    if any(len(t.samples) != count for t in data.tracks):
+        raise ValueError("候选球轨迹长度与观测表不符")
+    if list(data.gripJoints) not in [grip_joints(data.division, hand) for hand in "RL"]:
         raise ValueError("候选 gripJoints 与组别不符，握点须按 R、L 排列")
-    for key in ("ball", "weight", "grips", "gripConfidence", "exposureFrames"):
+    for key in ("weight", "grips", "gripConfidence", "exposureFrames"):
         values = getattr(data, key)
         if values is not None and len(values) != count:
             raise ValueError(f"候选 {key} 数量与观测表不符")
@@ -80,9 +88,9 @@ def checked_candidates(ledger, candidates):
             raise ValueError(f"候选第 {i} 帧握点帧号或重复曝光索引无效")
         if first != i and (data.grips[i][1:] != data.grips[first][1:]
                            or data.gripConfidence[i] != data.gripConfidence[first]
-                           or data.ball[i] != data.ball[first]
+                           or any(t.samples[i] != t.samples[first] for t in data.tracks)
                            or (freehand and data.weight[i] != data.weight[first])):
-            raise ValueError(f"第 {i} 帧与重复曝光候选不符，请将修正写入假设")
+            raise ValueError(f"第 {i} 帧与重复曝光候选不符，请将修正写入标定")
     seen = set()
     for item in data.reviewQueue:
         i = item.frame

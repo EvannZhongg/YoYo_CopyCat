@@ -440,7 +440,7 @@ export function studio(container,models){
     for(const k of ['body','L','R','balls','axes']){
       if(a[k])f[k]=a[k].map((p,i)=>blend(p,b[k]?.[i]))
     }
-    if(division.pairedCalibration)f.foldKeys=a.strings.map(()=>new Set())
+    if(division.pairedCords)f.foldKeys=a.strings.map(()=>new Set())
     f.strings=a.strings.map((_,j)=>sampleCord(models.profiles[division.profile],a,b,j,x,f.foldKeys?.[j]).map(vec))
     return [f,lo,x]
   }

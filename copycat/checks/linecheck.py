@@ -5,8 +5,8 @@ from copycat.motion import reference
 from copycat.physics.cord import anchor
 
 
-def projection(frame, ball_xy, scale):
-    path = np.array([anchor(frame,k) for k in frame["strings"][0]])
+def projection(frame, ball_xy, scale, cord=0):
+    path = np.array([anchor(frame,k) for k in frame["strings"][cord]])
     return ball_xy + (path[:,:2]-path[-1,:2])*[scale,-scale]
 
 

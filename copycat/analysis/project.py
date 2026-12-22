@@ -7,8 +7,8 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from copycat.analysis.calibration_spec import (
-    CalibrationPlan, DepthKey, DepthOrder, Evidence, FitPolicy, FreehandDepth, GripSample,
-    Index, Kinematics, MaterialSettings, PhaseKey, Positive, RouteKey, StepKey, TiedGeometry,
+    LAYERED, CalibrationPlan, DepthKey, GripDepthOrder, Evidence, FitPolicy, FreehandDepth, GripSample,
+    Index, Kinematics, MaterialSettings, PhaseKey, Positive, RouteKey, Steps, TiedGeometry,
     TiedLimits, VisitId, check_keys, grip_joints, visit_ref,
 )
 from copycat.analysis.draft import (
@@ -16,7 +16,7 @@ from copycat.analysis.draft import (
 )
 from copycat.analysis.timeline import Interval, Timeline, compile_timeline, timelines
 from copycat.editing import Edit, SetObservations, apply_edits, checked_patch
-from copycat.motion import DIVISIONS, Division, Record
+from copycat.motion import Record
 from copycat.physics.axle import AxlePlan
 
 
@@ -34,15 +34,15 @@ class Case(Record):
     evidence: Evidence
     edits: list[Edit] = []
     assignments: list[Assignment] = []
-    depthOrder: list[DepthOrder] = []
+    depthOrder: list[GripDepthOrder] = []
     phases: list[PhaseKey] | None = None
-    steps: list[StepKey] | None = None
+    steps: Steps | None = None
     axle: AxlePlan | None = None
 
 
 class Hypotheses(Kinematics, TiedGeometry):
     observationsSha256: str = Field(pattern="^[0-9a-f]{64}$")
-    division: Division
+    division: Literal[LAYERED]
     cases: dict[VisitId, Case] = Field(min_length=1)
     selected: VisitId | None = None
     timeline: Timeline | None = None
@@ -56,8 +56,6 @@ class Hypotheses(Kinematics, TiedGeometry):
 
     @model_validator(mode="after")
     def check_source(self):
-        if not DIVISIONS[self.division]["calibration"]:
-            raise ValueError("组别不支持标定")
         if (self.timeline is None) == (self.routes is None):
             raise ValueError("假设须指定 timeline 或 routes 中的一项")
         if self.selected and self.selected not in self.cases:
@@ -201,6 +199,7 @@ def compile_calibration(ledger, hypotheses, constraints, candidates=None, *, hyp
         checked_candidates(ledger, candidates)
         if source.division != candidates["division"]:
             raise ValueError("候选与假设的组别不符")
+        candidates = dict(candidates, ball=candidates["tracks"][0]["samples"])
         if any(key not in candidates for key in take):
             raise ValueError("候选缺少选中的轨迹")
     rows = ledger["observations"]
@@ -240,7 +239,7 @@ def compile_calibration(ledger, hypotheses, constraints, candidates=None, *, hyp
                 raise ValueError(f"第 {row['frame']} 帧 {key} 已有直接观测，请先复核观测")
     _bind_lines(data, rows, case, rules, name, source.cases)
     plan = CalibrationPlan(data)
-    if "grips" in take and list(candidates["gripJoints"]) != grip_joints(plan.get("hand")):
+    if "grips" in take and list(candidates["gripJoints"]) != grip_joints(source.division, plan.get("hand")):
         raise ValueError("首条路线的系绳指与候选握点不符，请独立标注 grips")
     return name, data, plan
 

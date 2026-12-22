@@ -54,23 +54,34 @@ export function mountAngles(frames){
 }
 
 export function mountAt(turns,index,i,u){
-  return turns[index].map(angles=>bearingAt(angles,i,u))
+  const angles=turns[index].map(track=>bearingAt(track,i,u))
+  // Ease the two seats apart while a cross mount is being picked up.
+  // Keep playback independent of render order and direction.
+  const shared=angles.map((_,ball)=>{
+    const track=turns[1-ball]?.[ball]
+    if(!track)return 0
+    const from=Number(track[i]!=null)
+    const to=i+1<track.length ? Number(track[i+1]!=null) : from
+    return from+(to-from)*u
+  })
+  return {angles,shared}
 }
 
 // Clear intermediate axles first. Only the owning bearing takes the
 // terminal tangent, and both passes share the original material budget.
-export function surfacePath(path,index,pose,spec,turns=[]){
+export function surfacePath(path,index,pose,spec,{angles=[],shared=[]}={}){
   const {balls,axes}=pose
+  const seat=ball=>(index===0 ? 1 : -1)*(shared[ball]||0)
   let curve=path
   for(let i=0;i<balls.length;i++){
-    if(i!==index)curve=surfaceCord(curve,balls[i],axes[i],spec,turns[i],pose,null)
+    if(i!==index)curve=surfaceCord(curve,balls[i],axes[i],spec,angles[i],pose,null,seat(i))
   }
-  return surfaceCord(curve,balls[index],axes[index],spec,turns[index],pose,path)
+  return surfaceCord(curve,balls[index],axes[index],spec,angles[index],pose,path,seat(index))
 }
 
 // Conservative meridian for the selected profile. The straight cone lies
 // inside the open gap, with margins for cord thickness and chord error.
-export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=path) {
+export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=path,share=0) {
   const radius=spec.diameter/2000, half=spec.width/2000, gap=spec.gap/2000
   const hub=axleRadius+cordRadius+.00022
   const rim=radius+cordRadius+margin, cap=half+.0011+cordRadius+margin
@@ -237,7 +248,8 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=pat
       }
     }
   }
-  let tailSeat=tailZ
+  const lane=slot-.00004
+  let tailSeat=tailZ,coil=0
   function mount(a,b) {
     // The signed turn belongs to the bearing. When one or both strands
     // hit the shells first, lead them radially through the gap before
@@ -248,7 +260,7 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=pat
     // returning strand reaches the incoming one, bounded by the axial gap.
     const turns=turn==null ? 0 : Math.abs(turn)/tau
     const lift=Math.max(0,Math.min(1,(turns-.8)/.15))
-    const lane=slot-.00004
+    coil=lift
     tailSeat=tailZ+(lane-tailZ)*lift
     const rise=Math.min(2*lane,turns*(2*cordRadius+.00008))*lift
     const entry={r:hub,z:-tailSeat,dir:a.dir||b.dir}
@@ -307,8 +319,8 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=pat
   }
   // An overlapping pair of balls cannot be cleared by stealing the
   // terminal point from its owner. Preserve it for the next pass.
-  if(!source)return inside ? path : out
-  if(inside && last.clear){
+  if(!source&&inside)return path
+  if(source && inside && last.clear){
     const dir=last.dir||perpendicular()
     wrap(last,{r:hub,z:tailSeat,dir})
     // The terminal segment ends tangent to the bearing. Its centreline
@@ -317,5 +329,20 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=pat
     const angle=Math.acos(touch/hub), lateral=cross(n,dir)
     out.push(center.map((c,k)=>c+n[k]*tailSeat+touch*(dir[k]*Math.cos(angle)+lateral[k]*Math.sin(angle))))
   }
-  return fitSurfaceLength(out,source,pose,center,n,cap,bound)
+  // At a shared bearing, keep both incoming leads in their own half
+  // of the throat. Taper the displacement to zero at the rim. If the
+  // cord winds more than once, take up the lost pitch radially.
+  const inset=cordRadius+.00008
+  if(share && slot>=inset)for(let i=1;i<out.length;i++){
+    const {r,z,dir}=polar(out[i])
+    if(!dir || r>=rim || Math.abs(z)>=cap || pose?.foldKeys?.has(out[i].join(',')))continue
+    const weight=Math.abs(share)*Math.min(1,(rim-r)/(rim-start))
+    const ratio=(slot-inset)/(2*slot)
+    const target=Math.sign(share)*(slot+inset)/2+ratio*Math.max(-slot,Math.min(slot,z))
+    const dz=weight*(target-z)
+    const spread=Math.max(0,Math.min(1,(start-r)/(start-hub)))
+    const dr=weight*spread*coil*Math.max(0,lane+(source ? -z : z))
+    out[i]=out[i].map((v,k)=>v+dz*n[k]+dr*dir[k])
+  }
+  return source ? fitSurfaceLength(out,source,pose,center,n,cap,bound) : out
 }

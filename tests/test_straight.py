@@ -33,9 +33,9 @@ class StraightEvidence(unittest.TestCase):
         for bad in (frame("R10","Y0",dict(node,side="back"),"Y0"),
                     frame("R10","Y0",dict(node,along=.4),"Y0"),
                     frame("R10",node,"Y0")):
-            result = audit_supports([ok,bad],spec.rope)
-            self.assertEqual(result["mismatchedFrames"],[1])
-            self.assertEqual(result["mismatches"][0]["expected"][2]["side"],"front")
+            result = audit_supports([ok,bad],spec.rope,0)
+            self.assertEqual([r["frame"] for r in result],[1])
+            self.assertEqual(result[0]["expected"][2]["side"],"front")
 
     def test_baked_wrap_is_not_mistaken_for_sag_on_a_taut_leg(self):
         spec = plan([[[10, 100], [90, 100]]])

@@ -5,8 +5,9 @@ from unittest.mock import patch
 import numpy as np
 
 from copycat.physics.cord import anchor, arc
-from copycat.physics.fingers import DISPLAY, finger_report
-from copycat.physics.surface import project, register, reserve_folds
+from copycat.physics.fingers import DISPLAY, closest_pairs, finger_report, sampled_penetrations
+from copycat.physics.surface import project, register, reserve_folds, solve_surfaces, transport_normal
+from copycat.playback import sample
 
 
 def frame(route, ball_x=.25):
@@ -56,6 +57,45 @@ class Surface(unittest.TestCase):
                     self.assertGreaterEqual(sign * z, DISPLAY[1])
                     self.assertLessEqual(sign * z, DISPLAY[1] + .00035)
                     self.assertGreater(arc(points)[-1], .45)
+
+    def test_auto_pickup_stays_on_the_approaching_side_as_pull_reverses(self):
+        # The free span approaches from behind the index. As the ends
+        # rise through the straight configuration the reaction reverses,
+        # without a release or a remount on the far side.
+        frames = []
+        for i,z in enumerate((-.06,-.04,0.,.08)):
+            f = frame(["R10","L7","Y0"] if i else ["R10","Y0"])
+            f["R"][10][2] = f["balls"][0][2] = z
+            frames.append(dict(f,t=i/30,body=[[0.,1.,0.]]*17))
+        solve_surfaces(frames,0)
+        for f in frames[1:]:
+            self.assertFalse(finger_report(f)["penetrations"])
+            contact, = [k for k in f["strings"][0] if isinstance(k,dict)]
+            self.assertLess(contact["point"][2],-DISPLAY[1])
+        queries = [(i,i+1,(i+u)/30) for i in range(3) for u in (.25,.5,.75)]
+        for (i,j,_),row in zip(queries,sample(frames,queries,division="1A"),strict=True):
+            path = np.array(row["path"])
+            self.assertFalse(sampled_penetrations(frames[i],frames[j],row["u"],path))
+            center = np.zeros((1,3))
+            _,p = closest_pairs(center,center,path[:-1],path[1:])
+            self.assertLess(p[0,2],0.)
+
+    def test_approach_uses_only_the_split_material_span_and_respects_explicit_side(self):
+        # The return through the same area is closer to the finger, but
+        # the pickup splits the span before the axle, not after it.
+        before = frame(["R10", [0.,0.,-.04], "Y0", [0.,0.,.012], "Y0"])
+        after = frame(["R10", "L7", "Y0", [0.,0.,.012], "Y0"])
+        for side,sign in (("auto",-1),("front",1)):
+            mark = dict(joint="L7",side=side,along=0.)
+            path,_ = self.solve(after,marks=[mark],previous=before)
+            contact, = [k for k in path if isinstance(k,dict)]
+            self.assertGreater(sign*contact["point"][2],DISPLAY[1])
+
+    def test_pad_normal_follows_finger_rotation(self):
+        x,y,z = np.eye(3)
+        np.testing.assert_allclose(transport_normal(z,y,z),-y)
+        np.testing.assert_allclose(transport_normal(x,y,z),x)
+        np.testing.assert_allclose(transport_normal(z,y,-y),z)
 
     def test_return_takes_opposite_tangents_and_pays_for_the_arc(self):
         f = frame(["R10", "Y0", "L7", "Y0"], ball_x=-.1)

@@ -32,13 +32,23 @@ node yoyo.mjs start
 
 ## Agent 标注与验证
 
+### 共用的标定流程
+
+`observe --candidates` 按 manifest 的 `calibrationMode` 开放。`extract_pixels` 对独立曝光追踪，再还原采样时钟。`Candidates.tracks` 按零基球号保存 `ball` 和 `samples`，`weight` 单独保存配重。`checked_candidates` 核对摘要、时钟、球号、各轨迹帧数、握点和重复曝光。`inspect-calibration` 可按窗口读取候选。分层工程用 `takeCandidates` 选择已核对的估计，双绳工程将复核结果填入各自的 `tracks[k].ball`。
+
+两种输入经 `BoundPlan` 统一校验步骤、握点、深度时钟和相对顺序，逐球展开 `AxlePlan` 为帧号、球号索引的向量。`RopePlan` 逐绳检查端点、导向点、遮挡、接触顺序和收放。`resolve_depth` 统一处理骨架避让和双球约束，配重保留独立的扫掠边界。`validate-calibration` 返回组别、原片摘要、帧数、帧率、球数及标定摘要，双绳另含穿套间隔和跨轴分段。
+
+[双杯方向检测](../copycat/analysis/cups.py)由 observe 和 review 共用。前者按肩宽估计尺度，`cups.json` 以 `ball`、`frame` 标识各独立曝光的候选。后者按标定尺度和球心重测。`axles[k].cupProjection` 只检查可见的二维投影，`mismatchedFrames` 逐帧核对计划。`supportAudit` 按绳检查支点。双绳缺少逐线观测，`coverage.verificationStatus` 为 `unavailable`。原片线位对比和 `compare-reviews` 仅适用于分层报告。
+
 ### 3A 双绳
 
-[双绳标定流程](annotation-flow.md#3a-双绳标定)使用 `node yoyo.mjs calibration-schema --layer paired` 输出的 `PairedSpec`。`validate-calibration` 和 `analyze --calibration` 读取目录中的 `paired.json`。`PairedPlan` 校验两条轨迹与各自的端点和接触变化，复用两份 `RopePlan`。`reconstruct_pair` 用同一副骨架拟合两手，`resolve_pair_depth` 将 `depthOrder` 的 Y0 相对 Y1 前后约束与球体扫过区域的避让距离合并。无投影重叠时仍保留指定的球心间距。连续重叠区间内排序一致，显式顺序优先于初始深度。逐绳的 `guideDepthMm` 在本球最终深度上定位开放回股，未标注的折点按投影弧长插值。按 `interlocks` 生成两束正交的折返绳段，逐绳求解长度和指面后再检查球心顺序。回放仍为 `yoyo/3` 的三维折线。浏览器和离线播放器都从成对绳弯的接近方向及距离识别折返段，在插值及球槽补偿时保护这些点。相扣刚形成或正在解除时，保留折点在插值绳路上的位置。按画面重采样从中指引出的绳股时，先对齐两帧中离开系绳点的第一条自由边，再合并后续采样点。双绳 `validate-calibration` 从 `PairedPlan.interlocks` 汇总 `interlockGaps`，列出两段相扣之间所有穿套约束均为空的连续区间（零基帧号，含首尾）。这是复查提示，允许真实脱出后再次入套。用 `diagnose --substeps` 和 `--at` 覆盖这些区间及其边界，核对[双绳几何](finger-contact.md#如何复核)。
+[双绳标定流程](annotation-flow.md#3a-双绳标定)使用 `node yoyo.mjs calibration-schema --layer paired` 输出的 `PairedSpec`。`validate-calibration` 和 `analyze --calibration` 读取目录中的 `paired.json`。`PairedPlan` 校验两条轨迹与各自的端点和接触变化，复用两份 `RopePlan`。标定中的 `crossMounts` 声明持续跨轴的起止和证据。`motion.cross_mount_runs` 从每帧两条材料路径提取对方球轴支点，供标定与回放诊断共用。`PairedPlan` 检查声明和实际覆盖相等，拒绝区间内的空帧和相邻帧无共同跨轴绳的换股。`validate-calibration` 与 `diagnose` 返回 `crossMountRuns`，含首尾无跨轴的区间。该字段只描述对方球轴的访问。动作文件仍按原有 `strings` 编码，播放器按材料顺序配对共同球轴支点。
+
+播放器与离线采样共用 `groove.js`。`mountAt` 计算每绳各球的有向搭轴角及两绳共享球槽的程度。共享时两根绳分别使用球槽的轴向两侧，位移向杯缘逐渐减小，多圈的间隔在径向补偿。此分配是渲染估计，球心和协议绳长保持不变。`diagnose --substeps` 在 `ballSurface.pairs` 给出持续搭轴时的 `crossMountSamples`、`maxMountClearanceMm`、`worstMountAt`。用 `--at` 另查 `mountAnglesDeg` 和 `cordPair`。槽外的绳间碰撞仍需复核。
+
+`reconstruct_pair` 用同一副骨架拟合两手，`resolve_depth` 将 `depthOrder` 的 Y0 相对 Y1 前后约束与球体扫过区域的避让距离合并。无投影重叠时仍保留指定的球心间距。连续重叠区间内排序一致，显式顺序优先于初始深度。逐绳的 `guideDepthMm` 在本球最终深度上定位开放回股，未标注的折点按投影弧长插值。按 `interlocks` 生成两束正交的折返绳段，逐绳求解长度和指面后再检查球心顺序。回放仍为 `yoyo/3` 的三维折线。浏览器和离线播放器都从成对绳弯的接近方向及距离识别折返段，在插值及球槽补偿时保护这些点。相扣刚形成或正在解除时，保留折点在插值绳路上的位置。按画面重采样从中指引出的绳股时，先对齐两帧中离开系绳点的第一条自由边，再合并后续采样点。双绳 `validate-calibration` 从 `PairedPlan.interlocks` 汇总 `interlockGaps`，列出两段相扣之间所有穿套约束均为空的连续区间（零基帧号，含首尾）。这是复查提示，允许真实脱出后再次入套。用 `diagnose --substeps` 和 `--at` 覆盖这些区间及其边界，核对[双绳几何](finger-contact.md#如何复核)。
 
 ### 1A、5A 单绳
-
-[双杯方向检测](../copycat/analysis/cups.py)由 observe 和 review 复用。observe 带候选时按肩宽估计尺度，仅保存独立曝光的投影候选到 `cups.json`。review 按标定尺度和球心重测，写入 `axle.cupProjection`。此结果与核对标定向量的 `mismatchedFrames` 分开。检测不改变动作协议或标定结构，不能自动确定 Z 分量。
 
 [分层标注与实际试算](annotation-flow.md#1a5a-分层标注)记录各层职责、仿真约束及两个假设的对照。省略 `--layer` 的 `calibration-schema` 与 `/api/calibration-schema` 提供同一份单绳 Project Schema，顶层属性对应各独立文件的内容。`project.resolve` 核对文件摘要并编译选定的 case，`CalibrationPlan` 是内部求解输入。
 
@@ -119,7 +129,7 @@ node yoyo.mjs quality before.json after.json
 | 4A | 1 | 中指 → 自由端，球可作中间接触 | 无 | 无 | 无 |
 | 5A | 1 | 配重 → 球轴 | 支持 | 分层 | 支持 |
 
-`count` 决定绳数与左右顺序，`counterweight` 和 `freeEnd` 决定特殊端点。上传设置、自动追踪和求解使用 `lengthSolver`。单绳分层标定和双绳标定分别使用 `calibration` 和 `pairedCalibration`，渲染及帧间检查使用 `surfacePlayback`。1A、3A 始终检查收放和接触变化，其他组别只要声明过 phase 就检查整段。5A 自动追踪需独立估计配重，不能套用固定系绳手的解码器。
+`count` 决定绳数与左右顺序，`counterweight` 和 `freeEnd` 决定特殊端点。上传设置、自动追踪和求解使用 `lengthSolver`。`calibrationMode` 取 `layered`、`paired` 或 `null`。`defaultAxis` 给出未标定时的初始方向。`pairedCords` 标记跨轴和绳间穿套，渲染及帧间检查使用 `surfacePlayback`。1A、3A 始终检查收放和接触变化，其他组别只要声明过 phase 就检查整段。5A 自动追踪需独立估计配重，不能套用固定系绳手的解码器。
 
 ## 运行和分发
 

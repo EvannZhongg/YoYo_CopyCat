@@ -1,6 +1,6 @@
 # 从原片提取候选轨迹
 
-在仓库根目录创建工作目录。将示例中的 `scratch/run-example` 换成命令打印的相对路径，`practice.mp4` 换成原片。选择支持标定的组别，提取候选需要本地模型。
+在仓库根目录创建工作目录。将示例中的 `scratch/run-example` 换成命令打印的相对路径，`practice.mp4` 换成原片。将 `-d` 换成实际组别（1A、3A、5A）。提取候选需要本地模型。
 
 ```text
 node yoyo.mjs scratch
@@ -12,12 +12,12 @@ node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 
 ## 先观察再核对
 
-带候选的 observe 还会写出独立的 `cups.json`。确认球位后执行[双杯识别与球轴校准](AXLE.md)，在搭轴判断前完成。该文件只提供待核实的二维方向，不能作为 takeCandidates 的字段或替代 hypotheses 中的 axle。
+带候选的 observe 还会写出独立的 `cups.json`。确认球位后执行[双杯识别与球轴校准](AXLE.md)，在搭轴判断前完成。该文件只提供待核实的二维方向，按 `samples[].ball` 对应球号逐帧核对，不能直接当作球轴计划。
 
 1. 按采样画面记录绳芯、遮挡和可见转折，保留原片方向。独立记录后再读取候选，避免把算法估计当作画面证据。
-2. 检查 `sha256`、`fps`、`division` 和 `gripJoints`。系绳端判断来自起手估计，若与原片不一致，需要按正确关节重新定位两侧握点。交叉和转身时保留骨架身份。
+2. 检查 `sha256`、`fps`、`division` 和 `gripJoints`。单球系绳端来自起手估计，若与原片不一致，需要按正确关节重新定位两侧握点。交叉和转身时保留骨架身份。
 3. 先看 `reviewQueue` 给出的独立曝光，再检查其余帧。高评分也可能跟错对象。确认后才能使用候选坐标。遮挡、插值或画面外估计的球和配重评分应为 0。手上配重及短暂重合尤其需要核对。
-4. 逐帧完成观测状态与可见描线，再在假设中解释绳路。不得把空观测批量改成不可见。生成正式标定后再校验、重建和[验收](DIAGNOSTICS.md)。
+4. 双绳按[双球分析](DUAL.md)将复核修正后的 `tracks[k].samples` 写入 `paired.json` 的 `tracks[k].ball`，两手握点写入 `grips`。空表可用于查询候选，无需编译分层工程。分层工程逐帧完成观测与描线，在假设中用 `takeCandidates` 选取轨迹，其中 `ball` 取 `tracks[0].samples`。不得把空观测批量改成不可见。两种工程都要校验、重建和[验收](DIAGNOSTICS.md)。
 
 ## 字段与队列
 
@@ -26,15 +26,16 @@ node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 | 字段 | 含义 |
 |---|---|
 | source | 固定为 estimate，所有位置均为待核实候选 |
-| ball、weight | 逐帧 [x,y,评分]，仅配重组有 weight。0 表示估计位置 |
+| tracks | 按球号连续排列。每项 `ball` 为从 0 开始的整数，`samples` 为逐帧 [x,y,评分]。单球仅 Y0，双球按 R10 → Y0、L10 → Y1 固定身份。0 分表示估计位置 |
+| weight | 仅配重组有此逐帧轨迹，格式同 `samples` |
 | gripJoints、grips | 关节名按 R、L 排列。位置为 [帧,Rx,Ry,Lx,Ly]。系绳指取 10，其他手取 7，配重组两侧都取 7 |
 | gripConfidence | 每帧 [右侧评分,左侧评分]，位置经滤波，评分为 0 的点缺少可靠的直接检测 |
 | exposureFrames | 逐帧指向本次独立曝光在采样序列中的首帧。重复曝光共用候选位置，保留各自帧号，需回看原片确认 |
-| reviewQueue | 按触发原因数量降序列出 frame 和 reasons，同分按帧号升序。ballLow 与 weightLow 表示评分小于 0.6，RGripLow 与 LGripLow 表示小于 0.5。ballJump 与 weightJump 表示相邻采样位移超过当前肩宽估计的一半。这些提示只用于排序 |
+| reviewQueue | 按触发原因数量降序列出 frame 和 reasons，同分按帧号升序。Y0Low、Y1Low 与 weightLow 表示评分小于 0.6，RGripLow 与 LGripLow 表示小于 0.5。Y0Jump、Y1Jump 与 weightJump 表示相邻采样位移超过当前肩宽估计的一半。这些提示只用于排序 |
 
 ## 同一份观测两种解释
 
-以下示例假定整片只有三帧，不能把示例内容直接套到实际视频。先对原片独立描线。检查空表时取得 `baseSha256`，这时它只用作补丁基准。仅在核对候选时加 `--candidates scratch/run-example/frames/candidates.json`。
+以下分层工程示例假定整片只有三帧，不能把示例内容直接套到实际视频。先对原片独立描线。检查空表时取得 `baseSha256`，这时它只用作补丁基准。仅在核对候选时加 `--candidates scratch/run-example/frames/candidates.json`。
 
 ```text
 node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --frames 0:2
