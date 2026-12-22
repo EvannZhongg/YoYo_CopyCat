@@ -1,14 +1,6 @@
 # 从原片提取候选轨迹
 
-在仓库根目录创建工作目录。将示例中的 `scratch/run-example` 换成命令打印的相对路径，`practice.mp4` 换成原片。将 `-d` 后的值换成实际组别（1A–5A）。提取候选需要本地模型。
-
-```text
-node yoyo.mjs scratch
-node yoyo.mjs models --check
-node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
-```
-
-输出目录必须尚不存在。命令保留采样画面和逐帧 `pending` 的 `observations.json`，另写 `candidates.json`，不读取仓库中的既有标定。只取画面与空表时省去 `--candidates -d 1A`，无需推理模型。
+按[标准流程](../SKILL.md#原片与候选)提取和查询。只取画面与空表时省去 `--candidates -d 1A`，无需推理模型。`observe` 不读取既有标定，保留采样画面和逐帧 `pending` 的 `observations.json`。
 
 ## 先观察再核对
 
@@ -37,38 +29,9 @@ node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 
 ## 同一份观测两种解释
 
-以下分层工程示例假定整片只有三帧，不能把示例内容直接套到实际视频。先对原片独立描线。检查空表时取得 `baseSha256`，这时它只用作补丁基准。仅在核对候选时加 `--candidates scratch/run-example/frames/candidates.json`。
+仅用于分层工程。假设整片只有三帧，先按[修改观测表](EDITING.md#修改观测表)独立描线、预览并保存 `reviewed.json`。以下分别为 `hypotheses.json` 和 `constraints.json`。替换文件摘要、组别与实际观测。
 
-```text
-node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --frames 0:2
-```
-
-把下面内容写入 `scratch/run-example/observations-patch.json`。把占位符替换为上一步返回的摘要。setObservations 按帧号替换整行，修订已有行时保留仍有效的球心、配重、遮挡圆和备注。线名描述位置即可，暂不指定股归属。
-
-```json
-{
-  "version":"yoyo-patch/1",
-  "baseSha256":"<frames/observations.json 的 baseSha256>",
-  "operations":[{
-    "op":"setObservations",
-    "rows":[
-      {"frame":0,"status":"partial","lines":{"edge":[[125,280],[150,327]]}},
-      {"frame":1,"status":"partial","lines":{"upper":[[135,280],[162,341]]},"note":"指尖左侧有短线，右侧被遮挡"},
-      {"frame":2,"status":"uncertain","lines":{},"note":"拖影重叠，无法分离绳芯"}
-    ]
-  }]
-}
-```
-
-```text
-node yoyo.mjs apply-patch scratch/run-example/frames/observations.json scratch/run-example/observations-patch.json --preview
-node yoyo.mjs apply-patch scratch/run-example/frames/observations.json scratch/run-example/observations-patch.json -o scratch/run-example/reviewed.json
-node yoyo.mjs inspect-calibration scratch/run-example/reviewed.json
-```
-
-长片可分批补标。每轮以最新文件和对应摘要为基准，输出到新路径。全片摘要中 `pending` 为空数组后，将**最终观测表的 baseSha256** 写入 `hypotheses.json` 的 `observationsSha256`。原片 sha256 和起始空表的摘要都不能用于这个字段。后续编译必须使用取摘要的同一份文件，重新格式化也会改变摘要。
-
-顶层写共同估计和[事件时间线](TIMELINE.md)。free 沿用直连。pickup 只替换第 1 帧，第 2 帧自动恢复。若需要另一种解释，增加同级 case，所有分支都从共同输入开始。
+顶层写共同估计和[事件时间线](EDITING.md#修改分层工程)。free 沿用直连。pickup 只替换第 1 帧，第 2 帧自动恢复。若需要另一种解释，增加同级 case，所有分支都从共同输入开始。
 
 ```json
 {
@@ -106,15 +69,11 @@ node yoyo.mjs inspect-calibration scratch/run-example/reviewed.json
 
 - case 的 evidence 必填。edits 依次应用，assignments 在最终路线上解析。可独立给出 depthOrder、phases、axle、steps，后三者替换对应的共同设置。只写一个 case 时默认选它。多个 case 用 selected 指定默认项，命令行 --hypothesis 优先。
 - 上述示例使用候选。takeCandidates 只写核对过的轨迹。候选的握点关节必须与该假设首条路线相符。ball、weight 修订行统一用 [帧,x,y,评分]，grips 用 [帧,Rx,Ry,Lx,Ly]。重复曝光要逐帧确认。球、配重的实测位置不能被假设覆盖。
-- 未取候选的球或配重，逐帧用观测值或假设位置补齐，遮挡估计评分为 0。握点可只给关键帧。全手工时省略 takeCandidates 和 --candidates。离绳组另见 [4A](OFFSTRING.md)，配重组另见 [5A](FREEHAND.md)。
+- 未取候选的球或配重，逐帧用观测值或假设位置补齐，遮挡估计评分为 0。握点可只给关键帧。全手工时省略 takeCandidates 和 --candidates。另见[自由端](CALIBRATION.md#自由端)，[配重](CALIBRATION.md#配重)。
 - 如果三份输入及被选用的 candidates.json 已同目录且文件名标准，可直接用该目录。否则按下列命令组装。compile-calibration 校验指定假设并保留全部分支，输出目录须尚不存在。不会修改 selected。
 
 ```text
 node yoyo.mjs compile-calibration scratch/run-example/reviewed.json scratch/run-example/hypotheses.json scratch/run-example/constraints.json --candidates scratch/run-example/frames/candidates.json -o scratch/run-example/project
-node yoyo.mjs validate-calibration scratch/run-example/project --video practice.mp4 --hypothesis free
-node yoyo.mjs validate-calibration scratch/run-example/project --video practice.mp4 --hypothesis pickup
-node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project --hypothesis free -o scratch/run-example/free.json
-node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project --hypothesis pickup -o scratch/run-example/pickup.json
 ```
 
-接着按[报告对照说明](DIAGNOSTICS.md#比较两版原片验收报告)为两份动作分别运行 review，再对两份报告运行 compare-reviews。检查误差时先看 edgeWindow.target，wholePath 只能说明整绳投影位置。不要自动把误差较小的解释当成唯一真值。
+按[标定与求解](../SKILL.md#标定与求解)分别选择 `--hypothesis free` 与 `--hypothesis pickup`，动作另存为 `free.json`、`pickup.json`，原片报告另存为 `free-review.json`、`pickup-review.json`。检查修改区间和两侧边界，按[报告对照](DIAGNOSTICS.md#比较两版原片验收报告)判断差异，再决定 `selected`。不能仅凭误差大小认定唯一解释。

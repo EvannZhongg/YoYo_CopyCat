@@ -26,9 +26,9 @@ node yoyo.mjs start
 
 在 2A 和 3A 回放中，橙绳从右中指 R10 连到蓝球 Y0，青绳从左中指 L10 连到紫球 Y1。左上角按绳色列出收放状态和长度。双手交叉、搭上对侧球轴或打开镜像时，球和绳的对应关系保持不变。
 
-[2A 连续回旋](skills/yoyo-analysis/references/DUAL.md#2a-连续回旋)的自动初稿保持中指到本球的直连，只在片头片尾尝试识别收放。两手错拍、反复收放或绕臂时，请按原片逐绳标定。2A、3A 都可在 `paired.json` 的 `tracks[k].bodyWraps` 中标记[绕腕](skills/yoyo-analysis/references/DUAL.md#双绳绕腕)。用[掌面诊断](skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)检查绳股是否穿过手腕、手掌或拇指根部。
+[2A 连续回旋](skills/yoyo-analysis/references/DUAL.md#连续回旋)的自动初稿保持中指到本球的直连，只在片头片尾尝试识别收放。两手错拍、反复收放或绕臂时，请按原片逐绳标定。2A、3A 都可在 `paired.json` 的 `tracks[k].bodyWraps` 中标记[绕腕](skills/yoyo-analysis/references/DUAL.md#双绳绕腕)。用[掌面诊断](skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)检查绳股是否穿过手腕、手掌或拇指根部。
 
-在 [4A 离绳回放](skills/yoyo-analysis/references/OFFSTRING.md)中，左上角按球轴接触标记显示「搭绳」或「离绳」。用近景同时查看双手、整绳和球，核对绳股入槽和托绳手松开、接回绳尾的时刻。自动分析只估计搭脱，甩尾、卷绕和遮挡处的绕行需要对照原片标定。
+在 [4A 离绳回放](skills/yoyo-analysis/references/CALIBRATION.md#自由端)中，左上角按球轴接触标记显示「搭绳」或「离绳」。用近景同时查看双手、整绳和球，核对绳股入槽和托绳手松开、接回绳尾的时刻。自动分析只估计搭脱，甩尾、卷绕和遮挡处的绕行需要对照原片标定。
 
 单机位下，遮挡处的指位、绳股前后关系和绕轴顺序依赖估计。1A、4A、5A 绕后颈、过肘或从抬起的大腿下穿绳时，可按[身体绕行标注](skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)指定绳股经过的部位和入线方向。从不同视角核对绳股走向，再按[身体绕行诊断](skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)分别检查绳与头颈、胸肩、手臂及下半身的净距。抬腿和转身时，还可分左右检查手、前臂是否穿过腰臀或腿脚。更新求解器后，需要重新分析原视频才能更新已有动作。
 
@@ -56,41 +56,23 @@ node yoyo.mjs start
 
 上传和命令行分析会按原片摘要和组别自动匹配 `calibrations/<原片 SHA-256>/`，试算时可用 `--calibration` 指定独立目录。先从原片核对每颗球的[双杯与球轴](skills/yoyo-analysis/references/AXLE.md)。未标定的自动分析使用固定轴。
 
-所有组别共用[候选提取](skills/yoyo-analysis/references/CANDIDATES.md)。先运行 `node yoyo.mjs scratch`，替换下方目录、原片和组别。
-
-```text
-node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 3A
-node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --candidates scratch/run-example/frames/candidates.json --frames 0:1
-```
+从[能力矩阵](skills/yoyo-analysis/SKILL.md#能力矩阵)选择工程格式，再按[标准流程](skills/yoyo-analysis/SKILL.md#标准流程)提取候选、标定、求解和验收。已有回放可直接[校验与抽查](skills/yoyo-analysis/SKILL.md#校验与抽查)。
 
 `candidates.json` 的 `tracks[k].samples` 按球号保存逐帧坐标与置信度。先核对球心，再按 `cups.json` 的球号与帧号检查双杯。标定重算后，`review` 的 `axles[k]` 分别报告计划偏差和原片投影误差。候选和报告请重新生成，动作协议仍为 `yoyo/3`。
 
-**2A、3A** 使用[双绳标定](docs/annotation-flow.md#双绳标定)。目录中的 `paired.json` 共用一副骨架和时间轴，逐球记录轨迹与球轴，逐绳记录搭脱、收放和长度。食指与本球之间出现去回双股时，在对应轨迹上用 `fingerReturns` 指定分股区间和出槽方向。用 `depthOrder` 记录球心前后，用 `interlocks` 绑定两绳的共同折返点。搭上对侧球轴时，用 `crossMounts` 标明持续区间并在各绳路中写出球轴。普通投影交叉保持独立。用 `validate-calibration` 查看跨轴分段 `crossMountRuns` 和穿套间隔 `interlockGaps`。按[双球分析步骤](skills/yoyo-analysis/references/DUAL.md)重算并用 `review` 检查每球轴向、两绳支点和几何。双绳缺少逐线标注，线位验收状态为 `unavailable`。无原片时用 `diagnose`。
+**2A、3A** 使用[双绳标定](docs/annotation-flow.md#双绳标定)。目录中的 `paired.json` 共用一副骨架和时间轴，逐球记录轨迹与球轴，逐绳记录搭脱、收放和长度。食指与本球之间出现去回双股时，在对应轨迹上用 `fingerReturns` 指定分股区间和出槽方向。用 `depthOrder` 记录球心前后，用 `interlocks` 绑定两绳的共同折返点。搭上对侧球轴时，用 `crossMounts` 标明持续区间并在各绳路中写出球轴。普通投影交叉保持独立。用 `validate-calibration` 查看跨轴分段 `crossMountRuns` 和穿套间隔 `interlockGaps`。按[双球分析步骤](skills/yoyo-analysis/references/DUAL.md)填写路线并用 `review` 检查每球轴向、两绳支点和几何。双绳缺少逐线标注，线位验收状态为 `unavailable`。无原片时用 `diagnose`。
 
-**1A、4A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。可在 `takeCandidates` 中选择已核对的球和握点，5A 还可选配重。各组标定共用球体对头部、手臂和手指的避让约束，5A 另检查配重与球在相邻帧之间的最小间距。按画面求解时，持续绕指折返的两股在单侧搭轴或脱轴时仍沿用进出线的切线次序。各组回放在补偿球槽绕行长度时都会检查两手的掌面净距。用带有 `--substeps` 的 `review` 分别检查 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，定位相邻采样之间可能穿掌或穿指的绳股。`review` 还按逐线标注验收线位。
+**1A、4A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。可在 `takeCandidates` 中选择已核对的球和握点，5A 还可选配重。各组标定共用球体对头部、手臂和手指的避让约束，[配重检查](skills/yoyo-analysis/references/DIAGNOSTICS.md#配重检查)另核对配重到球和头部的扫掠净距。按画面求解时，持续绕指折返的两股在单侧搭轴或脱轴时仍沿用进出线的切线次序。各组回放在补偿球槽绕行长度时都会检查两手的掌面净距。用带有 `--substeps` 的 `review` 分别检查 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，定位相邻采样之间可能穿掌或穿指的绳股。`review` 还按逐线标注验收线位。
 
-下面用同一批观测试算一个名为 pickup 的假设。先用 `node yoyo.mjs scratch` 创建输出目录，替换示例路径、原片和假设名。只有一个假设时可以省略 `--hypothesis`，多个假设可用 selected 指定默认项。
+[双假设示例](skills/yoyo-analysis/references/CANDIDATES.md#同一份观测两种解释)展示了如何复用观测，只替换存在争议的接触。分层工程可用 `--hypothesis` 选取解释。双绳请按[功能边界](skills/yoyo-analysis/references/DUAL.md#功能边界)分目录复核。
 
-```text
-node yoyo.mjs inspect-calibration scratch/run-example/project --hypothesis pickup --frames 40:55
-node yoyo.mjs validate-calibration scratch/run-example/project --hypothesis pickup --video practice.mp4
-node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project --hypothesis pickup -o scratch/run-example/motion.json
-node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration scratch/run-example/project --hypothesis pickup --report scratch/run-example/review.json
-```
-
-复杂接触可加[相对深度](skills/yoyo-analysis/references/DEPTH.md)，绳芯可按经过 id 指定[股归属、拟合权重和留出复核](skills/yoyo-analysis/references/EVIDENCE.md)。两版动作使用同一观测基准，各自用 `review --report` 生成报告，再将两份报告传给 [compare-reviews](skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告) 比较目标区间。
+复杂接触可加[相对深度](skills/yoyo-analysis/references/DEPTH.md)，绳芯可按经过 id 指定[股归属、拟合权重和留出复核](skills/yoyo-analysis/references/LINE_EVIDENCE.md)。两版动作使用同一观测基准，各自用 `review --report` 生成报告，再将两份报告传给 [compare-reviews](skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告) 比较目标区间。
 
 当前仅接受 `yoyo/3`。求解、回放和几何检查按组别读取[模型清单](models/manifest.json)中的球型尺寸。绳头可系在中指，其余手指搭线沿指面绕行。标定记录支撑手指、沿指位置与绕行侧。自动搭指时，求解器参考上帧同股来向，随指骨转动延续绕行侧。用 `diagnose` 的 `supportTurns` 排查持续接触中的大角度转动。旧版动作需要用原片重新生成。详见[球、绳与手指的约束](docs/finger-contact.md)。
 
 每手存 20 个指节点，腕点从身体恢复。首帧给出球轴，后续只需写发生变化的球轴、收放状态和卷绕量。均匀采样可省略时间戳。标定使用具名的路线、步骤、深度和收放关键帧。
 
-```text
-node yoyo.mjs summarize motion.json
-node yoyo.mjs inspect motion.json --frames 40:55 --fields balls,strings,fingers
-node yoyo.mjs calibration-schema --layer hypotheses
-```
-
-[标定与试算](skills/yoyo-analysis/references/CALIBRATION.md) · [增量修订](skills/yoyo-analysis/references/PATCHES.md) · [几何和原片复核](skills/yoyo-analysis/references/DIAGNOSTICS.md)
+[标定与试算](skills/yoyo-analysis/references/CALIBRATION.md) · [增量修订](skills/yoyo-analysis/references/EDITING.md) · [几何和原片复核](skills/yoyo-analysis/references/DIAGNOSTICS.md)
 
 ## 源码导航
 

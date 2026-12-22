@@ -1,125 +1,107 @@
 ---
 name: yoyo-analysis
-description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/3 回放。根据原片、记录 ID 或动作文件追踪球位与绳路，排查绳与手指、胸肩、腰臀和双腿的穿插。为 2A、3A 分别跟踪双球与双绳，复核连续回旋、错拍收放和跨轴搭脱。为 4A 分开判断球的离绳、接绳和自由端交接。为 5A 分别跟踪球与配重，复核放手、换手、过球与接回。逐球核对候选轨迹、双杯方向与分段球轴，复核搭脱、滑移及身体绕行。
+description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/3 回放。从原片、记录 ID 或动作文件追踪球位、双杯、分段球轴与绳路，复核搭脱、滑移、身体绕行和穿插。支持双绳交叉与回旋、离绳抛接、自由绳尾及配重交接。
 ---
 
 # 悠悠球招式分析
 
-将原片可见事实、回放中的接触、求解器估计的遮挡深度分开说明。先读摘要和目标区间，再决定是否需要推理或完整诊断。
+先确认输入。新片需要视频和组别。已有工程从[标定与求解](#标定与求解)或[编辑](references/EDITING.md)开始。已有动作先[校验与抽查](#校验与抽查)，按问题读取局部，区分原片可见事实、标定推断与求解结果。
 
-| 任务 | 按需读取 |
+## 能力矩阵
+
+按项目根目录 `models/manifest.json` 的 `divisions[division]` 选择 `calibrationMode`，再叠加为真的能力。不要从球型推断组别。下表的组别由测试对照清单核验。
+
+| 清单条件 | 组别 | 输入与参考 |
+| --- | --- | --- |
+| `calibrationMode: layered` | 1A、4A、5A | [分层工程](references/CALIBRATION.md)分别保存观测、假设和约束 |
+| `calibrationMode: paired` | 2A、3A | [双绳工程](references/DUAL.md)共用骨架和时钟，逐绳填写轨迹与路线。先看[功能边界](references/DUAL.md#功能边界) |
+| `looping` | 2A | [连续回旋](references/DUAL.md#连续回旋)逐绳记录换向、错拍和收放 |
+| `freeEnd` | 4A | [自由端](references/CALIBRATION.md#自由端)分别判断球离绳和绳尾脱手 |
+| `counterweight` | 5A | [配重](references/CALIBRATION.md#配重)从 CW 追到 Y0，记录放手、交接和过球 |
+
+| 任务 | 适用范围与入口 |
 | --- | --- |
-| 2A 连续回旋、错拍收放与绕臂 | [逐绳复核回旋](references/DUAL.md#2a-连续回旋) |
-| 2A、3A 绕腕和绳股穿掌 | [双绳绕腕](references/DUAL.md#双绳绕腕)与[掌面诊断](references/DIAGNOSTICS.md#掌面与手腕) |
-| 2A、3A 双球交叉、独立出球、跨球搭轴与双绳验收 | [双球分析](references/DUAL.md) |
-| 4A 离绳、持尾与甩尾、抬腿穿绳 | [离绳分析](references/OFFSTRING.md) |
-| 5A 配重离手、过球、交接与扫掠 | [配重与单绳标定](references/FREEHAND.md) |
-| 新片提取球、配重、握点候选和补标 | [候选与观测表](references/CANDIDATES.md) |
-| 有原片时识别双杯、斜轴、水平动作和转向 | [球轴识别与校准](references/AXLE.md) |
-| 按事件标注搭脱、滑移、松圈，或只改几帧 | [时间线与局部编辑](references/TIMELINE.md) |
-| 指定某条线的股归属、拟合权重或留出复核 | [逐线证据](references/EVIDENCE.md) |
-| 标注球相对握点、配重或另一颗球的深度 | [相对深度](references/DEPTH.md) |
-| 导入导出、坐标和整绳约束 | [动作协议与 API](references/PROTOCOL.md) |
-| 逐帧标注、改变接触、重解 1A、4A 或 5A | [标定格式](references/CALIBRATION.md) 与 [指面标注示例](references/CALIBRATION.md#指面标注) |
-| 比较两个解、检查穿插、抽检某秒 | [几何诊断与原片验收](references/DIAGNOSTICS.md) |
-| 绕颈方向错误、跨肩穿模、漏掉绕肘 | [身体绕行标注](references/CALIBRATION.md#身体绕行) 与 [回放检查](references/DIAGNOSTICS.md#身体绕行) |
-| 重叠、绕臂、回股或遮挡争议 | [线位复核细则](references/LINE_REVIEW.md) |
+| 找球、握点、配重，判球槽朝向与遮挡层次 | 全部。读[候选表](references/CANDIDATES.md)、[球轴](references/AXLE.md)和[相对深度](references/DEPTH.md) |
+| 判断遮挡、重合、回股、搭指和滑移 | 全部。读[原片观察](references/LINE_EVIDENCE.md#观察记录)和[指面标注](references/CALIBRATION.md#指面标注)。双绳填各自的 `routes[].nodes` |
+| 写时间线、查工程窗口、修改路线或轨迹 | 仅分层。读[工程编辑](references/EDITING.md#修改分层工程)。独立观测表可单独[补描](references/EDITING.md#修改观测表) |
+| 指定股归属、拟合权重、留出集和直股，比较两版报告 | 仅分层。读[逐线证据](references/LINE_EVIDENCE.md)、[直股和配对](references/CALIBRATION.md#直股和配对)与[报告对照](references/DIAGNOSTICS.md#比较两版原片验收报告) |
+| 标注绕行或排查穿插 | 双绳用[绕腕](references/DUAL.md#双绳绕腕)，分层用[后颈、过肘与腿下](references/CALIBRATION.md#身体绕行)。全部可查[几何诊断](references/DIAGNOSTICS.md) |
+| 改已有动作的步骤、导入导出 | 全部。读[步骤文字](references/EDITING.md#修改动作步骤)和[动作协议与接口](references/PROTOCOL.md) |
 
-## 准备
+## 标准流程
 
-在含 `yoyo.mjs` 的项目或解压目录运行。准备 Node.js 22.12+ 和 uv，入口自动配置 Python 3.12。单独安装的技能也使用项目内的入口和同版本脚本。视频推理需要本地模型，读取动作、校验和诊断无需权重。
+在含 `yoyo.mjs` 的项目或解压目录运行。使用 Node.js 22.12+、uv 和同版本 Skill，入口自动配置 Python 3.12。首次写输出前创建工作目录。
 
 ```text
 node yoyo.mjs scratch
 ```
 
-这条命令新建目录并打印相对路径。将本文和参考文档中的 `scratch/run-example` 替换为实际输出，`practice.mp4` 换成原片。已有动作直接替换示例动作路径。相对路径以项目根目录为准。逐条执行并检查退出码，失败即停。优先用参数数组，终端中带空格的路径用双引号，无需激活环境、设置变量、管道或重定向。
+用打印的相对路径替换所有 `scratch/run-example`，将 `practice.mp4`、`-d` 后的示例组别、帧号和秒数换为实际值。保留原件，每版用未占用的新路径。逐条检查退出码，失败时先定位原因。优先用参数数组，带空格的路径加双引号。
 
-保留原件与不同候选，使用新路径写入结果。记录 ID 对应 `data/<id>/meta.json` 和 `motion.json`。有 assetId 时在 `data/assets/<assetId>/` 找 input.video 和 preview.mp4，parentId 指向修订来源。用原片摘要匹配标定，预览经过缩放转码，不能代替原片。
+记录 ID 对应 `data/<id>/meta.json` 和 `motion.json`。按 `assetId` 从 `data/assets/<assetId>/` 取 `input.video`，`parentId` 指向修订来源。用原片摘要匹配标定，转码后的 `preview.mp4` 只供预览。
 
-## 视频生成
+### 原片与候选
 
-只需视频和组别。始终按解码画面分析，即使素材本身已经镜像，也保留它的方向。不要询问或推断表演者现实中的惯用手、出球手或拍摄镜像状态，不翻转视频、坐标、球轴或手指引用。
-
-观察起手、接触、换层及片尾。按原片中的骨架连续跟踪 L/R，交叉和转身时沿肩、肘、腕确认同一只手。步骤中用「画面左侧」描述方向，用「系绳手」「托绳手」等描述分工。5A 从配重 CW 沿绳追到 Y0，按可见接触记录手指和脱手区间。标定时先标注原片，再看候选回投。示例组别按需替换。
-
-### 确认球心后，先校准球轴再判搭轴
-
-每次有原片的分析或修订都检查球轴，即使已有标定、自动回放通过校验或用户只指出搭脱问题。先读[球轴识别与校准](references/AXLE.md)。按原片逐球放大起手、稳定空转、搭脱前后、过头、转身和收球，记录能看到两杯的帧、看不清的区间和持续转向。不能从球心轨迹、绳线斜率或组别直接认定轴朝向镜头。
-
-1. 各组共用[候选与观测](references/CANDIDATES.md)。下方命令的 `-d` 取实际组别。先独立观察，再按 `candidates.json` 的 `tracks[].ball` 核对球心和握点。按同一球号查 `cups.json` 的独立曝光，核对杯心连线、槽缝和拖影。没有候选仍要看关键帧。
-2. 制作标定时，每球写明初始轴、`turns` 和依据。分层工程写在 `hypotheses.json` 的 `axle`，双绳工程写在 `paired.json` 的 `tracks[k].axle`。裁切后重新绑定摘要、时钟与首帧方向。
-3. 有标定时，校验并重建，用 [review](references/DIAGNOSTICS.md) 按球号检查 `axles[].mismatchedFrames` 和 `axles[].cupProjection`。逐段复核球槽入口与回股，注明未确认的分量与时段。
+视频推理需要本地模型。已有动作的读取、校验和诊断无需推理。新片的 `frames` 目录须尚不存在。
 
 ```text
 node yoyo.mjs models --check
 node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 ```
 
-需要初稿或已有匹配的标定时，执行 `node yoyo.mjs analyze practice.mp4 -d 1A -o scratch/run-example/motion.json`。当原片显示斜轴或转向而初稿未体现时，先完成分段标定与复核再交付。
+1. 按解码方向观察起手、换层、接触和片尾。即使素材已镜像也不翻转，不询问或推断现实惯用手或拍摄镜像状态。交叉和转身时沿肩、肘、腕保持骨架 L/R。用「画面左侧」描述方向，用「系绳手」「托绳手」描述分工。
+2. 先独立记录可见绳芯和遮挡，再用下方窗口按 `candidates.json` 的球号、握点和评分核对各轨迹。遮挡估计评分为 0。按 `cups.json` 的球号与帧号查独立曝光。没有候选仍需看关键帧。
 
-默认按原片摘要和组别匹配标定，1A、4A 系绳端由首条绳路确定。无标定时 analyze 使用固定球轴，只能作为初稿。observe 的双杯候选不会自动写入动作。用 `--raw` 跳过标定，或用 `--calibration 标定目录` 试算独立标定，两者互斥。自动 1A、3A 主要判断直连、对侧食指搭绳和再搭轴。自动 2A 保留中指到本球的直连。这三组仅在片头片尾尝试识别收放，片中[连续回旋](references/DUAL.md#2a-连续回旋)要逐绳标定。自动 4A 从连续曝光估计持尾与搭轴，保持常态和零卷绕，按[离绳分析](references/OFFSTRING.md)复核自由端、抛接和卷绕。自动 5A 在配重与球之间估计接触并约束整绳，收放保持常态。配重误追、脱手和接回需按[5A 标定](references/FREEHAND.md)复核。
+```text
+node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --candidates scratch/run-example/frames/candidates.json --frames 0:1
+```
 
-## 选择标定方式
+确认球心后，先[校准球轴](references/AXLE.md)再判搭轴。有原片的修订也要逐球看稳定空转、搭脱前后、过头、转身和收球时的杯心连线、槽缝与拖影。记录初始轴、转向 `turns`、可见帧和无法确认的分量。不能从球心轨迹或绳线斜率推断轴向。裁切后重新绑定摘要、时钟与首帧方向。
 
-- **双绳工程（2A、3A）**。按[双球分析](references/DUAL.md)复核 R10 → Y0、L10 → Y1，交叉时沿各自材料追踪。共享骨架和时间轴，逐绳标注搭脱与收放。用 `depthOrder` 记录两球前后，`interlocks` 记录穿套，`crossMounts` 配合各绳路线记录跨轴。核对 `interlockGaps` 和 `crossMountRuns`。用 `review --report` 配合 `--at` 同查原片与帧间，双绳报告没有逐线验收。
-- **分层工程（1A、4A、5A）**。按下表保存观测、假设和约束。4A 球轴只作可选中间支点，绳尾松开时使用 [FREE](references/OFFSTRING.md)。配重另见[离手标定](references/FREEHAND.md)。
+### 标定与求解
 
-### 制作或修订分层标定
+按[能力矩阵](#能力矩阵)选一种工程。下文用 `scratch/run-example/project` 指代标定目录，已有工程请替换路径。查结构用 `node yoyo.mjs calibration-schema --layer hypotheses`，按需换为 `observations`、`constraints`、`candidates` 或 `paired`。
 
-| 层 | 文件 | Agent 要回答的问题 |
-| --- | --- | --- |
-| 观测 | observations.json | 哪些像素看得清？标出绳芯、遮挡、球与配重，保留疑点 |
-| 推断 | hypotheses.json | 怎样解释这些画面？共享时间线或路线键，每种搭线解释写一项 cases |
-| 约束 | constraints.json | 采用什么尺度、材料长度、线位容差、留出集和直股约束？ |
-| 求解 | motion.json | 由 analyze 生成可播放的 yoyo/3，另用 review 核对 |
+- **分层工程**先完成 `observations.json`，再写 `hypotheses.json` 和 `constraints.json`。仅采纳已核对的 `candidates.json` 轨迹。共同时间线或路线键只写一次，争议片段按 `cases` 试算。已有标准文件名的目录可直接使用。输入分散时按[双假设示例](references/CANDIDATES.md#同一份观测两种解释)组装。
+- **双绳工程**写 `paired.json`。从 R10 到 Y0、L10 到 Y1 分别追踪材料，按证据标注穿套和跨轴。核对 `interlockGaps`、`crossMountRuns`。不同解释分目录试算。
+- **共用判断**沿绳头逐股追到末端。固定系绳只认开头的中指，回到同指的股另记支撑。先看首次折角、两侧出线和持续牵动，再定搭脱和绕行侧。只有投影交叉时保持自由股。先辨直股和松圈，再分配绳长。已知实测长度可在求解时加 `--cord-length 0.95`，双绳也可按 R、L 给两个值。余量大时先查误追、漏边、尺度与深度，不虚构卷绕。
 
-只查一层结构用 `node yoyo.mjs calibration-schema --layer hypotheses`，按需替换为 observations、constraints 或 candidates。
+```text
+node yoyo.mjs validate-calibration scratch/run-example/project --video practice.mp4
+node yoyo.mjs analyze practice.mp4 -d 1A --calibration scratch/run-example/project -o scratch/run-example/motion.json
+```
 
-1. 新片按[观测与双假设示例](references/CANDIDATES.md)先描线，再核对候选。已有工程用 inspect-calibration 读局部。观测行的 lines 是线名到像素折线的映射。改判接触时保留观测原件。
-2. 按[时间线](references/TIMELINE.md)给每次经过命名。4A 绳尾在手指和自由点之间切换时用 `routes` 记录各段。共同部分只写一次，存疑区间在各 case 的 edits 中用 setTimeline、setSupport 或 setShape 表达。明确某条线的股归属时，在该 case 中用 assignments 引用线名与两个支点名。只在有遮挡依据时加 depthOrder。
-3. 用 compile-calibration 将三个文件组装成目录，或直接使用已按固定文件名放好的目录。依次对每个假设运行 validate-calibration、analyze 和 review，三条命令使用同一 `--hypothesis 名称`，每版输出独立。compare-reviews 比较修改区间与边界的 edgeWindow，股归属改变时只看整绳误差。复核搭脱、余量和穿指后再决定 selected。
+分层选分支时，检查、编辑、校验、求解及原片复核使用同一 `--hypothesis 名称`，每版分别命名动作和报告。直股疑似被拉弯时，保持原片、标定和总长相同，分别用 `--length-mode adaptive` 与 `--length-mode fixed` 比较同股线位与松圈。
 
-## 分清系绳、搭绳和擦过
+**自动初稿**可跳过建工程和标定校验。省去 `--calibration` 及路径会按原片摘要和组别自动匹配标定，改用 `--raw` 则跳过匹配，也不传假设。无标定时轴向固定，双杯候选不会自动写入动作。普通系绳初稿主要估计直连、对侧食指和再搭轴，连续回旋初稿维持直连，两者仅在首尾尝试识别收放。自由端估计持尾和搭轴，配重估计两端之间的接触，两者保持常态。原片显示转向或复杂接触时先补标并重算。
 
-从绳头逐股追到末端。4A 单独核对球槽是否搭上和末端是否仍在指面。固定系绳时只有开头的 R10 或 L10 是系绳端，配重从 CW 起绳。其余手指接触都要绕指面，包括同一根系绳指上的回股。先跟踪绳在遮挡两侧的出线口和转折，再判断哪一指托起了哪一股。只有投影交叉时保留自由绳段。
-
-双绳把中间手指支点写入各自的 `routes[].nodes`。分层工程在 timeline 的 visits、pickup 或 slide 的 `ref` 中为每次搭线写 [support](references/CALIBRATION.md#指面标注)，用 `joint` 与 `along` 定位，`side` 指定绳经过的指面，`evidence` 写可见依据。看不清绕行侧用 `auto`，看不清是否搭线则分别试算并注明疑点。脱绳后移除该支点。由求解器生成接触坐标和绕行弧，勿把关节中心直接填进动作文件。
-
-发现绳从指下突然翻到指上时，先查搭指前的自由股、首次折角、持续接触和脱指。能确认从下方接入时写 `side: "down"` 并说明依据。用 `diagnose` 的 `supportTurns` 筛查持续指面转动，抽查 `player[].supportOffsets`。对照标定节点、求解点与实际绘制绳，分别判断提前搭指、支点翻转和插值偏移。没有穿指也可能绕错一侧。
-
-## 绕腕、绕头、过肘与腿下穿绳
-
-1. 先定位用户给出的秒数。用 `--at` 保留小数时刻，查看前后两帧和整段进入、保持、退出动作。原片只描可见绳芯，标清两侧出线、肘外缘折返及所属绳股。关闭镜像，以骨架侧和画面侧分别说明方向。
-2. 双绳工程在 `tracks[k].bodyWraps` 中标记[腕部绕行](references/DUAL.md#双绳绕腕)，将名称按材料顺序放入同轨迹的 `routes[].nodes`。逐绳复核入线、出线、被绕手侧和包角。分层工程读[时间线](references/TIMELINE.md)的 timeline 和 guides 窗口。只有像素点或球的前后关系时，检查是否漏标了身体绕行。后颈、肘部和大腿绕行在分层工程的 hypotheses.json 声明 [bodyWraps](references/CALIBRATION.md#身体绕行)，用 shape 的 via 指定绳股。绕颈核对进入侧和越顶高度，过肘核对手臂侧与入线方向。腿下穿绳时按 `legLifts` 复核抬腿和落脚，再看绳从哪侧进入及抽出。遮挡处注明推断依据，不能用增大绳长或放宽误差代替核对。
-3. 分开核对走向与穿插。背面观察后颈连续性，侧面复核胸肩、过肘和腿下深度。检查绳经过腰臀和双腿时的最小净距，尤其是转身和落脚阶段。对照源帧、帧间绳路及球槽补偿后的绘制路径。走向不符时查绕行标注，接触处净距为负时查姿态和几何约束，仅绘制路径异常时查球槽补偿。[诊断字段与示例](references/DIAGNOSTICS.md#身体绕行)给出判断依据。交付时分别说明几何结果和原片可见程度。
-4. 手从腿下接绳或经过腰臀时，在源帧和 `--at` 采样里分左右检查手、前臂与下半身的净距。结合原片区分贴靠和穿插，单独记录姿态疑点。
-
-## 先判断直股，再分配绳长
-
-1. 先核对球、手和配重的位置与置信度。高速段回看前后独立曝光，遮挡估计写 0。保持原片坐标，避免用绳长补偿错跟。
-2. 双绳按轨迹填写局部 `guides` 和共享穿套点。本球经手指折返本球时，按[绕指双股](references/DUAL.md#绕指双股)填写各自的 `fingerReturns`。分层工程在 `observations[].lines` 分开画各条可见绳芯。沿材料顺序识别相邻支点。清楚的直股可用 [straightSpans](references/CALIBRATION.md#直股和配对) 指定。真实翻圈保留弧顶和两侧导向点，重合股保持各自的经过顺序。局部可见标为 partial。
-3. 各组默认按画面求解，标定可指定模式。已知总长时用 `--cord-length 0.95`，2A、3A 可按右、左给两个值。用 `summarize` 查看 `cordLengthsM`、`maxUnresolvedM`，再用 `inspect --fields balls,strings,wound,unresolved` 定位余量大的帧。逐股复核漏边、摄像尺度、支点和深度，不把未知余量填成卷绕量。
-4. 怀疑直线被拉弯时，保持原片、标定和整绳长度相同，分别加 `--length-mode adaptive` 与 `--length-mode fixed` 输出到不同文件。按[诊断说明](references/DIAGNOSTICS.md)比较同股线位、帧间、球槽和真实松圈。使用过的标线只能说明拟合程度。
-
-## 读取与修订
+### 校验与抽查
 
 ```text
 node yoyo.mjs validate scratch/run-example/motion.json
 node yoyo.mjs summarize scratch/run-example/motion.json --geometry
-node yoyo.mjs inspect scratch/run-example/motion.json --frames 40:55 --fields balls,fingers,phase
-node yoyo.mjs inspect scratch/run-example/motion.json --time 1.5:2.0 --fields L,R,axes
+node yoyo.mjs inspect scratch/run-example/motion.json --frames 0:1 --fields balls,axes,strings,fingers,phase,wound,unresolved
 ```
 
-范围包含两端，帧号从 0 开始。摘要的 `segments` 按接触顺序、指面标注和收放状态分段。看 `orderedRefs` 追踪每一股，查同序的 `supports` 确认各绳的指节、位置与绕行侧。`--geometry` 增加源帧检查。用 `inspect --fields fingers` 查看接触坐标、相对指骨的偏移和穿透明细，必要时加 `strings` 展开全部折点。
+帧号从 0 起，区间含两端，可将帧窗口换成 `--time 1.5:2.0`。用 `segments[].orderedRefs` 和 `supports` 核对股序、指节与绕行侧，查 `cordLengthsM` 和 `maxUnresolvedM`，再按帧读 `unresolved` 定位余量。按需加入 `L,R` 或 `weight,weightConfidence`。
 
-- **修订标定**。按[时间线](references/TIMELINE.md)读取目标假设的局部窗口，预览补丁后另存工程。用新目录重新分析和复核。原片补描只改[观测表](references/CANDIDATES.md)，再核对引用和摘要。
-- **只改已有动作的步骤文字**。对 motion.json 使用 [updateStep](references/PATCHES.md)，校验并核对动作的 frames 保持不变。要让下次求解也采用新文案，另行修订假设中的步骤。
+有原片、匹配标定和相同采样时钟时执行原片复核。需三栏对照视频时追加 `-o scratch/run-example/projection.mp4`。
+
+```text
+node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration scratch/run-example/project --substeps 16 --at 0 --report scratch/run-example/review.json
+```
+
+仅查动作几何、缺少匹配标定或时间轴已改时，使用下面的命令。只查源帧可省略 `--substeps` 和 `--at`。
+
+```text
+node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 16 --at 0 --report scratch/run-example/geometry.json
+```
+
+用实际搭脱、换向、近手、抬腿和遮挡前后的秒数替换 `--at 0`，含相邻源帧和帧间小数时刻。按[诊断说明](references/DIAGNOSTICS.md)解读。命令成功只说明生成了结果。
 
 ## 验收和交付
 
-校验最终文件。对照 `issues.penetrationFrames`、`issues.handShellCollisions`、`issues.armCollisions` 和 `issues.lowerBodyCollisions`，对回旋换向、搭脱、回股和高速遮挡区间按[诊断说明](references/DIAGNOSTICS.md)检查帧间与实际绘制绳。近手或绕腕时，即使采样点无碰撞，也要查看 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，加密采样核对换侧是否连续。分绳核对[掌面与手腕](references/DIAGNOSTICS.md#掌面与手腕)的源帧、帧间和实际绘制路径。涉及跨腿时，结合原片核对绳股经过腿前、鞋底和腿后的先后顺序与绕行方向。查看 `subframes.handLowerBodyReviewSeconds` 和源帧手、前臂净距，复核只在两帧之间发生的穿插。分别报告结构、几何及线位覆盖，列出原片证据、不确定区间、修订范围和未检查项。按实际出现的出球、回旋换向、搭脱、换层或回收划分教学步骤，注明手指、绳股与球槽的配合。给出文件位置、组别、时长、帧数和步骤摘要。没有原片时明确无法验证真实轨迹。
-
-复核时关闭「镜像」，用正面视角对照原片。镜像仅改变模型及其接触提示，原片、步骤文字、导出文件和诊断坐标始终保持原方向，无须另存镜像回放。
-
-按用户指定位置交付，否则放入独立的 `replays/<片名>/<版本>/`。仅用户要求导入时创建记录。确认原记录有预览且时间轴一致才使用 original 参数。核对新 ID 和视频标志，可用 `/?clip=新ID&t=秒数&view=hands` 定位。
+1. 检查 `issues` 中的 `penetrationFrames`、`handShellCollisions`、`armCollisions` 和 `lowerBodyCollisions`。分绳查源帧、帧间和实际绘制路径，包括 `ballSurface.handSweepReview`、`fingerSweepReview`。跨腿时核对腰臀、腿脚、手和前臂，查 `subframes.handLowerBodyReviewSeconds`。净距通过仍需核实绕向。
+2. 按能力加查[自由端搭脱](references/DIAGNOSTICS.md#自由端检查)、[双绳交叉](references/DIAGNOSTICS.md#双绳检查)或[配重检查](references/DIAGNOSTICS.md#配重检查)。配重需查 `weightTrack` 的球体与头部扫掠、交接时绳股与手的净距，另以原片核对配重与手的接近和夹持。
+3. 原片报告逐球查 `axles` 和 `supportAudit`。仅分层报告按[线位输出](references/LINE_EVIDENCE.md#线位输出)列双向覆盖和超限。关闭镜像，正面对照原片，侧面和背面复核深度。镜像只影响显示，原片、导出动作和诊断坐标保持原方向。分别报告结构、几何、原片证据、推断、修订范围和未检查项。没有原片时说明无法核实真实轨迹。
+4. 按实际出球、换向、搭脱、换层和回收写教学步骤，注明手指、绳股和球槽的配合。交付文件位置、组别、时长、帧数与步骤摘要。优先用指定位置，否则放入独立的 `replays/<片名>/<版本>/`。可复用标定按原片小写摘要放入 `calibrations/<sha256>/`，保留已有版本。仅应用户要求[导入](references/PROTOCOL.md)，确认原记录有预览且时钟一致才传 `original`。核对新 ID 和视频标志，可用 `/?clip=新ID&t=秒数&view=hands` 定位。

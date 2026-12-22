@@ -34,17 +34,19 @@ node yoyo.mjs start
 
 ### 共用的标定流程
 
+[能力矩阵](../skills/yoyo-analysis/SKILL.md#能力矩阵)按 `models/manifest.json` 的 `divisions` 路由。[标准命令](../skills/yoyo-analysis/SKILL.md#标准流程)集中维护，参考页补充各格式的字段和专用操作。`test_skill_examples.py` 核对矩阵、文档链接和标定示例。
+
 `observe --candidates` 按 manifest 的 `calibrationMode` 开放。`extract_pixels` 对独立曝光追踪，再还原采样时钟。`Candidates.tracks` 按零基球号保存 `ball` 和 `samples`，`weight` 单独保存配重。`checked_candidates` 核对摘要、时钟、球号、各轨迹帧数、握点和重复曝光。`inspect-calibration` 可按窗口读取候选。分层工程用 `takeCandidates` 选择已核对的估计，双绳工程将复核结果填入各自的 `tracks[k].ball`。
 
 两种输入经 `BoundPlan` 统一校验步骤、握点、深度时钟和相对顺序，逐球展开 `AxlePlan` 为帧号、球号索引的向量。`RopePlan` 逐绳检查端点、导向点、遮挡、接触顺序和收放。`resolve_depth` 先按每颗球的轮廓和 `behind` 标注计算骨架避让范围，再处理双球或配重约束。配重组将球心深度的 ±80 毫米窗口与骨架范围取交集，再结合 `depthOrder` 选择配重扫掠的前后侧。两端位置变化快，保留深度极值。指面拟合复用手部采样及避让半径，标定时只搜索握点调整，不再单帧移动配重和球心。`validate-calibration` 返回组别、原片摘要、帧数、帧率、球数及标定摘要，双绳另含穿套间隔和跨轴分段。
 
 [双杯方向检测](../copycat/analysis/cups.py)由 observe 和 review 共用。前者按肩宽估计尺度，`cups.json` 以 `ball`、`frame` 标识各独立曝光的候选。后者按标定尺度和球心重测。`axles[k].cupProjection` 只检查可见的二维投影，`mismatchedFrames` 逐帧核对计划。`supportAudit` 按绳检查支点。双绳缺少逐线观测，`coverage.verificationStatus` 为 `unavailable`。原片线位对比和 `compare-reviews` 仅适用于分层报告。
 
-### 2A、3A 双绳
+### 双绳工程
 
 [双绳标定流程](annotation-flow.md#双绳标定)使用 `node yoyo.mjs calibration-schema --layer paired` 输出的 `PairedSpec`。`validate-calibration` 和 `analyze --calibration` 读取目录中的 `paired.json`。`PairedPlan` 校验两条轨迹与各自的端点和接触变化，复用两份 `RopePlan`。标定中的 `crossMounts` 声明持续跨轴的起止和证据。`motion.cross_mount_runs` 从每帧两条材料路径提取对方球轴支点，供标定与回放诊断共用。`PairedPlan` 检查声明和实际覆盖相等，拒绝区间内的空帧和相邻帧无共同跨轴绳的换股。`validate-calibration` 与 `diagnose` 返回 `crossMountRuns`，含首尾无跨轴的区间。该字段只描述对方球轴的访问。动作文件仍按原有 `strings` 编码，播放器按材料顺序配对共同球轴支点。
 
-未标定时，`looping` 使 2A 保持从中指到本球的直连，球靠近另一只手时也不自动添加搭指或搭轴。双绳各自调用 `phase_schedule`，仅尝试识别片头出球和片尾回收。标定时由同一函数展开两组 `phases`，支持[连续回旋中的错拍收放](../skills/yoyo-analysis/references/DUAL.md#2a-连续回旋)。
+未标定时，`looping` 使 2A 保持从中指到本球的直连，球靠近另一只手时也不自动添加搭指或搭轴。双绳各自调用 `phase_schedule`，仅尝试识别片头出球和片尾回收。标定时由同一函数展开两组 `phases`，支持[连续回旋中的错拍收放](../skills/yoyo-analysis/references/DUAL.md#连续回旋)。
 
 2A、3A 的 `tracks[k].bodyWraps` 仅接受 [wrist 绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)。`WristWrap` 要求各关键帧的包角同号，绝对值大于零且小于一圈。`PairedPlan` 检查名称、时钟和展开后的节点数，并计算穿套点在展开后路线中的位置。`reconstruct_pair` 根据当前前臂姿态调用 `armcord.wrist_arc`，将路线中的名称替换为从入线到出线的三维折线。弧段计入本绳长度，动作文件沿用 `yoyo/3` 的 `strings`。后颈、肘部和大腿绕行保留在单绳分层标定中。
 
@@ -56,16 +58,18 @@ node yoyo.mjs start
 
 `reconstruct_pair` 用同一副骨架拟合两手，`resolve_depth` 将 `depthOrder` 的 Y0 相对 Y1 前后约束与球体扫过区域的避让距离合并。无投影重叠时仍保留指定的球心间距。连续重叠区间内排序一致，显式顺序优先于初始深度。逐绳的 `guideDepthMm` 在本球最终深度上定位开放回股，未标注的折点按投影弧长插值。按 `interlocks` 生成两束正交的折返绳段，逐绳求解长度和指面后再检查球心顺序。回放仍为 `yoyo/3` 的三维折线。浏览器和离线播放器都从成对绳弯的接近方向及距离识别折返段，在插值及球槽补偿时保护这些点。相扣刚形成或正在解除时，保留折点在插值绳路上的位置。按画面重采样从中指引出的绳股时，先对齐两帧中离开系绳点的第一条自由边，再合并后续采样点。双绳 `validate-calibration` 从 `PairedPlan.interlocks` 汇总 `interlockGaps`，列出两段相扣之间所有穿套约束均为空的连续区间（零基帧号，含首尾）。这是复查提示，允许真实脱出后再次入套。用 `diagnose --substeps` 和 `--at` 覆盖这些区间及其边界，核对[双绳几何](finger-contact.md#如何复核)。
 
-### 1A、4A、5A 单绳
+### 分层工程
 
-[分层标注与实际试算](annotation-flow.md#1a4a5a-分层标注)记录各层职责、仿真约束及两个假设的对照。省略 `--layer` 的 `calibration-schema` 与 `/api/calibration-schema` 提供同一份单绳 Project Schema，顶层属性对应各独立文件的内容。`project.resolve` 核对文件摘要并编译选定的 case，`CalibrationPlan` 是内部求解输入。
+[分层标注与实际试算](annotation-flow.md#分层标注)记录各层职责、仿真约束及两个假设的对照。省略 `--layer` 的 `calibration-schema` 与 `/api/calibration-schema` 提供同一份单绳 Project Schema，顶层属性对应各独立文件的内容。双绳目录直接由 `load_paired` 加载，不走分层的[窗口与补丁](../skills/yoyo-analysis/references/EDITING.md)。`project.resolve` 核对文件摘要并编译选定的 case，`CalibrationPlan` 是内部求解输入。
+
+`Hypotheses` 和 `Constraints` 描述分层输入的字段并集。`FreehandSpec` 继承 `CommonSpec`，没有 `TiedGeometry` 和 `TiedLimits`。其中袖面锚点和绕臂转搭依赖 `hand`，配重没有这个固定侧别。`guideDepthMm` 在分层计划中依赖 `traced`。其他字段也受模型限制，不能从共用求解代码推断已支持。见[配重字段边界](../skills/yoyo-analysis/references/CALIBRATION.md#配重字段边界)。
 
 1. [候选轨迹](../skills/yoyo-analysis/references/CANDIDATES.md)与自动分析共用 extract_pixels。observe 加 `--candidates -d 1A` 时独立存放逐帧估计和待标观测。inspect-calibration 对观测表按原始字节、对标定目录按各层摘要和所选假设生成 baseSha256，支持查询观测表和标定目录。setObservations 允许逐段填表。compile-calibration 校验所选假设并将输入原样保存为新目录。仅采纳显式选中的候选轨迹，优先保留原片实测值，拒绝未审阅的 pending。
-2. [时间线](../skills/yoyo-analysis/references/TIMELINE.md)将 visits、events 和 shape 编译为有序路线。显式 ids 区分同指和同轴的多次经过，指面求解在连续命名的帧间沿用同一次经过的绕行先验。未命名的分段窗口给出局部编号。绳形以实际经过之间的自由点表示。arm 在松圈展开时保留袖面锚点，不参与直股编号。apply-patch 使用完整基准摘要并校验整批修改，`--preview` 返回变化的存储键。补丁中 setTimeline 全区间替换，setSupport 和 setShape 只改指定经过或股，setTracks 覆盖轨迹行。关键帧之间会重新插值。
+2. [时间线](../skills/yoyo-analysis/references/EDITING.md#修改分层工程)将 visits、events 和 shape 编译为有序路线。显式 ids 区分同指和同轴的多次经过，指面求解在连续命名的帧间沿用同一次经过的绕行先验。未命名的分段窗口给出局部编号。绳形以实际经过之间的自由点表示。arm 在松圈展开时保留袖面锚点，不参与直股编号。apply-patch 使用完整基准摘要并校验整批修改，`--preview` 返回变化的存储键。补丁中 setTimeline 全区间替换，setSupport 和 setShape 只改指定经过或股，setTracks 覆盖轨迹行。关键帧之间会重新插值。
 3. depthOrder 将球与握点或配重的有据前后关系转成允许的深度范围，手部拟合完成后再次核实。编译器把 constraints.lines 和所选假设的 assignments 按帧号、线名合成内部 lineHints。只供复核的线不进入拟合。回放仍为 yoyo/3，不向播放器输出标注 id、证据或候选。
 4. [验收对照](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)将报告绑定到原片、采样轴、标定、观测和回放。compare-reviews 支持相同参考下的局部线位与整片几何比较。相邻帧的显示网格仍按原播放器的接触匹配规则生成，指定股的源帧误差与播放器整绳误差分开报告。
 
-[4A 离绳](../skills/yoyo-analysis/references/OFFSTRING.md)按 `freeEnd` 区分绳尾和球轴。自动路径用 `offstring_contacts` 从连续独立曝光估计托绳及搭轴，沿用常态和零卷绕。标定的 `RopePlan` 把末端手指计入接触变化，`FREE` 仅指向松开的绳尾。重建时绳尾深度先沿用最后一个支点。标定和自动路径共用整绳预算与指面求解。绘制时根据中间 Y0 访问处理球槽，离绳后保留独立的球心轨迹。
+[4A 离绳](../skills/yoyo-analysis/references/CALIBRATION.md#自由端)按 `freeEnd` 区分绳尾和球轴。自动路径用 `offstring_contacts` 从连续独立曝光估计托绳及搭轴，沿用常态和零卷绕。标定的 `RopePlan` 把末端手指计入接触变化，`FREE` 仅指向松开的绳尾。重建时绳尾深度先沿用最后一个支点。标定和自动路径共用整绳预算与指面求解。绘制时根据中间 Y0 访问处理球槽，离绳后保留独立的球心轨迹。
 
 下列命令可查看结构和定向运行 Python 测试。提交前仍运行完整 `node yoyo.mjs test`，包含 JavaScript 契约。
 
@@ -97,7 +101,7 @@ node yoyo.mjs test -p test_skill_diagnose.py
 - `analysis.analyze.candidates` 在 HSV 色相首尾搜索红球，用当前球型直径估计色块尺度，再检查色差与周围背景，减少肤色、印花和标志误检。各组共用同一候选筛选。
 - 分层标定的 `adaptive` 模式下，`surface.register` 用 `fingers.hand_shell_penetrations` 比较候选握点，先比较最深穿透量，再比较线位。严格等长时局部调手可能将余量推到相邻绳股，仍按线位选择并独立诊断掌面。
 
-- 解析接收原片和组别，各组均可选绳长模式与整绳米数。按解码画面保留方向，L/R 始终跟随骨架。单球自动追踪用片头有效球位与手部的距离、可见绳段估计起手位置，缺乏证据时参考初始手部高度。2A、3A 固定按 R、L 排列，5A 的第二个目标是配重。[5A 标定](../skills/yoyo-analysis/references/FREEHAND.md) 单独记录配重轨迹、深度和评分。1A 和 4A 标定由首条路线的 R10 或 L10 确定系绳端。
+- 解析接收原片和组别，各组均可选绳长模式与整绳米数。按解码画面保留方向，L/R 始终跟随骨架。单球自动追踪用片头有效球位与手部的距离、可见绳段估计起手位置，缺乏证据时参考初始手部高度。2A、3A 固定按 R、L 排列，5A 的第二个目标是配重。[5A 标定](../skills/yoyo-analysis/references/CALIBRATION.md#配重) 单独记录配重轨迹、深度和评分。1A 和 4A 标定由首条路线的 R10 或 L10 确定系绳端。
 - 「镜像」对三维场景中的整个动作组做 X 轴反射。摄像机焦点和手指提示跟随反射，物理计算、关节引用、原片、步骤文字和导出数据保持原方向。
 
 - 人体用固定骨长、双臂逆运动学和躯干避让。双耳、双眼与鼻尖共同确定头部朝向。默认是站姿，脚踝出画时依据膝盖估计站距，无法据此复原真实步法。
