@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from copycat.checks.ballcheck import audit_ball, hand_sweep_review
+from copycat.checks.ballcheck import audit_ball, sweep_review
 from copycat.checks.diagnostics import diagnose
 from copycat.editing import summary
 from copycat.motion import CORD_RADIUS, RIG, Motion
@@ -26,30 +26,30 @@ def open_hand():
 
 class HandShell(unittest.TestCase):
     def test_sweep_detects_side_switch_between_two_clear_drawn_paths(self):
-        hands = dict(L=open_hand()+1,R=open_hand())
+        hands = dict(body=np.zeros((17,3)),L=open_hand()+1,R=open_hand())
         first = np.array([[-.15,.05,.04],[.15,.05,.04]])
         last = np.array([[-.15,.05,-.04],[-.12,.05,-.04],[.15,.05,-.04]])
         path = ["L10","Y0"]
         for points in (first,last):
             self.assertFalse(hand_shell_penetrations(hands,points,path,1))
-        hit, = hand_sweep_review((hands,first),(hands,last),path,1)
+        hit, = sweep_review((hands,first),(hands,last),path,1)
         self.assertEqual((hit["side"],hit["cord"]),("R",1))
         self.assertLess(hit["clearanceMm"],-2*CORD_RADIUS*1000)
         moved = {s:h-[0,0,.08] for s,h in hands.items()}
-        self.assertFalse(hand_sweep_review((hands,first),(moved,last),path,1))
+        self.assertFalse(sweep_review((hands,first),(moved,last),path,1))
 
     def test_sweep_catches_the_departing_leg_when_index_support_is_stationary(self):
         hand = open_hand()
         hand[5:9] = [[.05,.09,0],[.05,.12,0],[.05,.15,0],[.05,.17,0]]
-        hands = dict(L=open_hand()+1,R=hand)
+        hands = dict(body=np.zeros((17,3)),L=open_hand()+1,R=hand)
         support = [.038,.15,0]
         path = ["L10",dict(joint="R7",point=support,along=0,side="left"),"Y1"]
         def route(z):
             return np.array([[0,.15,0],support,[.038,.15,z],[.08,.15,z]])
         first,last = route(.012),route(-.012)
         for points in (first,last):
-            self.assertFalse(hand_sweep_review((hands,points),(hands,points),path,1))
-        hit, = hand_sweep_review((hands,first),(hands,last),path,1)
+            self.assertFalse(sweep_review((hands,points),(hands,points),path,1))
+        hit, = sweep_review((hands,first),(hands,last),path,1)
         self.assertEqual((hit["digit"],hit["cord"]),("RIndex",1))
         self.assertLess(hit["clearanceMm"],-9)
 

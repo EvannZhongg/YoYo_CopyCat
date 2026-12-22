@@ -353,14 +353,19 @@ def reconstructed(points, scores, times, spec):
             f["weight"] = rounded(w)
             f["weightConfidence"] = q
     bounds, = resolve_depth(frames, spec)
-    for f,route in zip(frames,expanded_routes,strict=True):
+    for i,(f,route) in enumerate(zip(frames,expanded_routes,strict=True)):
         if route[-1] == "FREE":
-            # A free tip has no measured depth. Continue the working plane
-            # of the last pin, even when the ball is in flight.
             path = f["strings"][0]
-            pin = next(k for k in reversed(path) if isinstance(k,(str,tuple)) and
-                       not (isinstance(k,str) and k.startswith("~")))
-            path[-1] = (*path[-1][:2], anchor(f,pin)[2])
+            offset = spec.rope.offsets.get(i,{}).get("FREE")
+            if offset is None:
+                pin = next(k for k in reversed(path) if isinstance(k,(str,tuple)) and
+                           not (isinstance(k,str) and k.startswith("~")))
+                z = anchor(f,pin)[2]
+            else:
+                # The released tip can still be on the near side of a thigh
+                # when its last support changes from the axle to the hand.
+                z = f["balls"][0][2]+offset/1000
+            path[-1] = (*path[-1][:2], z)
         release_guides(f,route)
         round_loops(f,route,spec.get("curves",[]))
         projected_depth(f)

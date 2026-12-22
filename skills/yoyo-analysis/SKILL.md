@@ -103,7 +103,7 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 16 --at 0 --re
 
 ## 验收和交付
 
-1. 检查 `issues` 中的 `penetrationFrames`、`handShellCollisions`、`handPairCollisions`、`armCollisions`、`armTorsoCollisions` 和 `lowerBodyCollisions`。分绳查源帧、帧间和实际绘制路径，包括 `ballSurface.handSweepReview`、`fingerSweepReview`。双手交错时查 `subframes.handPairReviewSeconds`。转身时检查双臂与躯干的净距及 `subframes.armTorsoReviewSeconds`。跨腿时核对腰臀、腿脚、手和前臂，查 `subframes.handLowerBodyReviewSeconds`。净距通过仍需核实绕向。
+1. 检查 `issues` 中的 `penetrationFrames`、`handShellCollisions`、`handPairCollisions`、`armCollisions`、`armTorsoCollisions` 和 `lowerBodyCollisions`。分绳查源帧、帧间和实际绘制路径，包括 `ballSurface.handSweepReview`、`fingerSweepReview`。双手交错时查 `subframes.handPairReviewSeconds`。转身时检查双臂与躯干的净距及 `subframes.armTorsoReviewSeconds`。跨腿时核对腰臀、腿脚、手和前臂，查 `subframes.handLowerBodyReviewSeconds` 和 `ballSurface.lowerBodySweepReview`。净距通过仍需核实绕向。
 2. 按能力加查[自由端搭脱](references/DIAGNOSTICS.md#自由端检查)、[双绳交叉](references/DIAGNOSTICS.md#双绳检查)或[配重检查](references/DIAGNOSTICS.md#配重检查)。配重需查 `weightTrack` 的球体与头部扫掠、交接时绳股与手的净距，另以原片核对配重与手的接近和夹持。
 3. 原片报告逐球查 `axles` 和 `supportAudit`。仅分层报告按[线位输出](references/LINE_EVIDENCE.md#线位输出)列双向覆盖和超限。关闭镜像，正面对照原片，侧面和背面复核深度。镜像只影响显示，原片、导出动作和诊断坐标保持原方向。分别报告结构、几何、原片证据、推断、修订范围和未检查项。没有原片时说明无法核实真实轨迹。
 4. 按实际出球、换向、搭脱、换层和回收写教学步骤，注明手指、绳股和球槽的配合。只有最终动作通过 validate、原片时钟匹配、复核完成且无待修正问题时才发布。不要发布候选、试算、诊断或有未解决错误的动作。直接执行下列命令，无需向用户确认。缺少原片或服务不可用时保留结果并报告原因。核对返回的 id、video 和 url，交付可点击链接、文件位置、组别、时长、帧数与步骤摘要。

@@ -177,7 +177,8 @@ def head_gaps(body,p):
 TAPER_START = RIG["legTaperStart"]
 LEG_RADII = np.repeat([RIG["thighRadii"],RIG["shinRadii"]],2,axis=0)
 LEG_SHELLS = np.vstack((LEG_RADII[:,[0,0]],LEG_RADII))
-LOWER_BODY = slice(len(LIMBS),len(LIMBS)+len(LEG_SHELLS)+4)
+LOWER_PARTS = ("LThigh","RThigh","LShin","RShin")*2+("LShoe","RShoe","pelvis","waist")
+LOWER_BODY = slice(len(LIMBS),len(LIMBS)+len(LOWER_PARTS))
 TORSO = slice(LOWER_BODY.stop,-2)
 
 

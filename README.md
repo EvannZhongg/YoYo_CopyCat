@@ -9,6 +9,7 @@ Turn a yo-yo practice video into a 3D replay you can rotate, slow down and compa
 ## Features
 
 - **Arm and hand clearance**. The solver checks both arms against the turning torso and adjusts palm orientation during paired wrist wraps. The [diagnostic report](skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行) flags possible intersections between hands at source frames and during playback.
+- **Leg passes**. The [playback checks](skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行) flag a string that jumps across a leg between two clear samples. For offstring releases, you can [mark the loose tip's depth](skills/yoyo-analysis/references/CALIBRATION.md#自由端) independently of the hand.
 - **3D replay from a single camera**: reconstructs the skeleton, hands, yo-yos, string routes, axle contacts and trajectories, then plays them as an interactive 3D scene.
 - **Practice tools**: free rotation and zoom, preset views, mirror mode for opposite-handed practice, step breakdown, step looping, 0.25×–2× speed and frame stepping.
 - **Original video comparison**: the source video overlay stays frame-synchronized with the 3D replay.

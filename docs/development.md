@@ -70,7 +70,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 [分层标注与实际试算](annotation-flow.md#分层标注)记录各层职责、仿真约束及两个假设的对照。省略 `--layer` 的 `calibration-schema` 与 `/api/calibration-schema` 提供同一份单绳 Project Schema，顶层属性对应各独立文件的内容。双绳目录直接由 `load_paired` 加载，不走分层的[窗口与补丁](../skills/yoyo-analysis/references/EDITING.md)。`project.resolve` 核对文件摘要并编译选定的 case，`CalibrationPlan` 是内部求解输入。
 
-`Hypotheses` 和 `Constraints` 描述分层输入的字段并集。`FreehandSpec` 继承 `CommonSpec`，没有 `TiedGeometry` 和 `TiedLimits`。其中袖面锚点和绕臂转搭依赖 `hand`，配重没有这个固定侧别。`guideDepthMm` 在分层计划中依赖 `traced`。其他字段也受模型限制，不能从共用求解代码推断已支持。见[配重字段边界](../skills/yoyo-analysis/references/CALIBRATION.md#配重字段边界)。
+`Hypotheses` 和 `Constraints` 描述分层输入的字段并集。`FreehandSpec` 继承 `CommonSpec`，没有 `TiedGeometry` 和 `TiedLimits`。其中袖面锚点和绕臂转搭依赖 `hand`，配重没有这个固定侧别。分层计划的 `guideDepthMm` 在 `traced` 内限于内部折点。非实测帧只可标当前路线末端 `FREE` 相对球心的毫米偏移。求解器在球体避让后、折点深度插值前应用该估计，绳长与身体避让仍可修正它。其他字段也受模型限制，不能从共用求解代码推断已支持。见[配重字段边界](../skills/yoyo-analysis/references/CALIBRATION.md#配重字段边界)。
 
 1. [候选轨迹](../skills/yoyo-analysis/references/CANDIDATES.md)与自动分析共用 extract_pixels。observe 加 `--candidates -d 1A` 时独立存放逐帧估计和待标观测。inspect-calibration 对观测表按原始字节、对标定目录按各层摘要和所选假设生成 baseSha256，支持查询观测表和标定目录。setObservations 允许逐段填表。compile-calibration 校验所选假设并将输入原样保存为新目录。仅采纳显式选中的候选轨迹，优先保留原片实测值，拒绝未审阅的 pending。
 2. [时间线](../skills/yoyo-analysis/references/EDITING.md#修改分层工程)将 visits、events 和 shape 编译为有序路线。显式 ids 区分同指和同轴的多次经过，指面求解在连续命名的帧间沿用同一次经过的绕行先验。未命名的分段窗口给出局部编号。绳形以实际经过之间的自由点表示。arm 在松圈展开时保留袖面锚点，不参与直股编号。apply-patch 使用完整基准摘要并校验整批修改，`--preview` 返回变化的存储键。补丁中 setTimeline 全区间替换，setSupport 和 setShape 只改指定经过或股，setTracks 覆盖轨迹行。关键帧之间会重新插值。
@@ -109,13 +109,13 @@ node yoyo.mjs test -p test_skill_diagnose.py
 - 人体用固定骨长、双臂逆运动学和躯干避让。双耳、双眼与鼻尖共同确定头部朝向。默认是站姿，脚踝出画时依据膝盖估计站距，无法据此复原真实步法。
 - 手部在同一个掌部坐标系内拟合 21 个点。食指到小指的指根保持固定间距，拇指单独对掌。求解器同时考虑关键点置信度、标定握点、指关节活动范围和邻帧姿态。未挂指近距优先移动自由绳段，再调整指关节。
 - `surface.wrap` 对持续折返的指面接触保留入线与出线次序。在 `adaptive` 模式中，只要一侧的相邻接触保持不变，另一侧搭轴或脱轴时仍保留上一帧的切线次序。严格等长模式在相邻接触变化时保留两种候选绕向，以同时满足绳长与身体避让。详见[指面接触](finger-contact.md)。
-- `armcord.hand_shell_gaps` 根据 `rig.handShell` 检查整段绳线与腕部、掌面和拇指根部的净距。`fingers.hand_shell_penetrations` 只豁免本绳系绳关节内的连续出线，按手侧和绳序报告最深穿透。各组的 `fitSurfaceLength` 按两端相邻边到掌面、腕部和拇指根部的净距限制球槽长度补偿，不依赖绕腕标记。各组共用 `ballcheck.hand_sweep_review`，按相对弧长对齐相邻两次绘制的折点，在两条绳路与手姿的中间位置复用掌面和指骨检查。结果分别写入 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，按绳序、源帧区间和手侧或手指保留最深记录。穿入超过一个绳径时记录为换侧复核项，滑绳或快速绕行可能使中间位置偏离真实路径。用[掌面与手腕诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)区分源帧、帧间中心线与球槽补偿后的实际绘制绳。
+- `armcord.hand_shell_gaps` 根据 `rig.handShell` 检查整段绳线与腕部、掌面和拇指根部的净距。`fingers.hand_shell_penetrations` 只豁免本绳系绳关节内的连续出线，按手侧和绳序报告最深穿透。各组的 `fitSurfaceLength` 按两端相邻边到掌面、腕部和拇指根部的净距限制球槽长度补偿，不依赖绕腕标记。各组共用 `ballcheck.sweep_review`，按相对弧长对齐相邻两次绘制的折点，在两条绳路与手姿的中间位置复用掌面和指骨检查。结果分别写入 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，按绳序、源帧区间和手侧或手指保留最深记录。穿入超过一个绳径时记录为换侧复核项，滑绳或快速绕行可能使中间位置偏离真实路径。用[掌面与手腕诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)区分源帧、帧间中心线与球槽补偿后的实际绘制绳。
 - `armcord.hand_lower_gaps(body, hand, side=side)` 和 `forearm_lower_gaps(body, side)` 分别检查手、前臂与下半身的净距。每行对应一个下半身碰撞体，每列对应一段手部或前臂几何，单位为米。指段按整段胶囊检查，掌壳和前臂按相邻截面的支撑面检查。尺寸与播放器共用 `rig.handShell`、`geometry.fingerRadiiMm`、`rig.forearmRadii` 和 `rig.limbShell`。后者的轮廓行依次为近端半径系数、远端半径系数、相对骨段中点的轴向位置（以骨长为单位）。诊断按左右侧输出源帧和指定时刻的毫米值，只供复核姿态。
 - 求解器在时间上按从绳头量起的弧长配对粒子，前后扫过整段，联合处理重力、惯性、弯曲、局部伸缩和绳长。按画面模式把放出长度用作上限，严格守恒模式要求等长。[直股诊断](rope-reconstruction.md)区分标注误差、求解形状和播放器插值。跳转或反向拖动不依赖上一张渲染画面。
 - 左上角的长度按协议中心线计算。绘制时绳线绕过球壳、与轴承相切，优先用自由段里的松量补偿长度差。双球回放用绳色区分两条读数。空间或松量不足时仍会有残差。球面绕行、遮挡深度及绳结顺序属于估计。
 - 头部用双耳中点处半径 121 毫米的球包住旋转后的头壳和耳部。球和 5A 配重按相邻帧的相对运动求投影最近点，重叠时沿镜头方向留出间隙。1A、4A、5A 标定求解把头部、颈部、胸壳、锁骨、肩头、双臂、腰臀、双腿和鞋放在同一次绳长投影中，按整条线段检查，固定挂点，并用播放器插值回查帧间。有限采样仍可能漏掉极短的穿插。
 - 头、颈、肩、锁骨半径及胸壳旋转轮廓由 `manifest.rig` 提供。胸壳的分离面包围整个椭圆截面，取每段两个端点对同一平面的较小净距，再选分离最远的平面。该保守值在长弦、腰部凹陷及锁骨端部可能低估间隙。球槽绘制补偿沿用同一组分离面，限制每个端点的可移动距离。
-- `armcord.body_gaps` 把腰臀、双腿和鞋归入 `LOWER_BODY`，与胸肩 `TORSO` 分开报告。腰部、骨盆和鞋用随姿态旋转的椭球，大腿和小腿沿骨轴分段包围，尺寸取自 `manifest.rig`。所有组别均可检查源帧、帧间和实际绘制绳。`lowerBodyFailedSeconds` 分别记录帧间中心线和实际绘制绳出现负净距的采样秒数。手与前臂按骨架侧独立复核，`subframes.handLowerBodyReviewSeconds` 每个负净距时刻只记录一次。
+- `armcord.body_gaps` 把腰臀、双腿和鞋归入 `LOWER_BODY`，与胸肩 `TORSO` 分开报告。腰部、骨盆和鞋用随姿态旋转的椭球，大腿和小腿沿骨轴分段包围，尺寸取自 `manifest.rig`。所有组别均可检查源帧、帧间和实际绘制绳。`lowerBodyFailedSeconds` 分别记录帧间中心线和实际绘制绳出现负净距的采样秒数。`ballSurface.lowerBodySweepReview` 在相邻绘制绳的弧长对应点与身体姿态的中间位置检查整段绳，按绳序、源帧区间和下半身部位保留最深项，沿用掌面换侧的一个绳径阈值。手与前臂按骨架侧独立复核，`subframes.handLowerBodyReviewSeconds` 每个负净距时刻只记录一次。
 - 单绳分层标定的 `bodyWraps` 按材料顺序展开为随姿态移动的三维弧线。投影时允许沿表面滑动。回放仍使用 yoyo/3 的点列和原有手指接触，不添加虚拟手指。可选的 `legLifts` 由 `rig.skeleton.lift_leg` 混合站姿和抬腿姿态，`armcord.thigh_arc` 根据髋膝轴和清单的 `rig.thighRadii` 构造大腿下方的半圆。核对绕行方向时结合后颈交点和[绘制路径诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)。
 
 ### 姿态与绳路的联调

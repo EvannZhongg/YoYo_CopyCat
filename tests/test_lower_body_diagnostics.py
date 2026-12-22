@@ -35,6 +35,22 @@ def knee_crossing(depths, *, division="4A"):
 
 
 class LowerBodyDiagnostics(unittest.TestCase):
+    def test_drawn_sweep_flags_a_side_change_between_clear_samples(self):
+        clip = knee_crossing([-.2,.2])
+        # At thirds the two knee positions straddle the line. Move them
+        # farther apart so even those samples are outside the shin shells.
+        for frame,z in zip(clip.frames,(-.4,.4),strict=True):
+            for j in range(13,17):
+                frame.body[j] = (*frame.body[j][:2],z)
+        drawn = diagnose(clip,substeps=3)["ballSurface"]
+        self.assertEqual(drawn["lowerBodyFailedSeconds"],[])
+        hits = drawn["lowerBodySweepReview"]
+        self.assertTrue({"LThigh","RThigh"} <= {h["part"] for h in hits})
+        for hit in hits:
+            self.assertEqual(hit["between"],[0,1])
+            self.assertEqual(hit["seconds"],[.013333,.026667])
+            self.assertLess(hit["clearanceMm"],0)
+
     def test_hands_overlap_only_between_frames(self):
         clip = knee_crossing([.2,.2])
         for frame,x in zip(clip.frames,(-.3,.3),strict=True):
@@ -126,6 +142,7 @@ class LowerBodyDiagnostics(unittest.TestCase):
         self.assertEqual(report["lowerBodyReview"],[])
         self.assertEqual(report["subframes"]["lowerBodyFailedSeconds"],[])
         self.assertEqual(report["ballSurface"]["lowerBodyFailedSeconds"],[])
+        self.assertEqual(report["ballSurface"]["lowerBodySweepReview"],[])
         json.dumps(report,allow_nan=False)
 
     def test_midpoint_intersection_is_distinct_from_ball_or_chest_contact(self):

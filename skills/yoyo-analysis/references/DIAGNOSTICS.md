@@ -115,6 +115,8 @@
 | 实际绘制，含源帧和帧间 | `ballSurface.minSurfaceLowerBodyClearanceMm` | `ballSurface.lowerBodyFailedSeconds`，与球壳和轴承的 `failedSeconds` 分开 |
 | 指定秒数，逐绳 | `player[].cordLowerBodyClearanceMm` 和 `surfaceLowerBodyClearanceMm` | 用 `--at` 复核负净距时刻和两侧相邻样本 |
 
+即使每次绘制的净距均为正，也要查 `ballSurface.lowerBodySweepReview`。它按相对弧长对齐相邻绘制绳，用两次绳路和身体姿态的中间位置检查换侧。穿入超过一个绳径时，按 `between`、`cord` 和 `part` 保留最深记录。`seconds` 是相邻采样时间，`clearanceMm` 是中间位置估计值。快速滑绳也可能触发提示。加密采样后若仍在同一处深穿，核对腿间进出线、抬腿方向、球的遮挡和自由绳尾深度。
+
 手从腿下经过时，另查 `sourceFrames[]` 和 `--at` 的 `player[]`。其中 `handLowerBodyClearanceMm` 包括指段、掌壳、拇指根部、手腕和腕带，`forearmLowerBodyClearanceMm` 包括肘关节与前臂。两项都按骨架侧 `L`、`R` 给出毫米值，双绳同一时刻读取一行即可。负值时从侧面查看相邻姿态和原片遮挡。加 `--substeps` 后，`subframes.minHandLowerBodyClearanceMm` 和 `subframes.minForearmLowerBodyClearanceMm` 分侧汇总帧间最小值，`subframes.handLowerBodyReviewSeconds` 列出手或前臂出现负净距的时刻。正常贴靠也可能触及外包面，这两项只用于复核姿态，不计入绳的失败帧或失败秒数。
 
 用 `--at` 抽查指定时刻及邻近点，例如 `--at 2.80 3.81 6.39 6.49`。原版和修订版使用相同参数并分别保存报告。

@@ -2,7 +2,8 @@
 import numpy as np
 
 from copycat.motion import CORD_RADIUS, GEOMETRY, ball_profile
-from copycat.physics.armcord import LOWER_BODY, TORSO, body_gaps
+from copycat.physics.armcord import LOWER_BODY, LOWER_PARTS, TORSO, body_gaps, lower_body_gaps
+from copycat.physics.torso import chest_frame
 from copycat.physics.cord import arc
 from copycat.physics.fingers import (clearance_mm as mm, hand_shell_penetrations, penetrations,
                                      sampled_penetrations)
@@ -94,7 +95,7 @@ def surface_samples(frames,division,steps,cord):
             yield start+i,start+j,t,result
 
 
-def hand_sweep_review(before,after,path,cord):
+def sweep_review(before,after,path,cord):
     """Flag discontinuous side changes even when both rendered poses are clear.
 
     Match both polylines at the union of their fractional arc knots. The
@@ -102,7 +103,7 @@ def hand_sweep_review(before,after,path,cord):
     solver that can instantaneously switch sides. Sliding and curved motion
     can cut corners, so report deep crossings for review, not as sampled hits.
     """
-    hands,p = before
+    prior,p = before
     other,q = after
     s,t = arc(p),arc(q)
     if min(s[-1],t[-1]) <= 1e-12:
@@ -112,11 +113,17 @@ def hand_sweep_review(before,after,path,cord):
     knots = np.union1d(s,t)
     mid = np.column_stack([.5*(np.interp(knots,s,x)+np.interp(knots,t,y))
                            for x,y in zip(p.T,q.T)])
-    pose = {side:.5*(hands[side]+other[side]) for side in "LR"}
+    pose = {key:.5*(prior[key]+other[key]) for key in prior}
     # A support can stay on the same face while either leg jumps across
     # the terminal phalanx. Check the full polyline, including both legs.
     hits = hand_shell_penetrations(pose,mid,path,cord)
     hits.extend(penetrations(pose,mid,path,cord))
+    body = pose["body"]
+    gaps = lower_body_gaps(body,mid,chest_frame(body))[0]
+    for part,row in zip(LOWER_PARTS,gaps,strict=True):
+        j = int(row.argmin())
+        if row[j]<0:
+            hits.append(dict(part=part,cord=cord,segment=j,clearanceMm=mm(row[j])))
     return [hit for hit in hits if hit["clearanceMm"] < -2000*CORD_RADIUS]
 
 
@@ -152,14 +159,15 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
                 continue
             body = (1-u)*np.asarray(a["body"])+u*np.asarray(b["body"])
             hands = {s:(1-u)*np.asarray(a[s])+u*np.asarray(b[s]) for s in "LR"}
+            pose = dict(hands,body=body)
             if previous is not None:
                 start,at,prior = previous
                 path = frames[start]["strings"][cord]
-                for hit in hand_sweep_review(prior,(hands,points),path,cord):
-                    key = cord,start,hit.get("digit") or hit["side"]
+                for hit in sweep_review(prior,(pose,points),path,cord):
+                    key = cord,start,hit.get("digit") or hit.get("part") or hit["side"]
                     if key not in sweeps or hit["clearanceMm"] < sweeps[key]["clearanceMm"]:
                         sweeps[key] = dict(between=[start,start+1],seconds=[round(at,6),round(t,6)],**hit)
-            previous = i,t,(hands,points)
+            previous = i,t,(pose,points)
             for hit in hand_shell_penetrations(hands,points,a["strings"][cord],cord):
                 key = cord,i,hit["side"]
                 if key not in shell_hits or hit["clearanceMm"] < shell_hits[key]["clearanceMm"]:
@@ -201,6 +209,7 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
                 handShellPenetrations=list(shell_hits.values()),
                 handSweepReview=[h for h in sweeps.values() if "side" in h],
                 fingerSweepReview=[h for h in sweeps.values() if "digit" in h],
+                lowerBodySweepReview=[h for h in sweeps.values() if "part" in h],
                 missingSurfaceSeconds=sorted(missing),maxAbsDrawnLengthDeltaMm=round(abs(worst),3),
                 worstDeltaAt=round(when,6),worstDeltaCord=cord,
                 medianAbsDrawnLengthDeltaMm=round(float(np.median(np.abs([d for d,_,_ in differences]))),3),

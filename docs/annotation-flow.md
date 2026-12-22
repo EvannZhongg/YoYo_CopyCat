@@ -30,7 +30,7 @@
 
 ## 分层标注
 
-[4A 离绳](../skills/yoyo-analysis/references/CALIBRATION.md#自由端)沿用分层工程，分别标注球的搭脱和绳尾的松开、接回。托绳时以指面为末端，脱手时以 `guides.FREE` 给出绳尾像素位置。球在空中时仍逐帧记录球心和轴向。
+[4A 离绳](../skills/yoyo-analysis/references/CALIBRATION.md#自由端)沿用分层工程，分别标注球的搭脱和绳尾的松开、接回。托绳时以指面为末端，脱手时以 `guides.FREE` 给出绳尾像素位置。球在空中时仍逐帧记录球心和轴向。绳尾离手后若与末支点分居腿的两侧，可在非实测帧用 `guideDepthMm` 标注 `FREE` 相对球心的深度。用 `ballSurface.lowerBodySweepReview` 检查松尾、脱轴和抽绳期间的换侧。
 
 [配重路线](../skills/yoyo-analysis/references/CALIBRATION.md#配重)逐帧区分球与配重。按[配重检查](../skills/yoyo-analysis/references/DIAGNOSTICS.md#配重检查)区分绳股穿掌、配重扫掠与手中夹持。
 

@@ -2,13 +2,74 @@ import unittest
 
 import numpy as np
 
+from copycat.analysis.calibration import reconstructed
 from copycat.analysis.project import compile_calibration
-from copycat.physics.armcord import thigh_arc
+from copycat.checks.ballcheck import audit_ball, surface_samples
+from copycat.physics.armcord import forearm_lower_gaps, hand_lower_gaps, thigh_arc
+from copycat.physics.cord import arc
 from copycat.physics.torso import arm_torso_gap
 from copycat.motion import CORD_RADIUS, MotionFile, RIG, ROOT
 
 
 class OffstringCalibration(unittest.TestCase):
+    def test_ryan_leg_pass_does_not_switch_sides_between_draws(self):
+        path = ROOT / "resources" / "examples" / "4A.json"
+        clip = MotionFile.model_validate_json(path.read_bytes()).expanded
+        # Include the slack loop, knee catches, both turns and the waist pass.
+        # Inspect either side of each contact change, including free flight.
+        frames = clip.model_dump()["frames"]
+        for start,stop in ((95,141),(165,175),(180,196),(247,263),
+                           (266,292),(295,331),(385,397)):
+            with self.subTest(start=start):
+                drawn = audit_ball(frames[start:stop],clip.division,steps=16)
+                self.assertGreater(drawn["minSurfaceLowerBodyClearanceMm"],0)
+                self.assertEqual(drawn["lowerBodySweepReview"],[])
+
+    def test_ryan_keeps_left_grip_and_slack_behind_the_turning_leg(self):
+        path = ROOT / "resources" / "examples" / "4A.json"
+        clip = MotionFile.model_validate_json(path.read_bytes()).expanded
+        frames = clip.model_dump()["frames"][105:130]
+        # The axle releases, but the left hand keeps the end throughout.
+        for f in frames:
+            self.assertEqual(f["strings"][0][-1]["joint"],"L7")
+        # Include 3.61, 3.67, 3.68, 3.77, 3.86 and 4.14 s between source frames.
+        for i,j,t,drawn in surface_samples(frames,clip.division,10,0):
+            u = drawn["u"]
+            def pose(key):
+                return (1-u)*np.asarray(frames[i][key])+u*np.asarray(frames[j][key])
+            p = np.asarray(drawn["surface"])
+            self.assertGreater(arc(p)[-1],1.,t)
+            self.assertLess(np.linalg.norm(p[-1]-pose("L")[7]),.015,t)
+            # Follow the anatomical back of the thigh through the turn.
+            # A camera-depth comparison changes sign as the leg rotates.
+            wrap = thigh_arc(pose("body"),"R","R",.5)
+            distance = np.linalg.norm(p-wrap[len(wrap)//2],axis=1)
+            self.assertLess(distance.min(),min(RIG["thighRadii"]),t)
+
+    def test_ryan_reaches_under_left_leg_to_catch_tip(self):
+        path = ROOT / "resources" / "examples" / "4A.json"
+        frames = MotionFile.model_validate_json(path.read_bytes()).expanded.frames
+        # Facing the camera, L7 travels from outside the raised knee to
+        # its inner side, catches the falling tip, then draws it back out.
+        def offset(f):
+            return f.L[7][0]-f.body[13][0]
+        self.assertGreater(offset(frames[181]),0)
+        self.assertGreater(offset(frames[191]),0)
+        # The ball descends between the grips in depth. Linear playback
+        # preserves the ordering when both endpoints of a step satisfy it.
+        for f in frames[180:192]:
+            self.assertLess(f.L[7][2],f.balls[0][2])
+            self.assertLess(f.balls[0][2],f.R[10][2])
+        for f in frames[185:189]:
+            self.assertLess(offset(f),0)
+            self.assertEqual(f.strings[0][-1]["joint"],"L7")
+        for a,b in zip(frames[180:193],frames[181:194]):
+            for u in np.linspace(0,1,11):
+                body = (1-u)*np.asarray(a.body)+u*np.asarray(b.body)
+                hand = (1-u)*np.asarray(a.L)+u*np.asarray(b.L)
+                self.assertGreater(hand_lower_gaps(body,hand,side="L").min(),0)
+                self.assertGreater(forearm_lower_gaps(body,"L").min(),0)
+
     def test_ryan_arm_clearance_including_turns(self):
         path = ROOT / "resources" / "examples" / "4A.json"
         clip = MotionFile.model_validate_json(path.read_bytes())
@@ -44,6 +105,23 @@ class OffstringCalibration(unittest.TestCase):
         self.assertEqual(plan.rope.supports[3], [])
         self.assertEqual(plan.rope.tags, ["normal"]*5)
         np.testing.assert_allclose(plan.rope.wound, 0)
+
+    def test_tip_depth_survives_axle_release_only_where_marked(self):
+        paths = [["R10","Y0","FREE"],["R10","FREE"],["R10","FREE"]]
+        plan = self.plan(paths,guideDepthMm=[[1,{"FREE":-75}]])
+        points = np.zeros((3,133,2))
+        points[:,5:11] = [[110,0],[0,0],[140,45],[-30,45],[100,80],[10,20]]
+        points[:,11:13] = [[85,140],[25,140]]
+        frames,_ = reconstructed(points,np.ones(points.shape[:2]),np.arange(3)/30,plan)
+        for i,f in enumerate(frames):
+            tip = f["strings"][0][-1]
+            expected = f["R"][10][2] if i==2 else f["balls"][0][2]-(.075 if i else 0)
+            self.assertAlmostEqual(tip[2],expected,places=5)
+        with self.assertRaisesRegex(ValueError,"guideDepthMm"):
+            self.plan([["R10","L7"]]*2,guideDepthMm=[[1,{"FREE":0}]])
+        with self.assertRaisesRegex(ValueError,"实测绳路"):
+            self.plan([["R10","bend","FREE"]]*2,guides={"FREE":[[0,120,180]],"bend":[[0,80,160]]},
+                      guideDepthMm=[[1,{"bend":22}]])
 
     def test_endpoint_and_topology_errors(self):
         for paths, kwargs in [

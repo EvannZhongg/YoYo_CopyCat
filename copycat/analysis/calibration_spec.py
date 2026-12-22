@@ -261,7 +261,8 @@ class CommonSpec(VideoClock, Kinematics, MaterialSettings):
 
 
 class TiedGeometry(Record):
-    guideDepthMm: list[tuple[Index, dict[str, Number]]] = []
+    guideDepthMm: list[tuple[Index, dict[str, Number]]] = Field(
+        default_factory=list, description="逐帧相对球心的深度差（毫米，正值朝镜头）。实测区间标内部折点，非实测区间仅可标自由绳尾 FREE")
     armContact: list[tuple[Index, Annotated[Number, Field(ge=0, le=1)], Number]] | None = None
     armTransfers: list[ArmTransfer] = []
     fingerReturns: list[FingerReturn] = []
@@ -550,8 +551,12 @@ class CalibrationPlan(BoundPlan):
         self.rope, = self.ropes
         for side, lift in s["legLifts"].items():
             check_keys(f"legLifts.{side}", lift["keys"], n)
-        if not self.rope.offsets.keys() <= self.rope.traced.keys():
-            raise ValueError("球槽导向点深度需在实测绳路范围内")
+        for i, offsets in self.rope.offsets.items():
+            if i in self.rope.traced:
+                if "FREE" in offsets:
+                    raise ValueError(f"第 {i} 帧实测绳路不能调整固定绳尾深度")
+            elif set(offsets) != {"FREE"}:
+                raise ValueError("除自由绳尾 FREE 外，球槽导向点深度需在实测绳路范围内")
         guides = set(s["guides"])
         wraps = set(s["bodyWraps"])
         if "FREE" in wraps or "FREE" in s["curves"] or (
