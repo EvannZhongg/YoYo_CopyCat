@@ -64,8 +64,9 @@ def candidates(img, prev, p, span, diameter):
     # along a hand-to-object ray supply independent support for the detection.
     hands = p[[100,121]]
     h,w = img.shape[:2]
-    x,y = np.maximum(0, hands.min(0)-span*2.7).astype(int)
-    r,b = np.minimum([w,h], hands.max(0)+span*2.7).astype(int)
+    reach = span*2.7
+    x,y = np.maximum(0, hands.min(0)-reach).astype(int)
+    r,b = np.minimum([w,h], hands.max(0)+reach).astype(int)
     if x+8 >= r or y+8 >= b:
         return [], {}
     k = min(1., 130/span)
@@ -85,8 +86,11 @@ def candidates(img, prev, p, span, diameter):
     thin = cv2.morphologyEx(grey,cv2.MORPH_TOPHAT,kernel)>28
     cord = (neon | thin) & (diff>10)
     support = cv2.dilate(cord.astype("uint8") + 3*neon.astype("uint8"),kernel)
-    bright = ((s<57)&(grey>136)).astype("float32")
-    color = ((s>135)&(v>135)&((hue>14)&(hue<170))).astype("float32")
+    neutral = s<57
+    bright = (neutral&(grey>136)).astype("float32")
+    # Include mid-saturation metallic cups between neutral highlights
+    # and vivid colours. Retain the hue filter for skin tones.
+    color = (~neutral&(v>135)&(hue>14)&(hue<170)).astype("float32")
     moving = np.clip(gain.astype("float32")/85,0,1)
     evidence = (bright+.55*color)*(.16+.79*moving+.3*(diff>45))
     window = max(5,int(dia*1.15)|1)
@@ -104,7 +108,8 @@ def candidates(img, prev, p, span, diameter):
     centers = np.column_stack((xs[ids],ys[ids]))
     distances = norm(hands[None]-centers[:,None],axis=2)/dia
     mins = distances.min(axis=1)
-    valid = (mins<=14)&(mins>=.35)
+    # The search radius depends on arm span, not on the yo-yo diameter.
+    valid = (mins*dia<=reach*k)&(mins>=.35)
     starts = centers[valid,None,None,:]
     pts = (starts + (hands[None,:,None,:]-starts)*np.linspace(.12,.88,20)[None,None,:,None]).astype(int)
     samples = support[pts[...,1].clip(0,support.shape[0]-1),pts[...,0].clip(0,support.shape[1]-1)]
@@ -178,56 +183,89 @@ def opening_hand(track, confidence, points, spans, rays):
 
 
 def tracks(records, points, spans, division, rays):
-    # Dynamic programming keeps a weak detection if its neighbours agree.
-    # Suppress the first track when solving for a second moving object.
+    """Decode both hands together, keeping a separate missing state per ball."""
     all_tracks = []
     spec = DIVISIONS[division]
     dual = spec["count"] == 2
     grip = None
-    for index in range(spec["count"] + int(spec["counterweight"])):
+    # Prefer a missed observation to an abrupt swap between moving balls.
+    cap,speed = (.7,.4) if dual else (.26,.24)
+    for _ in range(1 + int(spec["counterweight"])):
         beams = []
-        for t, (options,p,s) in enumerate(zip(records,points,spans)):
-            hand = p[100 if index else 121] if dual else None
+        for t,(options,p,s) in enumerate(zip(records,points,spans)):
+            # The freehand weight is sought after the ball. In a dual
+            # routine neither hand gets first pick of the observations.
+            separation = .145*s
             opts = [(q,a) for q,a in options if q>.28 and
-                    (not all_tracks or norm(a-all_tracks[0][0][t])>.145*s)]
-            # Missing observations have a fixed transition cost. Defer their
-            # positions until the observed track has established the grip.
-            opts.append((0.,hand+[0,s*.78] if dual else np.zeros(2)))
-            row = []
-            for score,xy in opts:
-                merit = score if score else .36
+                    (not all_tracks or norm(a-all_tracks[0][0][t])>separation)]
+            opts.append((0.,np.zeros(2)))
+            score,xy = map(np.asarray,zip(*opts))
+            if dual:
+                distinct = norm(xy[:,None]-xy,axis=2)>separation
+                distinct[-1,:] = distinct[:,-1] = True
+                states = np.column_stack(np.where(distinct))
+            else:
+                states = np.arange(len(opts))[:,None]
+            q,pos = score[states],xy[states]
+            merit = np.where(q>0,q,.36)
+            if dual:
+                distance = norm(pos-p[[121,100]],axis=2)/s
+                # A visible ray to the tied hand supports a long span.
+                # Its score is in L,R order, the two balls in R,L order.
+                cues = [rays[t].get(tuple(a),(0.,0.,0.)) for a in xy[:-1]]
+                bias = np.array([r-l for l,r,_ in cues]+[0.])
+                support = np.clip(bias[states],-1,1)*[1,-1]
+                reach = np.minimum(distance,2)*(1-support)
+                merit -= .08*np.where(q>0,reach,.78)
+            best = merit.sum(1)
+            parent = None
+            if t:
+                prev_q,prev_pos,_ = beams[-1]
+                move = norm(prev_pos[:,None]-pos,axis=3)/s
+                transition = np.where(prev_q[:,None]*q>0,np.minimum(cap,speed*move),
+                                      np.where(prev_q[:,None]+q>0,.17,.04))
+                trial = costs[:,None]-transition.sum(2)
+                best += trial.max(0)
+                parent = trial.argmax(0)
+            costs = best
+            beams.append((q,pos,parent))
+
+        a = costs.argmax()
+        paths = []
+        for q,pos,parent in reversed(beams):
+            paths.append((q[a],pos[a]))
+            if parent is not None:
+                a = parent[a]
+        scores,coordinates = map(np.array,zip(*reversed(paths)))
+        for index in range(spec["count"]):
+            track = coordinates[:,index]
+            confidence = np.minimum(scores[:,index],1.)
+            discard_detours(track,confidence,spans)
+            if not dual and not all_tracks:
+                grip = opening_hand(track,confidence,points,spans,rays)
+            side = ("L" if index else "R") if dual else grip
+            missing = confidence==0
+            hand = points[:,121 if side=="R" else 100]
+            track[missing] = hand[missing]+spans[missing,None]*[0,.78]
+            valid = np.flatnonzero(confidence)
+            if valid.size:
+                unknown = np.flatnonzero(missing)
+                positions = valid.searchsorted(unknown)
+                near = np.minimum(abs(unknown-valid[positions-1]),
+                                  abs(unknown-valid[positions.clip(max=len(valid)-1)]))
+                for dim in range(2):
+                    estimate = np.interp(unknown,valid,track[valid,dim])
+                    track[unknown,dim] += (estimate-track[unknown,dim])*np.clip(1-(near-5)/8,0,1)
                 if dual:
-                    merit -= .12*min(norm(xy-hand)/s,2)
-                best, parent = (0.,0)
-                if t:
-                    best,parent = max((cost-(min(.26,norm(xy-pos)/s*.24)
-                                       if score and q else (.17 if q or score else .04)),j)
-                                      for j,(cost,_,q,pos) in enumerate(beams[-1]))
-                row.append((best+merit,parent,score,xy))
-            beams.append(row)
-        a = max(range(len(beams[-1])), key=lambda i:beams[-1][i][0])
-        track,confidence = [],[]
-        for row in reversed(beams):
-            _,a,q,pos = row[a]
-            track.append(pos)
-            confidence.append(min(q,1))
-        track,confidence = np.array(track[::-1]),np.array(confidence[::-1])
-        discard_detours(track,confidence,spans)
-        if not dual and index==0:
-            grip = opening_hand(track,confidence,points,spans,rays)
-        side = ("L" if index else "R") if dual else grip
-        missing = confidence==0
-        track[missing] = points[missing,121 if side=="R" else 100]+spans[missing,None]*[0,.78]
-        valid = np.flatnonzero(confidence)
-        if valid.size:
-            unknown = np.flatnonzero(missing)
-            positions = valid.searchsorted(unknown)
-            near = np.minimum(abs(unknown-valid[positions-1]),
-                              abs(unknown-valid[positions.clip(max=len(valid)-1)]))
-            for dim in range(2):
-                estimate = np.interp(unknown,valid,track[valid,dim])
-                track[unknown,dim] += (estimate-track[unknown,dim])*np.clip(1-(near-5)/8,0,1)
-        all_tracks.append((track,confidence))
+                    # A still ball can be invisible to the motion detector
+                    # until the throw. Keep an adjacent boundary observation
+                    # relative to its hand, leaving missing scores at zero.
+                    for j,blank in ((valid[0],slice(None,valid[0])),
+                                    (valid[-1],slice(valid[-1]+1,None))):
+                        offset = track[j]-hand[j]
+                        if norm(offset)<.4*spans[j]:
+                            track[blank] = hand[blank]+offset
+            all_tracks.append((track,confidence))
     return all_tracks,grip
 
 

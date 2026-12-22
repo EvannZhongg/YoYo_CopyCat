@@ -1,4 +1,4 @@
-"""Validated 1A and 5A authoring format and the per-exposure plan used by solvers."""
+"""Validated video annotations and per-exposure plans used by solvers."""
 from collections.abc import Mapping
 from math import isclose
 from typing import Annotated, Literal
@@ -7,7 +7,7 @@ from pydantic import TypeAdapter, Field, StrictFloat, StrictInt, model_validator
 
 from copycat.physics.armcord import WRAP_SEGMENTS
 from copycat.physics.axle import AxlePlan
-from copycat.motion import (DIVISIONS, FingerJoint, LengthMode, MotionName, Phase, Record, StepNote,
+from copycat.motion import (DIVISIONS, Division, FingerJoint, LengthMode, MotionName, Phase, Record, StepNote,
                             StepTitle, SupportSide, contact_id, one_contact_change)
 
 Index = Annotated[StrictInt, Field(ge=0)]
@@ -121,6 +121,10 @@ class DepthOrder(Record):
     side: Literal["front", "back"] = Field(description="球心相对参照物的深度，front 朝镜头（+Z）")
     minGapMm: Positive = Field(1., description="两点沿 Z 轴的最小间距，单位毫米")
     evidence: Evidence
+
+
+class PairDepthOrder(DepthOrder):
+    relativeTo: Literal["Y1"] = Field(description="以左手球 Y1 为参照，约束右手球 Y0 的前后位置")
 
 
 class StepKey(Record):
@@ -286,6 +290,12 @@ def check_keys(name, rows, count, *, from_zero=False):
         last = row[0]
 
 
+def check_guide_name(name):
+    if (not name or name.startswith("~") or name in RELEASE_ANCHORS | {"Y1", "CW", "arm"}
+            or any(c.isspace() for c in name)):
+        raise ValueError(f"导向点名称无效或与保留节点冲突 {name}")
+
+
 def compact_routes(keys):
     """Remove only consecutive identical routes, preserving every material visit."""
     result = []
@@ -350,9 +360,13 @@ class RopePlan:
                 if i in self.traced:
                     raise ValueError(f"第 {i} 帧实测绳路重叠")
                 self.traced[i] = pixels / spec["pixelsPerMeter"]
-        self.offsets = dict(spec.get("guideDepthMm", []))
-        if not self.offsets.keys() <= self.traced.keys():
-            raise ValueError("球槽导向点深度需在实测绳路范围内")
+        offsets = spec.get("guideDepthMm", [])
+        if offsets:
+            check_keys("guideDepthMm", offsets, count)
+        self.offsets = dict(offsets)
+        for i, row in self.offsets.items():
+            if not row.keys() <= (set(spec["guides"]) & set(self.routes[i])):
+                raise ValueError(f"第 {i} 帧 guideDepthMm 引用了不在本帧的导向点")
         self.transfers = set()
         for e in spec.get("armTransfers", []):
             if not 0 <= e["start"] < e["lift"] < e["contact"] < e["release"] < count:
@@ -394,7 +408,37 @@ class RopePlan:
                 self.straight.setdefault(i, set()).add(span)
 
 
-class CalibrationPlan(Mapping):
+class BoundPlan(Mapping):
+    def bind_depth_order(self, marks, n):
+        self.depth_order = {}
+        for mark in marks:
+            key = mark.relativeTo
+            if key == "CW" and not DIVISIONS[self["division"]]["counterweight"]:
+                raise ValueError("depthOrder 的 CW 只能用于有配重的组别")
+            if not mark.start <= mark.end < n:
+                raise ValueError(f"depthOrder 区间 {mark.start}–{mark.end} 越界或倒置")
+            gap = mark.minGapMm / 1000
+            for i in range(mark.start, mark.end+1):
+                orders = self.depth_order.setdefault(i, {})
+                if key in orders:
+                    raise ValueError(f"第 {i} 帧 depthOrder 对 {key} 的标注重叠")
+                orders[key] = gap if mark.side == "front" else -gap
+
+    def check_timeline(self, plan):
+        if plan.count != len(self.axes) or not isclose(self["fps"], plan.fps, abs_tol=1e-6):
+            raise ValueError("标定帧数或采样帧率与原片不匹配")
+
+    def __getitem__(self, key):
+        return self.data[key]
+
+    def __iter__(self):
+        return iter(self.data)
+
+    def __len__(self):
+        return len(self.data)
+
+
+class CalibrationPlan(BoundPlan):
     """Expose normalized input to existing numeric kernels and cache derived tracks."""
     def __init__(self, raw):
         from copycat.physics.fingers import finger_directions
@@ -407,8 +451,8 @@ class CalibrationPlan(Mapping):
         self.fit_observations = [fit_observation(row) for row in s["observations"]]
         self.axle = model.axle
         self.axes = model.axle.track(n)
-        for key in ("grips", "depth", "steps", "armContact", "guideDepthMm"):
-            if key in s and (key != "guideDepthMm" or s[key]):
+        for key in ("grips", "depth", "steps", "armContact"):
+            if key in s:
                 check_keys(key, s[key], n, from_zero=key=="steps")
         for key in ("guides", "elbows", "handYaw"):
             for name, track in s[key].items():
@@ -417,11 +461,9 @@ class CalibrationPlan(Mapping):
             for a,b,*_ in s.get(key, []):
                 if not a <= b < n:
                     raise ValueError(f"{key} 区间 {a}–{b} 越界或倒置")
-        for (_, _, prior), (i, phase, wound) in zip(s["phases"], s["phases"][1:]):
-            if ((phase == "normal" and wound != prior) or (phase == "throw" and wound > prior)
-                    or (phase == "return" and wound < prior)):
-                raise ValueError(f"第 {i} 帧卷绕量与 {phase} 状态冲突")
         self.rope = RopePlan(s, n)
+        if not self.rope.offsets.keys() <= self.rope.traced.keys():
+            raise ValueError("球槽导向点深度需在实测绳路范围内")
         guides = set(s["guides"])
         wraps = set(s["bodyWraps"])
         if wraps & guides:
@@ -430,26 +472,12 @@ class CalibrationPlan(Mapping):
             if wrap["type"]=="neck":
                 check_keys(f"bodyWraps.{name}.lift",wrap["lift"],n)
         for name in guides | wraps:
-            if (not name or name.startswith("~") or name in RELEASE_ANCHORS | {"Y1", "CW", "arm"}
-                    or any(c.isspace() for c in name)):
-                raise ValueError(f"导向点名称无效或与保留节点冲突 {name}")
+            check_guide_name(name)
         if not set(s["curves"]) <= guides:
             raise ValueError("curves 引用了未定义的导向点")
         freehand = DIVISIONS[s["division"]]["counterweight"]
         self.grip_indices = {joint[0]: int(joint[1:]) for joint in grip_joints(s.get("hand"))}
-        self.depth_order = {}
-        for mark in model.depthOrder:
-            key = mark.relativeTo
-            if key == "CW" and not freehand:
-                raise ValueError("depthOrder 的 CW 只能用于有配重的组别")
-            if not mark.start <= mark.end < n:
-                raise ValueError(f"depthOrder 区间 {mark.start}–{mark.end} 越界或倒置")
-            gap = mark.minGapMm / 1000
-            for i in range(mark.start, mark.end+1):
-                orders = self.depth_order.setdefault(i, {})
-                if key in orders:
-                    raise ValueError(f"第 {i} 帧 depthOrder 对 {key} 的标注重叠")
-                orders[key] = gap if mark.side == "front" else -gap
+        self.bind_depth_order(model.depthOrder, n)
         root = "CW" if freehand else s["hand"]+"10"
         prior = None
         for i, route in enumerate(self.rope.routes):
@@ -468,8 +496,6 @@ class CalibrationPlan(Mapping):
                     raise ValueError(f"第 {i} 帧引用未知节点 {key}")
                 if i in self.rope.traced and (key in s["curves"] or key == "arm" or key.startswith("~")):
                     raise ValueError(f"第 {i} 帧实测绳路含自动曲线、绕臂或释放点")
-            if not self.rope.offsets.get(i, {}).keys() <= (guides & set(route)):
-                raise ValueError(f"第 {i} 帧 guideDepthMm 引用了不在本帧的导向点")
             pins = [key for key in route[1:-1] if key in PINS]
             for j,hint in enumerate(s["observations"][i].get("lineHints", [])):
                 if hint.get("span", 0) > len(pins):
@@ -482,15 +508,116 @@ class CalibrationPlan(Mapping):
         for i, k, direction in finger_directions(paths, s.get("fingerPoses", [])):
             self.priors["L" if k<5 else "R"].append((i, k%5, direction))
 
-    def check_timeline(self, plan):
-        if plan.count != len(self.axes) or not isclose(self["fps"], plan.fps, abs_tol=1e-6):
-            raise ValueError("标定帧数或采样帧率与原片不匹配")
 
-    def __getitem__(self, key):
-        return self.data[key]
+class PairedRoute(Record):
+    startFrame: Index
+    nodes: list[FingerSupport | VisitId] = Field(min_length=2, max_length=64)
+    evidence: Evidence
 
-    def __iter__(self):
-        return iter(self.data)
 
-    def __len__(self):
-        return len(self.data)
+class TiedTrack(Record):
+    ball: list[TrackSample] = Field(min_length=2, max_length=18001)
+    axle: AxlePlan
+    cordLength: Positive = Field(le=5)
+    phases: list[PhaseKey] = Field(min_length=1)
+    routes: list[PairedRoute] = Field(min_length=1)
+    guides: dict[VisitId, list[tuple[Index, Number, Number]]] = {}
+    guideDepthMm: list[tuple[Index, dict[VisitId, Number]]] = Field(
+        default_factory=list, description="每行给帧号和局部导向点相对本绳球心的深度差（毫米，正值朝镜头）。共享穿套点由两股共同求解")
+    behind: list[tuple[Index, Index, Literal["L", "R", "head"]]] = []
+
+
+class Interlock(Record):
+    name: VisitId
+    pixels: list[tuple[Index, Number, Number]] = Field(
+        min_length=1, description="每行给帧号和两绳共同折返点的像素坐标。首末帧之间连续相扣，中间缺少观测或局部脱指时仍保持相扣")
+    upperFront: Side = Field(description="上侧交点靠镜头的绳，按系绳手 R 或 L 标识")
+    evidence: Evidence = Field(description="说明入套、保持及脱出的依据，注明遮挡期间的估计")
+
+
+class PairedSpec(VideoClock):
+    division: Division
+    name: MotionName
+    pixelsPerMeter: Positive
+    lengthMode: LengthMode = "adaptive"
+    grips: list[GripSample] = Field(min_length=1, description="帧号、R10 和 L10 的像素坐标")
+    depth: list[tuple[Index, Number, Number, Number, Number, Number]] = Field(
+        min_length=1, description="帧号、肩转角（度）、R10、L10、Y0、Y1 深度（米）")
+    tracks: tuple[TiedTrack, TiedTrack] = Field(description="同一时钟，依次为 R10→Y0、L10→Y1")
+    depthOrder: list[PairDepthOrder] = Field(default_factory=list, description="双球投影未相交时也生效的前后顺序")
+    interlocks: list[Interlock] = Field(default_factory=list, description="明确的绳间穿套，普通投影交叉不填")
+    steps: list[StepKey] = Field(min_length=1, max_length=200)
+
+
+class PairedPlan(BoundPlan):
+    """One shared rig. Each material path has its own clocked events and bearing."""
+    def __init__(self, raw, *, length_mode=None, cord_lengths=None):
+        model = PairedSpec.model_validate(raw)
+        if not DIVISIONS[model.division].get("pairedCalibration"):
+            raise ValueError("组别不支持双绳标定")
+        n = len(model.tracks[0].ball)
+        s = self.data = model.model_dump(mode="json")
+        s["lengthMode"] = length_mode or model.lengthMode
+        s["steps"] = [[r.startFrame, r.title, r.note] for r in model.steps]
+        for key in ("grips", "depth", "steps"):
+            check_keys(key, s[key], n, from_zero=key=="steps")
+        self.ropes = []
+        self.axes = list(zip(*(track.axle.track(n) for track in model.tracks), strict=True))
+        self.grip_indices = {"R": 10, "L": 10}
+        self.bind_depth_order(model.depthOrder, n)
+        self.priors = {"R": [], "L": []}
+        self.interlocks = [[] for _ in range(n)]
+        for mark in s["interlocks"]:
+            name = mark["name"]
+            for track in s["tracks"]:
+                if name in track["guides"]:
+                    raise ValueError(f"绳间穿套点 {name} 重复或与局部导向点冲突")
+                track["guides"][name] = mark["pixels"]
+        for index, track in enumerate(s["tracks"]):
+            if len(track["ball"]) != n:
+                raise ValueError("两颗球的观测帧数不一致")
+            if cord_lengths:
+                track["cordLength"] = cord_lengths[index % len(cord_lengths)]
+            for name, rows in track["guides"].items():
+                check_guide_name(name)
+                check_keys(name, rows, n)
+            for a,b,_ in track["behind"]:
+                if not a <= b < n:
+                    raise ValueError("双球遮挡区间越界或倒置")
+            track["phases"] = [(r["endFrame"], r["phase"], r["woundM"]) for r in track["phases"]]
+            track["routes"] = [(r["startFrame"], r["nodes"], None) for r in track["routes"]]
+            for start, nodes, _ in track["routes"]:
+                if nodes[0] != ("R10", "L10")[index] or nodes[-1] != f"Y{index}":
+                    raise ValueError(f"第 {start} 帧第 {index+1} 绳的端点错误")
+            rope = RopePlan(track, n)
+            for i,row in rope.offsets.items():
+                if not row.keys() <= model.tracks[index].guides.keys():
+                    raise ValueError(f"第 {i} 帧 guideDepthMm 不能单独指定共享穿套点的深度")
+            prior = None
+            for i, route in enumerate(rope.routes):
+                pins = [k for k in route[1:-1] if k not in track["guides"]]
+                if not set(pins) <= PINS | {"Y1"}:
+                    raise ValueError(f"第 {i} 帧绳路含未知节点")
+                if prior is not None and not one_contact_change(prior, pins):
+                    raise ValueError(f"第 {i} 帧第 {index+1} 绳接触顺序跳变")
+                prior = pins
+            self.ropes.append(rope)
+        for mark in s["interlocks"]:
+            name, pixels = mark["name"], mark["pixels"]
+            for i, routes in enumerate(zip(*(rope.routes for rope in self.ropes), strict=True)):
+                active = pixels[0][0] <= i <= pixels[-1][0]
+                if any(route.count(name) != int(active) for route in routes):
+                    raise ValueError(f"第 {i} 帧穿套点 {name} 须在相扣区间各经过一次，区间外移除")
+                if active:
+                    self.interlocks[i].append(([route.index(name) for route in routes], mark["upperFront"]))
+
+    def interlock_gaps(self):
+        """Inclusive unbound intervals between holds for review, excluding lead-in and tail."""
+        gaps = []
+        last = None
+        for i, active in enumerate(self.interlocks):
+            if active:
+                if last is not None and i > last + 1:
+                    gaps.append(dict(startFrame=last+1, endFrame=i-1))
+                last = i
+        return gaps

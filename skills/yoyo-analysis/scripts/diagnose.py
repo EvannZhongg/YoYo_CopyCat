@@ -1,4 +1,4 @@
-"""检查 yoyo/3 回放几何，无需原片或标定。帧间采样仅支持 1A 和 5A，需要 Node。"""
+"""检查 yoyo/3 回放几何，无需原片或标定。启用球槽绘制的组别可用 Node 采样帧间绳路。"""
 import argparse
 import json
 from pathlib import Path

@@ -22,7 +22,9 @@ node yoyo.mjs start
 4. 在「我的招式」按组别筛选，点击招式切换回放。用行内「重命名」改名，回车保存，Esc 取消。导出当前动作 JSON 会保留新名称。通过「上传视频」中的「导入 Agent JSON」另存修订版。上传文件和回放保存在 `data/`。
 5. 点击「删除」后核对名称，再点「确认删除」。删除无法撤销。只有最后一条引用被删除时，工作台才清理本机保存的原片副本和预览。删除当前回放会切回内置示范。示范只读。
 
-单机位下，遮挡处的指位、绳股前后关系和绕轴顺序依赖估计。绕后颈或过肘时，可按[身体绕行标注](skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)指定绳股经过的部位和入线方向。检查时应同时看后颈的前后位置和胸肩净距。更新求解器后，需要重新分析原视频才能更新已有动作。
+在 3A 回放中，橙绳从右中指 R10 连到蓝球 Y0，青绳从左中指 L10 连到紫球 Y1。左上角按绳色列出收放状态和长度。双手交叉、搭上对侧球轴或打开镜像时，球和绳的对应关系保持不变。
+
+单机位下，遮挡处的指位、绳股前后关系和绕轴顺序依赖估计。1A、5A 绕后颈或过肘时，可按[身体绕行标注](skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)指定绳股经过的部位和入线方向。检查时应同时看后颈的前后位置和胸肩净距。更新求解器后，需要重新分析原视频才能更新已有动作。
 
 ## 绳长怎么选
 
@@ -44,9 +46,11 @@ node yoyo.mjs start
 
 ## 动作与标定格式
 
-处理有原片的 1A、5A 时，先看[双杯与球轴](skills/yoyo-analysis/references/AXLE.md)。observe 带候选时另写 `cups.json`，用于定位斜轴和水平动作。确认杯心及转向后填写 axle 并重算。review 会对照原片的双杯投影，未标定的自动分析仍使用固定轴。
+上传和命令行分析会按原片摘要和组别自动匹配 `calibrations/<原片 SHA-256>/`，试算时可用 `--calibration` 指定独立目录。先从原片核对每颗球的[双杯与球轴](skills/yoyo-analysis/references/AXLE.md)。未标定的自动分析使用固定轴。
 
-1A、5A 使用[分层标注与假设对照](docs/annotation-flow.md)。每个工程目录包含 `observations.json`、`hypotheses.json`、`constraints.json`，分别记录原片所见、可替换的动作解释和求解规则。新片从 [observe 和双假设示例](skills/yoyo-analysis/references/CANDIDATES.md) 开始。自动匹配位置为 `calibrations/<原片 SHA-256>/`。不再读取单文件标定。
+**3A** 使用[双绳标定](docs/annotation-flow.md#3a-双绳标定)。目录中的 `paired.json` 共用一副骨架和时间轴，逐球记录轨迹与球轴，逐绳记录搭脱、收放和长度。用 `depthOrder` 指定右手球相对左手球的前后位置，明确相互穿套的区间用 `interlocks` 绑定两条绳的折返点，普通的画面交叉保持独立。用 `validate-calibration` 的 `interlockGaps` 复查两段相扣之间是否真的脱套。按[双球分析步骤](skills/yoyo-analysis/references/DUAL.md)抽帧、重算并用 `diagnose` 检查两根绳与两颗球。
+
+**1A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。[observe 带候选](skills/yoyo-analysis/references/CANDIDATES.md)时另写 `cups.json`，重算后可用 `review` 对照原片的双杯投影和绳线。
 
 下面用同一批观测试算一个名为 pickup 的假设。先用 `node yoyo.mjs scratch` 创建输出目录，替换示例路径、原片和假设名。只有一个假设时可以省略 `--hypothesis`，多个假设可用 selected 指定默认项。
 

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import manifest from '../models/manifest.json' with {type:'json'}
-import {axleRadius,bearingAngles,bearingAt,cordRadius,surfaceCord} from '../web/groove.js'
+import {axleRadius,bearingAngles,bearingAt,cordRadius,mountAngles,mountAt,surfaceCord,surfacePath} from '../web/groove.js'
+import {position,sampleCord} from '../web/cord.js'
 import {approach,fitSurfaceLength} from '../web/contact.js'
 
 const spec=manifest.profiles[manifest.divisions["1A"].profile]
@@ -120,6 +121,167 @@ test('5A keeps the wrap side at 180 degrees without winding up every free orbit'
   assert.ok(Math.abs(bearingAt(angles,0,.5)-Math.PI)<1e-10)
   assert.ok(angles.every(a=>Math.abs(a)<2*Math.PI))
   assert.ok(Math.abs(angles.at(-1)-radians(10))<1e-10)
+})
+
+const paired=manifest.profiles[manifest.divisions['3A'].profile]
+
+function interlock(u,mirror=1,extra=false){
+  const d=2*cordRadius
+  const shape=[[-4,3],[-.5,2.4],[.5,1.25],[.5,-1.25],[-.5,-2.4],[-4,-3]]
+  if(extra)shape.splice(2,0,[.1,1.95])
+  const c=[mirror*(.09*u-.05),-.08*u,.25+.03*u]
+  const folds=[1,-1].map(sign=>shape.map(([a,b])=>
+    [c[0]+mirror*sign*d*a,c[1]+(sign>0?d*b:0),c[2]+(sign<0?d*b:0)]))
+  const strings=folds.map((fold,j)=>{
+    const side=mirror*(j?1:-1)
+    const lead=[[side*.24,.2,.31]]
+    if((u===1)!==!!j)lead.push([side*.14,.08,.25])
+    return [...lead,...fold,'Y'+j]
+  })
+  return {t:u,strings,folds,unresolved:[.2,.2],
+    balls:[[-mirror*.24,-.21,.52],[mirror*.26,-.19,.52]],axes:[axis,axis],
+    body:Array(17).fill([1,1,1]),L:Array(21).fill([1,1,1]),R:Array(21).fill([1,1,1])}
+}
+
+test('a paired bight retains both 3D turns through remeshing, scrubbing and bearing compensation',()=>{
+  const gap=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]))
+  for(const mirror of [1,-1]){
+    const pose=u=>interlock(u,mirror,mirror<0)
+    const a=pose(0),b=pose(1),copy=structuredClone([a,b])
+    const foldKeys=new Set()
+    for(const u of [.4,1,0,.75,.25])for(const j of [0,1]){
+      const expected=pose(u).folds[j]
+      const path=sampleCord(paired,a,b,j,u,foldKeys)
+      assert.equal(foldKeys.size,expected.length)
+      // The viewer converts coordinates through Vector3, unlike offline review.
+      const surface=surfacePath(structuredClone(path),j,{...a,foldKeys},paired)
+      for(const points of [path,surface]){
+        const first=points.findIndex(p=>gap(p,expected[0])<1e-10)
+        assert.ok(first>=0)
+        expected.forEach((p,i)=>assert.ok(gap(p,points[first+i])<1e-10))
+      }
+    }
+    assert.deepEqual([a,b],copy)
+  }
+})
+
+test('leaving the bearing and then the finger keeps the shared turns between frames',()=>{
+  const frames=[interlock(0),interlock(.5),interlock(1)]
+  for(const frame of frames)frame.L[7]=[.15,-.12,.38]
+  frames[0].strings[1].splice(-1,0,'Y1','L7')
+  frames[1].strings[1].splice(-1,0,'L7')
+  for(const i of [0,1])for(const u of [.2,.6,.95]){
+    const expected=interlock((i+u)/2)
+    for(const j of [0,1]){
+      const keys=new Set()
+      const path=sampleCord(paired,frames[i],frames[i+1],j,u,keys)
+      const fold=path.filter(p=>keys.has(p.join(',')))
+      assert.equal(fold.length,expected.folds[j].length)
+      fold.forEach((p,k)=>p.forEach((v,d)=>assert.ok(Math.abs(v-expected.folds[j][k][d])<1e-10)))
+    }
+  }
+})
+
+test('pickup and release preserve one-sided fold knots after remeshing and surface fitting',()=>{
+  const free=interlock(0),held=interlock(1)
+  free.strings=free.strings.map(([start],j)=>{
+    const side=j?1:-1
+    return [start,[side*.09,.01,.31],[side*.13,-.11,.37],'Y'+j]
+  })
+  const distance=(a,b)=>Math.hypot(...a.map((v,k)=>v-b[k]))
+  const length=p=>p.slice(1).reduce((s,q,i)=>s+distance(q,p[i]),0)
+  for(const adaptive of [true,false]){
+    if(!adaptive)for(const f of [free,held]){
+      delete f.unresolved
+      f.phase=['throw','throw']
+    }
+    for(const j of [0,1]){
+      const lengths=[free,held].map(f=>length(f.strings[j].map(p=>position(f,p))))
+      const keys=new Set()
+      function sample(a,b,u){
+        const path=sampleCord(paired,a,b,j,u,keys)
+        const surface=surfacePath(structuredClone(path),j,{...a,foldKeys:keys},paired)
+        const kept=surface.filter(p=>keys.has(p.join(',')))
+        assert.equal(kept.length,keys.size)
+        return {kept,length:length(path)}
+      }
+      for(const u of [.5,.99,1,0,.1,1-1e-7]){
+        const forward=sample(free,held,u),reverse=sample(held,free,1-u)
+        const target=lengths[0]*(1-u)+lengths[1]*u
+        assert.ok(adaptive ? forward.length<=target+1e-7 : Math.abs(forward.length-target)<1e-6)
+        assert.equal(forward.kept.length,u===0?0:held.folds[j].length)
+        assert.equal(reverse.kept.length,forward.kept.length)
+        forward.kept.forEach((p,i)=>{
+          assert.ok(distance(p,reverse.kept[i])<1e-9)
+          if(u>=1-1e-7)assert.ok(distance(p,held.folds[j][i])<1e-6)
+        })
+        if(u===.1)assert.ok(distance(forward.kept[0],held.folds[j][0])>.01)
+      }
+    }
+  }
+})
+
+test('a separated pair, parallel folds, or outward turns keep normal free-span playback',()=>{
+  for(const kind of ['depth','parallel','outward']){
+    const frames=[interlock(0),interlock(1)]
+    for(const f of frames){
+      const middle=f.folds[1][0][2]-6*cordRadius
+      for(const p of f.folds[1]){
+        if(kind==='depth')p[2]+=.015
+        if(kind==='parallel'){
+          p[1]+=p[2]-middle
+          p[2]=middle
+        }
+        if(kind==='outward')p[0]+=4*cordRadius
+      }
+    }
+    for(const j of [0,1]){
+      const keys=new Set(['stale'])
+      const path=sampleCord(paired,...frames,j,.4,keys)
+      assert.equal(keys.size,0)
+      assert.deepEqual(path,sampleCord(paired,...frames,j,.4))
+    }
+  }
+})
+
+test('3A opposite mounts cross the angle cut independently and end at their own bearing',()=>{
+  const balls=[center,[0,.3,0]],axes=[axis,[1,0,0]]
+  const frame=d=>{
+    const [y,z]=ray(180-d,0)
+    return {balls,axes,strings:[[[0,.3+y,z],'Y1','Y0'],[ray(90+d,0),'Y0','Y1']]}
+  }
+  const released={balls,axes,strings:[[ray(0,0),'Y0'],frame(190).strings[1]]}
+  const frames=[frame(170),frame(190),released]
+  const original=structuredClone(frames),turns=mountAngles(frames)
+  for(const j of [0,1]){
+    const sign=j===0?1:-1
+    const mid=mountAt(turns,j,0,.5)
+    assert.equal(mid[j],null)
+    assert.ok(Math.abs(mid[1-j]-sign*Math.PI)<1e-10)
+    const pose=frames[1],route=pose.strings[j].map(k=>position(pose,k))
+    const result=surfacePath(route,j,pose,paired,mountAt(turns,j,0,1))
+    const relative=(p,k)=>p.map((v,d)=>v-balls[k][d])
+    const arc=result.map(p=>relative(p,1-j)).filter(p=>Math.hypot(...p)<axleRadius+2*cordRadius)
+    const angle=signedTurn(arc.map(p=>j===0 ? p.slice(1) : p))
+    assert.ok(Math.abs(angle-sign*radians(190))<1e-8)
+    const tail=relative(result.at(-1),j)
+    assert.ok(Math.abs(Math.hypot(...tail)-axleRadius-cordRadius)<1e-10)
+    assert.ok(Math.abs(tail[j===0 ? 2 : 0])<1e-9)
+  }
+  assert.deepEqual(mountAt(turns,0,2,0),[null,null])
+  assert.ok(Math.abs(mountAt(turns,1,2,0)[0]+radians(190))<1e-8)
+  assert.deepEqual(frames,original)
+})
+
+test('3A a free strand clears the opposite cup without turning it into a mount',()=>{
+  const pose={balls:[center,[0,0,.2]],axes:[axis,axis],
+    body:Array(17).fill([1,1,1]),L:Array(21).fill([1,1,1]),R:Array(21).fill([1,1,1])}
+  const path=[[.01,.007,-.12],[.01,.007,.12],pose.balls[1]]
+  const curve=surfacePath(path,1,pose,paired)
+  const crossing=curve.filter(p=>Math.abs(p[2])<paired.width/1000)
+  assert.ok(crossing.length>=2)
+  assert.ok(crossing.every(p=>radius(p)>paired.diameter/2000+cordRadius))
+  assert.ok(Math.abs(radius(curve.at(-1))-axleRadius-cordRadius)<1e-10)
 })
 
 test('an end-on approach clears the rim and reaches a tangent on the bearing',()=>{

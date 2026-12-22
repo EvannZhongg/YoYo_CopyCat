@@ -25,6 +25,17 @@ test('surface length compensation cannot cut back through a turning chest',()=>{
   }
 })
 
+test('bearing compensation keeps a projected double-cord fold where the two legs meet',()=>{
+  const body=Array.from({length:17},()=>[0,1,0])
+  const hand=Array.from({length:21},()=>[2,2,2])
+  const center=[0,0,2],balls=[center,[1,0,2]]
+  const fold=[.1,0,.4],source=[[-.1,0,.4],fold,[-.1,-.05,.4]]
+  const curve=[source[0],fold,[0,-.045,.4],source[2]]
+  const result=fitSurfaceLength(curve,source,{body,L:hand,R:hand,balls},center,[0,0,1],.02,.04)
+  assert.deepEqual(result[1],fold)
+  assert.ok(length(result)<length(curve))
+})
+
 test('a moving neck can deflect a free span within the exposed length',()=>{
   const r=manifest.rig.neckRadius+manifest.cordDiameterMm/2000
   const make=x=>{
@@ -168,6 +179,22 @@ test('the tie only exempts the departure, including after remeshing',()=>{
   assert.deepEqual(curve[0],a.R[10])
   assert.ok(radialGap(curve.slice(2))>=.010049)
   assert.ok(length(curve)<=length(raw(a))*.5+length(raw(b))*.5+.1)
+})
+
+test('remeshing the tie preserves the first exit on the way to a source frame',()=>{
+  const R=Array.from({length:21},()=>[1,1,1])
+  for(let j=9;j<=12;j++)R[j]=[0,(j-10)*.025,0]
+  const pose=y=>({R,balls:[[.18,.026,0]],unresolved:[.1],
+    strings:[['R10',[.012,y,0],[.045,.026,0],'Y0']]})
+  const a=pose(0),b=pose(.026)
+  const radius=(manifest.geometry.fingerRadiiMm[2]+manifest.cordDiameterMm/2)/1000
+  for(const u of [.998, .9999, 1-1e-7]){
+    for(const curve of [sampleCord(a,b,0,u),sampleCord(b,a,0,1-u)]){
+      assert.deepEqual(curve[0],R[10])
+      assert.ok(curve.slice(1).every(p=>p[0]>=radius-1e-7))
+      assert.ok(distance(curve[1],b.strings[0][1])<.1*(1-u))
+    }
+  }
 })
 
 test('releasing one of two visits retains the other station across a remesh',()=>{

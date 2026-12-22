@@ -1,6 +1,6 @@
 import * as T from 'three'
 import manifest from '../models/manifest.json' with {type:'json'}
-import {axleRadius,throatRatio,bearingAngles,bearingAt,cordRadius,surfaceCord} from './groove.js'
+import {axleRadius,throatRatio,mountAngles,mountAt,cordRadius,surfacePath} from './groove.js'
 import {sampleCord,fingerContacts} from './cord.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
@@ -12,6 +12,7 @@ const white = material(0xc5d0e1), joint = material(0x455268,.43), rim = material
 const blue = material(0x1753f6,.52,.23), black = material(0x202c42,.3)
 const porcelain = material(0xe6ebf3,.09,.45)
 const orange = new T.MeshBasicMaterial({color:0xff6415})
+const cordsByIndex=[{name:'橙绳',color:orange.color},{name:'青绳',color:new T.Color(0x008981)}]
 const sphere = new T.SphereGeometry(1,24,16), cylinder = new T.CylinderGeometry(1,1,1,14)
 function material(color,metalness=.13,roughness=.38) {
   return new T.MeshStandardMaterial({color,metalness,roughness})
@@ -93,38 +94,46 @@ function makeHand(root,i) {
 // close gaps at sharp bends without cutting a corner through a finger.
 function makeCord(group) {
   const cap=new T.SphereGeometry(cordRadius,12,8)
+  const material=new T.MeshBasicMaterial()
   const transform=new T.Object3D(),center=new T.Matrix4()
   let links,joints,capacity=0
   return paths=>{
     const count=paths.reduce((sum,p)=>sum+p.length,0)
-    if(count>capacity){
+    if(!capacity||count>capacity){
       for(const old of group.children.slice()){
         group.remove(old)
         old.dispose()
       }
       capacity=Math.max(count*2,128)
-      links=new T.InstancedMesh(cylinder,orange,capacity)
-      joints=new T.InstancedMesh(cap,orange,capacity)
+      links=new T.InstancedMesh(cylinder,material,capacity)
+      joints=new T.InstancedMesh(cap,material,capacity)
       for(const mesh of [links,joints]){
+        mesh.setColorAt(0,cordsByIndex[0].color)
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        mesh.instanceColor.setUsage(T.DynamicDrawUsage)
         mesh.frustumCulled=false
         mesh.castShadow=true
         group.add(mesh)
       }
     }
     let n=0,m=0
-    for(const path of paths){
+    for(const [index,path] of paths.entries()){
       for(let i=1;i<path.length;i++){
         if(path[i].distanceToSquared(path[i-1])<1e-16)continue
         between(transform,path[i-1],path[i],cordRadius)
         transform.updateMatrix()
+        links.setColorAt(n,cordsByIndex[index].color)
         links.setMatrixAt(n++,transform.matrix)
-        if(i+1<path.length)joints.setMatrixAt(m++,center.makeTranslation(path[i]))
+        if(i+1<path.length){
+          joints.setColorAt(m,cordsByIndex[index].color)
+          joints.setMatrixAt(m++,center.makeTranslation(path[i]))
+        }
       }
     }
     links.count=n
     joints.count=m
     links.instanceMatrix.needsUpdate=joints.instanceMatrix.needsUpdate=true
+    links.instanceColor.needsUpdate=joints.instanceColor.needsUpdate=true
   }
 }
 
@@ -285,10 +294,10 @@ export function mirrorModel(model,camera,controls,enabled){
   controls.update()
 }
 
-// A 5A close-up needs the flying weight as well as both hands. Use the
-// interpolated path so a paused subframe and a recorded frame fit alike.
-export function freehandView(frame,camera){
-  const points=[...frame.L,...frame.R,...frame.strings[0]]
+// Include the flying weight or both axles in a close-up. Use the actual
+// interpolated paths so a paused subframe and a recorded frame fit alike.
+export function cordView(frame,camera){
+  const points=[...frame.L,...frame.R,...frame.strings.flat()]
   const target=new T.Box3().setFromPoints(points).getCenter(new T.Vector3())
   const slope=Math.tan(T.MathUtils.degToRad(camera.fov/2))
   let distance=1.05
@@ -370,8 +379,8 @@ export function studio(container,models){
     if(mode==='top')delta=vec([0,1.9,.001])
     if(mode==='back')delta=vec([0,.15,-1.95])
     if(mode==='hands'&&current) {
-      if(division.counterweight){
-        const focus=freehandView(current,camera)
+      if(division.counterweight||division.count>1){
+        const focus=cordView(current,camera)
         target.copy(focus.target)
         delta=vec([0,0,focus.distance])
         d=1
@@ -427,15 +436,16 @@ export function studio(container,models){
     const a=frames[lo], b=frames[lo+1]||a
     const x=a===b?0:(t-a.t)/(b.t-a.t)
     const blend=(p,q)=>vec(p).lerp(vec(q||p),x)
-    const f={turn:bearingAt(turns,lo,x)}
+    const f={}
     for(const k of ['body','L','R','balls','axes']){
       if(a[k])f[k]=a[k].map((p,i)=>blend(p,b[k]?.[i]))
     }
-    f.strings=a.strings.map((_,j)=>sampleCord(models.profiles[division.profile],a,b,j,x).map(vec))
-    return [f,lo]
+    if(division.pairedCalibration)f.foldKeys=a.strings.map(()=>new Set())
+    f.strings=a.strings.map((_,j)=>sampleCord(models.profiles[division.profile],a,b,j,x,f.foldKeys?.[j]).map(vec))
+    return [f,lo,x]
   }
   function show(t){
-    const [f,idx]=sample(t)
+    const [f,idx,x]=sample(t)
     const phase=clip.frames[idx+(t>clip.frames[idx].t && idx+1<clip.frames.length?1:0)].phase
     const label=container.querySelector('#cordState')
     if(label){
@@ -444,7 +454,8 @@ export function studio(container,models){
         const points=f.strings[j]
         let length=0
         for(let i=1;i<points.length;i++)length+=points[i].distanceTo(points[i-1])
-        return names[tag]+' '+Math.round(length*1000)/10+' cm'
+        const name=division.count>1 ? cordsByIndex[j].name+' ' : ''
+        return name+names[tag]+' '+Math.round(length*1000)/10+' cm'
       }).join(' / ')||''
       if(label.textContent!==state)label.textContent=state
     }
@@ -461,15 +472,16 @@ export function studio(container,models){
       obj.quaternion.setFromUnitVectors(up,f.axes[i].normalize())
     })
     cords.visible=settings.cord
-    if(settings.cord)drawCord(f.strings.map(route=>{
+    if(settings.cord){
       // Retain protocol lengths for the HUD. Apply the bearing radius
       // only to the display geometry after interpolation.
-      return division.surfacePlayback
-        ? surfaceCord(route.map(p=>p.toArray()),f.balls[0].toArray(),f.axes[0].toArray(),
-            models.profiles[division.profile],f.turn,
-            {body:f.body.map(v=>v.toArray()),L:f.L.map(v=>v.toArray()),R:f.R.map(v=>v.toArray())}).map(vec)
-        : route
-    }))
+      if(division.surfacePlayback){
+        const pose=Object.fromEntries(['body','L','R','balls','axes'].map(key=>
+          [key,f[key].map(v=>v.toArray())]))
+        drawCord(f.strings.map((route,j)=>surfacePath(route.map(p=>p.toArray()),j,{...pose,foldKeys:f.foldKeys?.[j]},
+          models.profiles[division.profile],mountAt(turns,j,idx,x)).map(vec)))
+      }else drawCord(f.strings)
+    }
     trails.visible=settings.trail
     let used=0
     if(settings.trail){
@@ -509,7 +521,7 @@ export function studio(container,models){
     load(data,t){
       clip=data
       division=models.divisions[data.division]
-      turns=division.surfacePlayback ? bearingAngles(data.frames) : []
+      turns=division.surfacePlayback ? mountAngles(data.frames) : []
       const {profile,count}=division
       balls.clear()
       balls.add(...pool[profile].slice(0,count))

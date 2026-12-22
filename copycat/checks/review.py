@@ -13,7 +13,7 @@ from copycat.analysis.calibration_spec import FINGERS, PINS
 from copycat.physics.cord import anchor
 from copycat.checks.linecheck import projection, weak_span, check_frames, compare_lines
 from copycat.checks.straight import check_straight
-from copycat.motion import MotionFile
+from copycat.motion import DIVISIONS, MotionFile
 from copycat.assets import digest
 from copycat.physics.axle import audit_axes
 from copycat.checks.diagnostics import diagnose, player_checks as geometry_checks
@@ -223,6 +223,8 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
     if not 2<=substeps<=128:
         raise ValueError("帧间等分数须在 2 到 128 之间")
     clip = MotionFile.model_validate_json(motion.read_bytes()).expanded
+    if not DIVISIONS[clip.division]["calibration"]:
+        raise ValueError("原片线位验收仅适用于单绳标定，双绳请使用 diagnose --substeps 和 --at")
     side = clip.frames[0].strings[0][0][0]
     spec = lookup(video,clip.division,calibration,hypothesis=hypothesis)
     if not spec or len(spec["ball"])!=len(clip.frames):

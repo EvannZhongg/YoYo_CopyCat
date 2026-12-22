@@ -175,6 +175,23 @@ class FingerContact(unittest.TestCase):
         hit, = [item for item in r["otherStrandNear"] if item["digit"]=="RMiddle"]
         self.assertEqual((hit["cord"],hit["segment"],hit["distanceMm"]),(1,0,0.))
         self.assertEqual(r["attached"],["LMiddle","RMiddle"])
+        f["axes"] = [[0,0,1],[0,0,1]]
+        frames = [f,dict(f,t=.1)]
+        # Force the raw crossing on each strand to check which tie is exempt
+        # independently of the player's successful avoidance corrections.
+        def crossing(frames,division,steps,*,cord):
+            side = ("R","L")[cord]
+            yield 0,[np.array([f[side][10],f["balls"][cord]])]
+        with patch("copycat.physics.fingers.intervals",crossing):
+            between = audit(frames,"3A",steps=2)
+        self.assertEqual([(h["cord"],h["digit"]) for h in between["otherStrandReview"]],
+                         [(0,"LMiddle"),(1,"RMiddle")])
+        rows = player_checks(frames,[.1],division="3A")
+        self.assertEqual([h["digit"] for h in rows[1]["penetrations"]],["RMiddle"])
+        self.assertEqual(rows[1]["penetrations"][0]["cord"],1)
+        drawn = audit_ball(frames,"3A",2)
+        self.assertEqual({h["cord"] for h in drawn["penetrations"]},{0,1})
+        self.assertFalse(any(h["digit"]=="LMiddle" and h["cord"]==1 for h in drawn["penetrations"]))
 
     def test_rendered_paths_check_the_final_exposure_even_when_the_shell_clears(self):
         frames = [dict(frame(t,["R10","Y0"]),axes=[[0,0,1]]) for t in (0.,.1)]

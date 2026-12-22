@@ -14,7 +14,7 @@ def runtime_files(include_model):
     for pattern in ("copycat/**/*.py", "skills/yoyo-analysis/**/*.md",
                     "skills/yoyo-analysis/agents/*.yaml", "skills/yoyo-analysis/scripts/*.py",
                     "skills/yoyo-analysis/scripts/*.mjs", *(f"calibrations/*/{name}.json" for name in
-                       ("observations","hypotheses","constraints","candidates")),
+                       ("observations","hypotheses","constraints","candidates","paired")),
                     "docs/*.md", "dist/assets/*"):
         yield from sorted(ROOT.glob(pattern))
     if include_model:

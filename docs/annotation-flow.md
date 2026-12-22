@@ -2,7 +2,31 @@
 
 一个原片可以有多种合理的搭绳解释。最有用的检验是固定原片、描线、尺度、材料长度与留出集，只改有争议的经过，再检查两侧边界和整片。单机位通常不能唯一确定深度、绕行面和球槽内的真实绕法。
 
-## 为什么拆开
+## 3A 双绳标定
+
+3A 按[双球分析步骤](../skills/yoyo-analysis/references/DUAL.md)制作 `paired.json`。两颗球共用原片摘要、采样帧率、尺度、双手握点、深度关键帧和教学步骤。`tracks[0]` 从 R10 到 Y0，`tracks[1]` 从 L10 到 Y1。双球交会时用 `depthOrder` 标出 Y0 相对 Y1 的前后顺序。每项提供 start、end、relativeTo（Y1）、side（front 或 back）、minGapMm 和 evidence，帧号含两端。球心深度与交叉处的绳股深度分别复核。两条轨迹的 `ball` 帧数相同，每条独立填写 `axle`、`cordLength`、`phases` 和 `routes`。换层时沿绳追踪同一颗球，只有确认搭上对侧球轴才把它写成中间节点。每段路线用 `evidence` 记录依据和不确定处。按画面模式下，双绳各自的 `guides` 像素折点在重采样和平滑时保持位置。在两条绳弯尚未拉紧时，按出入股的遮挡关系填写各自的 `guideDepthMm`。每行给出帧号和局部导向点相对本球球心的偏移量（毫米，正值朝镜头），未标注的点沿投影绳路插值。明确穿套时用顶层 `interlocks` 给出名称、像素时间线、上侧交叉的前股和证据。两条路线只在该时间线区间内各引用一次同名穿套点，不能再定义同名局部导向点。在绳股暂时重叠、局部离轴或脱指时，沿相邻帧跟踪同一处共享折返。持续相扣就保留同一名称并注明遮挡，确认脱出后才结束这段标记。核对 `validate-calibration` 列出的所有 `interlockGaps` 及前后帧。示例见[两绳穿套](../skills/yoyo-analysis/references/DUAL.md#区分普通交叉与两绳穿套)。
+
+先运行 `node yoyo.mjs scratch`。把下面的 `scratch/run-example` 换成返回目录，`practice.mp4` 换成原片。3A 抽帧时省略 `--candidates` 和 `-d`，从抽帧目录的 `observations.json` 读取摘要和帧率。
+
+```text
+node yoyo.mjs observe practice.mp4 scratch/run-example/frames
+node yoyo.mjs calibration-schema --layer paired
+```
+
+将复核后的标定保存到 `scratch/run-example/paired.json`。校验和分析都传入所在目录。3A 每个目录保存一种解释，试算不同解释时使用独立目录。
+
+```text
+node yoyo.mjs validate-calibration scratch/run-example --video practice.mp4
+node yoyo.mjs analyze practice.mp4 -d 3A --calibration scratch/run-example -o scratch/run-example/motion.json
+node yoyo.mjs validate scratch/run-example/motion.json
+node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 8 --at 0 --report scratch/run-example/geometry.json
+```
+
+把 `--at 0` 改为交叉、搭脱或收球的秒数。按[双绳几何检查](finger-contact.md#如何复核)核对各球与各绳，再在工作台关闭镜像，对照原片确认球位与股序。几何报告不提供原片线位覆盖率。
+
+## 1A、5A 分层标注
+
+以下分层工程支持 `--hypothesis` 选取解释、`review` 回投原片和 `compare-reviews` 对比报告。
 
 原流程已经有独立的 observe 和候选提取，但编译后只保存一个标定对象。直接在这个对象上修订有三个问题。
 

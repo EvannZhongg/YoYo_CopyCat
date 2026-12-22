@@ -18,17 +18,20 @@ const unwrap=(angle,prior)=>prior==null ? angle : angle+tau*Math.round((prior-an
 // Lift the signed angle off the +/- pi cut for the duration of one mount.
 // Derive this from the recording, never from the last rendered frame, so
 // scrubbing, reverse playback and offline review all take the same arc.
-export function bearingAngles(frames){
+export function bearingAngles(frames,index=0,ball=index){
+  const axle='Y'+ball
   let prior=null
   return frames.map(f=>{
-    const route=f.strings[0], j=route.indexOf('Y0')
-    if(j<1 || route.indexOf('Y0',j+1)!==route.length-1){
+    // Only an interior visit turns a strand. The permanent attachment
+    // belongs to the cord's own axle, not to a cross-mounted second ball.
+    const route=f.strings[index], j=route.indexOf(axle)
+    if(j<1 || j===route.length-1 || route.indexOf(axle,j+1)!==(ball===index ? route.length-1 : -1)){
       prior=null
       return null
     }
-    const axis=f.axes[0], n=axis.map(x=>x/Math.hypot(...axis))
-    const a=sub(position(f,route[j-1]),f.balls[0])
-    const b=sub(position(f,route[j+1]),f.balls[0])
+    const axis=f.axes[ball], n=axis.map(x=>x/Math.hypot(...axis))
+    const a=sub(position(f,route[j-1]),f.balls[ball])
+    const b=sub(position(f,route[j+1]),f.balls[ball])
     const angle=Math.atan2(dot(n,cross(a,b)),dot(a,b)-dot(a,n)*dot(b,n))
     prior=unwrap(angle,prior)
     // A flying counterweight can orbit the axle without storing line on
@@ -45,10 +48,29 @@ export function bearingAt(angles,i,u){
   return a==null || b==null ? a : a+(b-a)*u
 }
 
+export function mountAngles(frames){
+  return frames[0].strings.map((_,index)=>
+    frames[0].balls.map((_,ball)=>bearingAngles(frames,index,ball)))
+}
+
+export function mountAt(turns,index,i,u){
+  return turns[index].map(angles=>bearingAt(angles,i,u))
+}
+
+// Clear intermediate axles first. Only the owning bearing takes the
+// terminal tangent, and both passes share the original material budget.
+export function surfacePath(path,index,pose,spec,turns=[]){
+  const {balls,axes}=pose
+  let curve=path
+  for(let i=0;i<balls.length;i++){
+    if(i!==index)curve=surfaceCord(curve,balls[i],axes[i],spec,turns[i],pose,null)
+  }
+  return surfaceCord(curve,balls[index],axes[index],spec,turns[index],pose,path)
+}
+
 // Conservative meridian for the selected profile. The straight cone lies
 // inside the open gap, with margins for cord thickness and chord error.
-export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
-  const source=path
+export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=path) {
   const radius=spec.diameter/2000, half=spec.width/2000, gap=spec.gap/2000
   const hub=axleRadius+cordRadius+.00022
   const rim=radius+cordRadius+margin, cap=half+.0011+cordRadius+margin
@@ -62,7 +84,7 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
   // Separate their tube centres along the bearing, easing in as the two
   // guides close. Keep the protocol positions and the holder unchanged.
   let tailZ=0
-  if(turn!=null){
+  if(source && turn!=null){
     const j=path.findIndex((p,i)=>i>1 && i<path.length-2 && Math.hypot(...sub(p,center))<1e-8)
     if(j>1){
       const distance=Math.hypot(...sub(path[j-1],path.at(-2)))
@@ -283,6 +305,9 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
       }
     }
   }
+  // An overlapping pair of balls cannot be cleared by stealing the
+  // terminal point from its owner. Preserve it for the next pass.
+  if(!source)return inside ? path : out
   if(inside && last.clear){
     const dir=last.dir||perpendicular()
     wrap(last,{r:hub,z:tailSeat,dir})
@@ -292,5 +317,5 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null) {
     const angle=Math.acos(touch/hub), lateral=cross(n,dir)
     out.push(center.map((c,k)=>c+n[k]*tailSeat+touch*(dir[k]*Math.cos(angle)+lateral[k]*Math.sin(angle))))
   }
-  return fitSurfaceLength(out,source,pose,center,n,cap)
+  return fitSurfaceLength(out,source,pose,center,n,cap,bound)
 }

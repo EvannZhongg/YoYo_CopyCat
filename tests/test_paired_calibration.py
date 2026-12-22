@@ -1,0 +1,244 @@
+"""Shared clock and pose with independent tied material tracks."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+
+from copycat.analysis.calibration import lookup, reconstruct_pair
+from copycat.analysis.calibration_spec import PairedPlan
+from copycat.analysis.sampling import SamplingPlan
+from copycat.assets import digest
+from copycat.checks.diagnostics import cord_pair
+from copycat.physics.collision import ball_radius, check_depth_order, resolve_pair_depth
+from copycat.physics.cord import constrain, interlock
+from copycat.physics.length import path_length
+from copycat.motion import CORD_RADIUS
+
+
+def marks():
+    tracks = []
+    for k, tie in enumerate(("R10", "L10")):
+        tracks.append(dict(ball=[[k,1,.9],[k,2,0.],[k,3,.8]],
+                           axle=dict(axis=[k,0,1], turns=[], evidence="第 2 帧露出杯口"),
+                           cordLength=.85+.1*k,
+                           phases=[dict(endFrame=0, phase="normal", woundM=.1*k),
+                                   dict(endFrame=2, phase="throw" if k else "normal", woundM=0.)],
+                           routes=[dict(startFrame=0, nodes=[tie,f"Y{k}"], evidence="直连")]))
+    return dict(sha256="a"*64, division="3A", name="双球", fps=30., pixelsPerMeter=400.,
+                tracks=tracks, grips=[[0,50,80,170,80]], depth=[[0,0.,.3,.3,.4,.45]],
+                steps=[dict(startFrame=0,title="放绳",note="第二颗先出")])
+
+
+def pass_frames(xs):
+    return [dict(body=[[0.,1.,0.]]*17,L=[[1.,1.,0.]]*21,R=[[-1.,1.,0.]]*21,
+                 balls=[[x,0.,.41],[-x,0.,.42]]) for x in xs]
+
+
+class PairedCalibration(unittest.TestCase):
+    def test_shared_interlock_is_explicit_and_binds_both_routes(self):
+        src = marks()
+        for track in src["tracks"]:
+            track["routes"][0]["nodes"].insert(1, "cross")
+            track["guides"] = {"cross": [[0,100,170]]}
+        self.assertFalse(any(PairedPlan(src).interlocks))
+        src["interlocks"] = [dict(name="cross", pixels=[[0,100,170],[2,120,180]],
+                                  upperFront="R", evidence="两条折返股")]
+        with self.assertRaisesRegex(ValueError,"冲突"):
+            PairedPlan(src)
+        for track in src["tracks"]:
+            del track["guides"]
+        plan = PairedPlan(src)
+        self.assertEqual(plan.interlocks[1],[([1,1],"R")])
+        src["interlocks"][0]["pixels"] = [[1,100,170],[2,120,180]]
+        with self.assertRaisesRegex(ValueError,"穿套点"):
+            PairedPlan(src)
+        src["interlocks"][0]["pixels"] = [[0,100,170],[2,120,180]]
+        src["tracks"][1]["routes"][0]["nodes"].remove("cross")
+        with self.assertRaisesRegex(ValueError,"穿套点"):
+            PairedPlan(src)
+
+    def test_sparse_interlock_survives_local_bearing_and_finger_release(self):
+        src = marks()
+        src["interlocks"] = [dict(name="cross", pixels=[[0,100,170],[2,120,180]],
+                                  upperFront="R", evidence="中间一帧遮挡，两股仍相扣")]
+        src["tracks"][0]["routes"][0]["nodes"].insert(1, "cross")
+        src["tracks"][1]["routes"] = [
+            dict(startFrame=i, nodes=["L10","cross",*rest], evidence="依次离轴、脱指")
+            for i,rest in enumerate((["Y1","L7","Y1"], ["L7","Y1"], ["Y1"]))
+        ]
+        plan = PairedPlan(src)
+        self.assertEqual(plan.interlocks, [[([1,1],"R")]]*3)
+        self.assertEqual(plan.interlock_gaps(), [])
+        src["tracks"][1]["routes"][1]["nodes"].remove("cross")
+        with self.assertRaisesRegex(ValueError, "第 1 帧穿套点"):
+            PairedPlan(src)
+
+    def test_gap_between_holds_is_reported_without_forcing_a_reconnection(self):
+        src = marks()
+        src["interlocks"] = [dict(name=name, pixels=[[i,100,170]], upperFront="L",
+                                  evidence="中间脱出后重新入套")
+                             for i,name in ((0,"first"), (2,"second"))]
+        for track in src["tracks"]:
+            tie, ball = track["routes"][0]["nodes"]
+            track["routes"] = [
+                dict(startFrame=i, nodes=[tie,*middle,ball], evidence="复核穿套边界")
+                for i,middle in enumerate((["first"], [], ["second"]))
+            ]
+        plan = PairedPlan(src)
+        self.assertEqual(plan.interlock_gaps(), [dict(startFrame=1, endFrame=1)])
+        self.assertEqual(plan.interlocks[1], [])
+
+    def test_interlocked_returns_touch_without_overlapping_and_reverse_order(self):
+        for front in ("R","L"):
+            frame = dict(R=[[0,0,0]]*10+[[-.2,0,.4]],L=[[0,0,0]]*10+[[.2,0,.4]],
+                         strings=[["R10",[0.,0.,.46],"Y0"],["L10",[0.,0.,.40],"Y1"]])
+            interlock(frame,[([1,1],front)])
+            pair = cord_pair(*(path[1:-1] for path in frame["strings"]))
+            self.assertAlmostEqual(pair["centerDistanceMm"],2*CORD_RADIUS*1000,places=5)
+            self.assertEqual(pair["crossingCount"],2)
+            self.assertTrue(pair["depthAlternates"])
+            upper = max(pair["crossings"],key=lambda r:r["xyMm"][1])
+            self.assertEqual(upper["depthDeltaMm"]>0,front=="R")
+
+    def test_independent_phase_axis_and_cross_mount(self):
+        src = marks()
+        src["tracks"][1]["routes"].append(dict(startFrame=1,nodes=["L10","Y0","Y1"],evidence="转折"))
+        p = PairedPlan(src,cord_lengths=[.9,1.])
+        self.assertEqual([t["cordLength"] for t in p["tracks"]], [.9,1.])
+        self.assertEqual(p.ropes[0].routes[1],["R10","Y0"])
+        self.assertEqual(p.ropes[1].routes[1],["L10","Y0","Y1"])
+        self.assertEqual(p.ropes[0].tags,["normal"]*3)
+        np.testing.assert_allclose(p.ropes[1].wound,[.1,.05,0.])
+        self.assertNotEqual(p.axes[1][0], p.axes[1][1])
+        p.check_timeline(SamplingPlan(60.,6,2))
+        with self.assertRaisesRegex(ValueError,"帧数"):
+            p.check_timeline(SamplingPlan(30.,4,1))
+
+    def test_observed_crossing_survives_independent_material_solves(self):
+        src = marks()
+        for track in src["tracks"]:
+            track["guides"] = {"cross": [[0,100,170]]}
+            track["routes"][0]["nodes"].insert(1, "cross")
+        plan = PairedPlan(src)
+        guide = [0., -.21, .4]
+        def hand(x):
+            points = [[x,.2,.3]]*21
+            points[9:13] = [[x,y,.3] for y in (.05,0.,-.025,-.045)]
+            return points
+        frames = [dict(t=i/30, L=hand(.2), R=hand(-.2), body=[[0.,.7,0.]]*17,
+                       balls=[[-.2,-.45,.5],[.2,-.58,.45]], axes=plan.axes[i],
+                       strings=[[guide.copy() if node == "cross" else node for node in p.routes[i]]
+                                for p in plan.ropes]) for i in range(3)]
+        lengths = [t["cordLength"] for t in plan["tracks"]]
+        constrain(frames, plan["division"], rope_plans=plan.ropes, cord_lengths=lengths)
+        self.assertEqual(frames[1]["phase"], ["normal","throw"])
+        for f in frames:
+            for k,total in enumerate(lengths):
+                self.assertIn(guide, f["strings"][k])
+                self.assertAlmostEqual(path_length(f,f["strings"][k])+f["unresolved"][k]+f["wound"][k],
+                                       total,places=6)
+
+    def test_open_turns_keep_their_own_depth_before_binding(self):
+        src = marks()
+        for i,track in enumerate(src["tracks"]):
+            track["guides"] = {"turn":[[0,0,-.21]]}
+            track["routes"][0]["nodes"].insert(1,"turn")
+            track["guideDepthMm"] = [[1,dict(turn=(-80 if i==0 else 35))]]
+        plan = PairedPlan(src)
+        poses = pass_frames((-.2,-.2,-.2))
+        hands = {key:np.array([f[key] for f in poses]) for key in ("R","L")}
+        for key,x in (("R",-.2),("L",.2)):
+            hands[key][:,9:13] = [[x,y,.3] for y in (.05,0.,-.025,-.045)]
+        body = np.array([f["body"] for f in poses])
+        positions = [np.tile([x,-.45,z],(3,1)) for x,z in ((-.2,.50),(.2,.45))]
+        frames = reconstruct_pair(body,hands,np.arange(3)/30,plan,lambda p:p,positions)
+        for i,z in enumerate((.42,.485)):
+            points = [p for p in frames[1]["strings"][i] if not isinstance(p,str)]
+            self.assertLess(min(np.linalg.norm(np.array(p)-[0,-.21,z]) for p in points),1e-6)
+        src["tracks"][0]["guideDepthMm"] = [[1,dict(absent=-60)]]
+        with self.assertRaisesRegex(ValueError,"不在本帧"):
+            PairedPlan(src)
+        for track in src["tracks"]:
+            del track["guides"]
+        src["tracks"][0]["guideDepthMm"] = []
+        src["interlocks"] = [dict(name="turn",pixels=[[0,100,170],[2,120,180]],
+                                  upperFront="R",evidence="同一对折返")]
+        with self.assertRaisesRegex(ValueError,"共享穿套点"):
+            PairedPlan(src)
+
+    def test_identity_and_material_errors(self):
+        support = dict(type="support", joint="L10", along=.5, side="auto", evidence="指面")
+        for invalid in (
+            dict(ball=[[0,0,1.]]*2),
+            dict(guides={"~L7": [[0, 10, 20]]}),
+            dict(routes=[dict(startFrame=0, nodes=[support, "Y1"], evidence="系绳端不能用支点")]),
+            dict(routes=[dict(startFrame=0,nodes=["R10","Y1"],evidence="错手")]),
+            dict(routes=[dict(startFrame=0,nodes=["L10","Y0"],evidence="错轴")]),
+            dict(routes=[dict(startFrame=0,nodes=["L10","Y1"],evidence="起始"),
+                         dict(startFrame=1,nodes=["L10","R7","Y0","Y1"],evidence="跳变")]),
+            dict(phases=[dict(endFrame=0,phase="normal",woundM=.1),
+                         dict(endFrame=2,phase="return",woundM=0.)]),
+        ):
+            src = marks()
+            src["tracks"][1].update(invalid)
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                PairedPlan(src)
+
+    def test_binding(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            video = root/"sample.video"
+            video.write_bytes(b"paired")
+            src = dict(marks(),sha256=digest(video))
+            (root/"paired.json").write_text(json.dumps(src),encoding="utf8")
+            self.assertIsInstance(lookup(video,"3A",root),PairedPlan)
+            with self.assertRaisesRegex(ValueError,"分支"):
+                lookup(video,"3A",root,hypothesis="other")
+            video.write_bytes(b"different")
+            with self.assertRaisesRegex(ValueError,"不匹配"):
+                lookup(video,"3A",root)
+
+    def test_ball_order_controls_a_clear_pass_and_survives_rounding(self):
+        for side,sign in (("front",1),("back",-1)):
+            with self.subTest(side=side):
+                mark = dict(start=0,end=2,relativeTo="Y1",side=side,minGapMm=70.003,
+                            evidence="两球错开，斜股掠过另一根绳")
+                p = PairedPlan(dict(marks(),depthOrder=[mark]))
+                frames = pass_frames((-.3,-.2,-.1))
+                resolve_pair_depth(frames,p)
+                check_depth_order(frames,p)
+                for i,frame in enumerate(frames):
+                    first,second = frame["balls"]
+                    self.assertAlmostEqual(first[0],-.3+.1*i)
+                    self.assertGreaterEqual(sign*(first[2]-second[2]),.070003)
+                frames[1]["balls"].reverse()
+                with self.assertRaisesRegex(ValueError,"第 1 帧.*Y1"):
+                    check_depth_order(frames,p)
+
+    def test_observed_order_wins_over_prior_across_sweep(self):
+        mark = dict(start=1,end=1,relativeTo="Y1",side="front",evidence="前股遮住后球")
+        p = PairedPlan(dict(marks(),depthOrder=[mark]))
+        frames = pass_frames((-.2,.2,.3))
+        resolve_pair_depth(frames,p)
+        for f in frames[:2]:
+            near,far = f["balls"]
+            self.assertGreater(near[2]-far[2],2*ball_radius(p["division"]))
+        reverse = dict(mark,start=0,end=0,side="back")
+        p = PairedPlan(dict(marks(),depthOrder=[mark,reverse]))
+        with self.assertRaisesRegex(ValueError,"连续重叠"):
+            resolve_pair_depth(pass_frames((-.2,.2,.3)),p)
+        with self.assertRaisesRegex(ValueError,"标注重叠"):
+            PairedPlan(dict(marks(),depthOrder=[mark,mark]))
+        with self.assertRaisesRegex(ValueError,"越界"):
+            PairedPlan(dict(marks(),depthOrder=[dict(mark,end=3)]))
+
+    def test_swept_overlap_between_exposures_preserves_xy_and_near_ball(self):
+        p = PairedPlan(marks())
+        frames = pass_frames((-.2,.2,.3))
+        resolve_pair_depth(frames,p)
+        for i,x in enumerate((-.2,.2)):
+            near,far = reversed(frames[i]["balls"])
+            self.assertEqual([far[0],near[0]],[x,-x])
+            self.assertGreater(near[2]-far[2],2*ball_radius(p["division"]))

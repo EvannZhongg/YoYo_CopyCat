@@ -1,23 +1,24 @@
 // Use the same interpolation as the viewer, including changes of contact.
 import { readFileSync } from 'node:fs'
 import { sampleCord } from '../../../web/cord.js'
-import { bearingAngles, bearingAt, surfaceCord } from '../../../web/groove.js'
+import { mountAngles, mountAt, surfacePath } from '../../../web/groove.js'
 
-const {frames,queries,profile,surface}=JSON.parse(readFileSync(0,'utf8'))
-const turns=surface ? bearingAngles(frames) : []
+const {frames,queries,profile,surface,cord,pairedCalibration}=JSON.parse(readFileSync(0,'utf8'))
+const turns=surface ? mountAngles(frames) : []
 const results=queries.map(([i,j,t])=>{
   const a=frames[i], b=frames[j]
   const u=a.t===b.t ? 0 : (t-a.t)/(b.t-a.t)
-  const path=sampleCord(profile,a,b,0,u)
+  const foldKeys=pairedCalibration ? new Set() : undefined
+  const path=sampleCord(profile,a,b,cord,u,foldKeys)
   const length=path.slice(1).reduce((sum,p,i)=>
     sum+Math.hypot(...p.map((v,d)=>v-path[i][d])),0)
   const result={path,length,u}
   if(surface){
-    const blend=key=>a[key][0].map((v,k)=>v+(b[key][0][k]-v)*u)
-    const pose=a.body&&a.L&&a.R?Object.fromEntries(['body','L','R'].map(key=>
-      [key,a[key].map((p,i)=>p.map((v,k)=>v+(b[key][i][k]-v)*u))])):null
-    result.surface=surfaceCord(path,blend('balls'),blend('axes'),profile,
-                               bearingAt(turns,i,u),pose)
+    const keys=['balls','axes']
+    if(a.body&&a.L&&a.R)keys.push('body','L','R')
+    const pose=Object.fromEntries(keys.map(key=>
+      [key,a[key].map((p,i)=>p.map((v,k)=>v+(b[key][i][k]-v)*u))]))
+    result.surface=surfacePath(path,cord,{...pose,foldKeys},profile,mountAt(turns,cord,i,u))
   }
   return result
 })

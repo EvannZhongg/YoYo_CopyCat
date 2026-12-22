@@ -16,7 +16,7 @@ class Distribution(unittest.TestCase):
         self.assertEqual(set(DIVISIONS), set(get_args(Division)))
         for key, expected in {
             "lengthSolver": {"1A", "3A", "5A"},
-            "surfacePlayback": {"1A", "5A"},
+            "surfacePlayback": {"1A", "3A", "5A"},
             "calibration": {"1A", "5A"},
             "counterweight": {"5A"},
             "freeEnd": {"4A"},
@@ -39,6 +39,7 @@ class Distribution(unittest.TestCase):
                              "data/private/motion.json", "models/end2end.onnx", "scratch/note.py",
                              "calibrations/sample/observations.json", "calibrations/sample/hypotheses.json",
                              "calibrations/sample/constraints.json", "calibrations/sample/review.json",
+                             "calibrations/dual/paired.json",
                              "dist/assets/player.js", "copycat/__pycache__/test.pyc"):
                     path = root/name
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,6 +57,6 @@ class Distribution(unittest.TestCase):
                                      "web/groove.js", "yoyo.mjs", "copycat/__init__.py"} <= names)
                     self.assertEqual({n for n in names if n.startswith("calibrations/")},
                                      {f"calibrations/sample/{layer}.json" for layer in
-                                      ("observations","hypotheses","constraints")})
+                                      ("observations","hypotheses","constraints")} | {"calibrations/dual/paired.json"})
                     self.assertFalse(any(n.startswith(("data/", "scratch/", "models/end2end.",
                                                        "copycat/__pycache__")) for n in names))

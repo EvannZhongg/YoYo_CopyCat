@@ -2,7 +2,7 @@ import manifest from '../models/manifest.json' with {type:'json'}
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PerspectiveCamera,Raycaster,Vector3} from 'three'
-import {counterweight,poseCounterweight,freehandView} from '../web/scene.js'
+import {counterweight,poseCounterweight,cordView} from '../web/scene.js'
 import {sampleCord as sample} from '../web/cord.js'
 
 const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['5A'].profile])
@@ -30,16 +30,17 @@ test('5A bead has a 20 mm spherical shell and an open 2 mm cylindrical bore',()=
   assert.ok(Math.abs(hit.distance-.001)<1e-9)
 })
 
-test('5A close-up fits a high flying CW, the whole cord and both hands',()=>{
-  const frame={L:[new Vector3(.13,0,.4)],R:[new Vector3(-.2,0,.35)],
-    strings:[[new Vector3(-.2,.7,.65),new Vector3(-.48,.24,.6),new Vector3(.02,-.11,.43)]]}
-  for(const aspect of [.6,1.9]){
+test('close-up fits a high flying CW or two full cords and both hands',()=>{
+  const first=[new Vector3(-.2,.7,.65),new Vector3(-.48,.24,.6),new Vector3(.02,-.11,.43)]
+  const second=[new Vector3(.13,0,.4),new Vector3(.86,.16,.52),new Vector3(.72,-.6,.47)]
+  for(const strings of [[first],[first,second]])for(const aspect of [.6,1.9]){
+    const frame={L:[new Vector3(.13,0,.4)],R:[new Vector3(-.2,0,.35)],strings}
     const camera=new PerspectiveCamera(32,aspect,.01,32)
-    const {target,distance}=freehandView(frame,camera)
+    const {target,distance}=cordView(frame,camera)
     camera.position.copy(target)
     camera.position.z+=distance
     camera.updateMatrixWorld()
-    for(const p of [...frame.L,...frame.R,...frame.strings[0]]){
+    for(const p of [...frame.L,...frame.R,...frame.strings.flat()]){
       const v=p.clone().project(camera)
       assert.ok(Math.max(Math.abs(v.x),Math.abs(v.y))<1)
     }

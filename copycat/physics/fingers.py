@@ -222,12 +222,12 @@ def penetrations(frame,xyz,path,cord=0):
     return hits
 
 
-def sampled_penetrations(a,b,u,xyz):
+def sampled_penetrations(a,b,u,xyz,cord=0):
     """Evaluate a rendered path independently of remeshing and support identities."""
     if len(xyz)<2:
         return []
     pose = {k:(1-u)*np.asarray(a[k])+u*np.asarray(b[k]) for k in ("L","R")}
-    return penetrations(pose,np.asarray(xyz),a["strings"][0])
+    return penetrations(pose,np.asarray(xyz),a["strings"][cord],cord)
 
 
 def finger_report(frame):
@@ -560,9 +560,9 @@ def refine_display(frames,neighbors,guard):
             f[key][start:start+4] = poses[score.argmin()].tolist()
 
 
-def visit_arcs(frame):
+def visit_arcs(frame,cord):
     """Material distances distinguish two visits to the very same joint."""
-    path = frame["strings"][0]
+    path = frame["strings"][cord]
     s = arc(np.array([anchor(frame,k) for k in path]))
     positions = {}
     for node,joint,k in visits(path):
@@ -586,10 +586,10 @@ def sample_pins(hands,xyz,s,u,common):
             yield j,k
 
 
-def interval_contacts(a,b,paths,*,for_fit=False):
+def interval_contacts(a,b,paths,*,for_fit=False,cord=0):
     """Only the preliminary pose fit needs to locate in-bone placeholders."""
-    la,left = visit_arcs(a)
-    lb,right = visit_arcs(b)
+    la,left = visit_arcs(a,cord)
+    lb,right = visit_arcs(b,cord)
     common = [(key,left[key],right[key]) for key in left.keys() & right.keys()]
     bound = {k for _,k in left.keys() | right.keys()}
     def counts(track):
@@ -607,7 +607,7 @@ def interval_contacts(a,b,paths,*,for_fit=False):
         pins = list(sample_pins(pose,xyz,s,u,common)) if for_fit else []
         error = s[-1]-((1-u)*la+u*lb)
         if a.get("unresolved") is not None:
-            error = max(0., error - ((1-u)*a["unresolved"][0]+u*b["unresolved"][0]))
+            error = max(0., error - ((1-u)*a["unresolved"][cord]+u*b["unresolved"][cord]))
         samples.append((u,pose,xyz,pins,abs(error)))
     return bound,changed,samples
 
@@ -717,15 +717,17 @@ def refine_supports(frames,neighbors,guard):
 
 
 def audit(frames,division,steps=8):
-    """Sample the single-cord player. Separate handoffs from other near passes."""
+    """Sample each independent cord. Only its own tie may exit inside a digit."""
     from copycat.physics.armcord import LIMBS, TORSO, body_gaps
     arm_min = torso_min = neck_min = head_min = np.inf
     count,exceptions,drift = 0,[],0.
     other,transitions,collisions = [],[],[]
-    for i,paths in intervals(frames,division,steps):
+    cords = range(len(frames[0]["strings"]))
+    batches = ((cord,i,paths) for cord in cords for i,paths in intervals(frames,division,steps,cord=cord))
+    for cord,i,paths in batches:
         a,b = frames[i:i+2]
-        bound,changed,rows = interval_contacts(a,b,paths)
-        attached = {NAMES[k] for k in bound}
+        _,changed,rows = interval_contacts(a,b,paths,cord=cord)
+        attached = {NAMES[k] for f in (a,b) for path in f["strings"] for k in contacts(path)}
         closest = {}
         for u,pose,xyz,_,error in rows:
             count += 1
@@ -735,7 +737,7 @@ def audit(frames,division,steps=8):
             neck_min = min(neck_min,body_gap[-2].min())
             head_min = min(head_min,body_gap[-1].min())
             drift = max(drift,error)
-            for hit in penetrations(pose,xyz,a["strings"][0]):
+            for hit in penetrations(pose,xyz,a["strings"][cord],cord):
                 name = hit["digit"]
                 if name not in closest or hit["distanceMm"]<closest[name]["distanceMm"]:
                     closest[name] = dict(between=[i,i+1],fraction=u,**hit)
@@ -745,7 +747,7 @@ def audit(frames,division,steps=8):
                 (transitions if name in changed else other).append(hit)
         near = {name:hit["distanceMm"] for name,hit in closest.items() if name not in attached}
         if near:
-            exceptions.append(dict(between=[i,i+1],nearMm=near))
+            exceptions.append(dict(between=[i,i+1],cord=cord,nearMm=near))
     return dict(samples=count,maxLengthErrorMm=float(drift*1000),fingerReview=exceptions,
                 otherStrandReview=other,transitionReview=transitions,penetrations=collisions,
                 minArmClearanceMm=round(float(arm_min)*1000,3),

@@ -204,11 +204,53 @@ export function fingerCapsules(pose,pad=0){
   return obstacles
 }
 
+const unit=v=>v.map(x=>x/Math.hypot(...v))
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
+
+// A pair of hooked bights touches at two short, transverse edges. Follow
+// each arm back beyond the other edge. A projected crossing, parallel
+// runs and two unrelated bends at different depths do not qualify.
+export function pairedFolds(path,other,diameter){
+  function tips(route){
+    const edges=[]
+    for(let i=1;i+2<route.length;i++){
+      const a=route[i],b=route[i+1]
+      if(!Array.isArray(a)||!Array.isArray(b))continue
+      const span=distance(a,b)
+      if(span>=diameter && span<=4*diameter)edges.push({a,b,i,axis:unit(sub(b,a))})
+    }
+    return edges
+  }
+  function arm(route,i,step,normal,sign){
+    let reach=0
+    while(i+step>0 && i+step<route.length-1 && Array.isArray(route[i+step])){
+      const p=route[i],q=route[i+step],span=distance(p,q)
+      const advance=sign*dot(sub(q,p),normal)
+      if(span>5*diameter || advance<-.1*diameter)break
+      reach+=advance
+      i+=step
+      if(reach>2*diameter && advance>.75*span)return i
+    }
+  }
+  const folds=[],opposite=tips(other)
+  for(const own of tips(path)){
+    for(const peer of opposite){
+      if(Math.abs(dot(own.axis,peer.axis))>.3)continue
+      const hit=approach(own.a,own.b,peer.a,peer.b,1.15*diameter)
+      if(!hit || hit.gap<.85*diameter || Math.max(Math.abs(hit.u-.5),Math.abs(hit.t-.5))>.2)continue
+      const first=arm(path,own.i,-1,hit.normal,1),last=arm(path,own.i+1,1,hit.normal,1)
+      if(first==null || last==null || arm(other,peer.i,-1,hit.normal,-1)==null ||
+         arm(other,peer.i+1,1,hit.normal,-1)==null)continue
+      folds.push([first,last])
+      break
+    }
+  }
+  return folds
+}
+
 // The same supporting planes as physics/torso.py. The final bearing
 // length correction must not pull a solved bend back through the collar.
 const rig=manifest.rig
-const unit=v=>v.map(x=>x/Math.hypot(...v))
-const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
 const chestPlanes=(()=>{
   const normals=[[0,1,0],[0,-1,0]]
   for(let i=1;i<rig.chestProfile.length;i++){
@@ -255,7 +297,7 @@ function torsoMargins(body,curve,obstacles){
 // The bearing replaces an axle-centre visit with an arc. Pay for that
 // difference from existing slack, leaving the hub, contacts and crossings
 // intact. Limit each endpoint by the clearance of BOTH incident edges.
-export function fitSurfaceLength(curve,source,pose,center,axis,cap) {
+export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) {
   if(!pose?.body||!pose.L||!pose.R||curve.length<3)return curve
   const target=length(source),error=length(curve)-target
   if(Math.abs(error)<1e-6)return curve
@@ -271,7 +313,22 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap) {
     return Math.abs(z)>=cap-1e-9 ? Math.sign(z) : 0
   })
   const anchors=new Set([0,curve.length-1])
+  // A doubled-back span can be the visible end of an interlocked loop.
+  // Keep its original fold while paying for the bearings elsewhere. Only
+  // the original vertices that survived shell clearance can be anchors.
+  const folds=new Set()
+  if(pose.balls?.length>1){
+    for(let i=1;i+1<source.length;i++){
+      const p=source[i],a=source[i-1],b=source[i+1]
+      if((a[0]-p[0])*(b[0]-p[0])+(a[1]-p[1])*(b[1]-p[1])>0)folds.add(p)
+    }
+  }
   const obstacles=[...headAndNeck(pose.body),...fingerCapsules(pose,.00045)]
+  // Slack used to pay for one bearing must not be taken from the other
+  // ball's projected rim or cross-mounted axle.
+  for(const ball of pose.balls??[]){
+    if(ball!==center)obstacles.push([ball,ball,boundRadius])
+  }
   for(let j=5;j<9;j++)obstacles.push([pose.body[j],pose.body[j+2],j<=6?.068:.061])
   const marginAt=torsoMargins(pose.body,curve,obstacles)
   const seen=new Map()
@@ -282,7 +339,7 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap) {
       anchors.add(seen.get(key))
     }
     else seen.set(key,i)
-    if(distance(curve[i],center)<.0051 ||
+    if(pose.foldKeys?.has(key) || folds.has(curve[i]) || distance(curve[i],center)<.0051 ||
        pose.L.some(p=>distance(curve[i],p)<1e-7) ||
        pose.R.some(p=>distance(curve[i],p)<1e-7))anchors.add(i)
     if(!i)continue

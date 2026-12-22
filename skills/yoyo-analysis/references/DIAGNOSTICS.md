@@ -2,12 +2,18 @@
 
 先用 `node yoyo.mjs validate scratch/run-example/motion.json` 检查待复核文件。按任务选择检查，输出使用新文件名。
 
-**仅凭动作 JSON 检查几何。** 第一个命令适用于全部组别，检查源帧、逐球位移、十指接触与绳臂间距。第二个命令用于 1A、5A 快速交接或穿插复核，同时检查帧间与指定秒数。按任务选一条，替换示例时刻。
+**仅凭动作 JSON 检查几何。** 第一个命令适用于全部组别，检查源帧、逐球位移、十指接触与绳臂间距。第二个命令用于 1A、3A、5A 快速交接或穿插复核，同时检查帧间与指定秒数。按任务选一条，替换示例时刻。
 
 ```text
 node yoyo.mjs diagnose scratch/run-example/motion.json --report "scratch/run-example/geometry.json"
 node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 0.05 --report "scratch/run-example/playback.json"
 ```
+
+**3A 双绳。** [双球分析](DUAL.md)中，`player` 每个时刻有两行，按 `cord` 区分。核对 `ballSweep` 及 `ballSurface.pairs` 四种组合。样本数包含两根绳，不能当作视频帧数。
+
+双绳的 `--at` 在同一时刻两行共用 `cordPair`，读取其中一行即可。它取实际绕壳绘制路径的全局最近边，`centerDistanceMm` 是中心距，`clearanceMm` 是扣除一根绳径后的净距。净距为负须检查绳管重叠。无有效边时为 null。`ballDepthDeltaMm` 是同一时刻 Y0 球心深度减去 Y1 球心深度，单位毫米。负值表示选手右手球在后方。即使没有绳股交点也要复核球的前后。按第 0 根绳的材料顺序看 `crossings`，其中 `depthDeltaMm` 为 Z0 减 Z1，正值表示第 0 根绳在前。`depthAlternates` 表示相邻投影交点发生前后反转。结合 `xyMm` 核实两次交叉是否属于同一处穿套。全局最近边也可能属于其他接触，不能仅凭该值判定穿套或受力。
+
+检查穿套的起止边界时，给 `--at` 传入边界前一帧、边界帧、后一帧及其间的小数秒，包含 `interlockGaps` 内部。沿相邻帧追踪同一对交点，核对手指或球轴的局部搭脱是否误删了共享折返。仅采样已标为相扣的区间会漏掉中途松开的情况。
 
 **用原片验收 1A、5A 线位。** 原片、标定、回放共用采样时间轴。高帧率原片自动按分析步长抽帧。标定由原片摘要匹配，试算时在下方命令中明确传入同一份候选标定。插帧或修改时间轴后使用纯几何检查。
 

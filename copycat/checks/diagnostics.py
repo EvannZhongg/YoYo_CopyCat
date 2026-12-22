@@ -5,11 +5,11 @@ import numpy as np
 
 from copycat.physics.armcord import LIMBS, TORSO, body_gaps, neck_frame
 from copycat.physics.collision import ball_radius
-from copycat.motion import CATALOG, DIVISIONS, RIG, ball_profile
+from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, RIG, ball_profile
 from copycat.checks.ballcheck import audit_ball, inspect_surface
 from copycat.physics.cord import anchor
 from copycat.physics.length import path_length
-from copycat.physics.fingers import audit, contact_timeline, finger_report, sampled_penetrations
+from copycat.physics.fingers import audit, contact_timeline, finger_report, sampled_penetrations, segment_pairs
 from copycat.playback import sample
 from copycat.checks.quality import metrics
 
@@ -29,24 +29,24 @@ def ball_track(frames, index):
     return dict(ball=index, **track_metrics(centers, scores))
 
 
+def sweep(offset, clearance):
+    """Minimize relative distance over each complete linear interpolation."""
+    v = np.diff(offset, axis=0)
+    u = np.clip(-(offset[:-1]*v).sum(1)/np.maximum((v*v).sum(1),1e-16),0,1)
+    gap = np.linalg.norm(offset[:-1]+v*u[:,None],axis=1)-clearance
+    j = int(gap.argmin())
+    return dict(minClearanceMm=round(float(gap[j])*1000,3), between=[j,j+1],
+                fraction=round(float(u[j]),6), reviewIntervals=np.flatnonzero(gap<0).tolist())
+
+
 def weight_track(frames, ball_radius_m):
-    """Check the complete linear sweep, including passes between samples."""
     centers = np.array([f["weight"] for f in frames])
     scores = [f.get("weightConfidence") for f in frames]
     radius = CATALOG["counterweight"]["diameterMm"]/2000
 
-    def sweep(obstacle, size):
-        offset = centers - obstacle
-        v = np.diff(offset, axis=0)
-        u = np.clip(-(offset[:-1]*v).sum(1)/np.maximum((v*v).sum(1),1e-16),0,1)
-        gap = np.linalg.norm(offset[:-1]+v*u[:,None],axis=1)-radius-size
-        j = int(gap.argmin())
-        return dict(minClearanceMm=round(float(gap[j])*1000,3), between=[j,j+1],
-                    fraction=round(float(u[j]),6), reviewIntervals=np.flatnonzero(gap<0).tolist())
-
     return dict(**track_metrics(centers, scores),
-                head=sweep(np.array([f["body"][3:5] for f in frames]).mean(1), RIG["headRadius"]),
-                ball=sweep(np.array([f["balls"][0] for f in frames]), ball_radius_m))
+                head=sweep(centers-np.array([f["body"][3:5] for f in frames]).mean(1), radius+RIG["headRadius"]),
+                ball=sweep(centers-np.array([f["balls"][0] for f in frames]), radius+ball_radius_m))
 
 
 def ball_head_mm(body, balls, radius):
@@ -85,6 +85,75 @@ def source_frame(i, frame, radius):
                 fingers=finger_report(frame))
 
 
+def cord_pair(first, second):
+    """Nearest rendered edges and transverse XY crossings in the first cord's order.
+
+    Positive depth means cord 0 is closer to the camera. The order is a
+    geometric observation only. Open curves need not be under tension.
+    """
+    a,b = (np.asarray(path,float).reshape(-1,3) for path in (first,second))
+    da,db = np.diff(a,axis=0),np.diff(b,axis=0)
+    # Skip the same zero-size links as scene.js, preserving viewer indices.
+    ia,ib = (np.flatnonzero((v*v).sum(1)>=1e-16) for v in (da,db))
+    if not len(ia) or not len(ib):
+        return None
+
+    def cross(x,y):
+        return x[...,0]*y[...,1]-x[...,1]*y[...,0]
+
+    eps = 1e-9
+    nearest = np.inf
+    crossings = []
+    # A long bearing arc can generate many links. Bound the pair matrices.
+    size = max(1,65536//len(ib))
+    for start in range(0,len(ia),size):
+        rows = ia[start:start+size]
+        p,q = segment_pairs(a[rows],a[rows+1],b[ib],b[ib+1])
+        distances = np.linalg.norm(p-q,axis=2)
+        r,c = np.unravel_index(distances.argmin(),distances.shape)
+        if distances[r,c]<nearest:
+            nearest = float(distances[r,c])
+            segments = [int(rows[r]),int(ib[c])]
+            points = np.array([p[r,c],q[r,c]])
+
+        x,y = da[rows,None],db[ib]
+        delta = b[ib]-a[rows,None]
+        det = cross(x,y)
+        det[abs(det)<1e-18] = np.nan
+        s,t = cross(delta,y)/det,cross(delta,x)/det
+        # Half-open intervals count a crossing through a vertex only once.
+        inside = (s>=-eps)&(s<1-eps)&(t>=-eps)&(t<1-eps)
+        for r,c in zip(*np.nonzero(inside)):
+            i,j = int(rows[r]),int(ib[c])
+            u,v = float(s[r,c]),float(t[r,c])
+            if u<=eps or v<=eps:
+                # Exclude endpoints and tangencies. At a true crossing the
+                # four incident rays alternate owners in a circular sweep.
+                h = start+r
+                if (u<=eps and h==0) or (v<=eps and c==0):
+                    continue
+                rays = np.array([-da[ia[h-1]] if u<=eps else -da[i], da[i],
+                                 -db[ib[c-1]] if v<=eps else -db[j], db[j]])
+                if np.any(np.linalg.norm(rays[:,:2],axis=1)<1e-12):
+                    continue
+                angles = np.arctan2(rays[:,1],rays[:,0])
+                order = angles.argsort()
+                if np.any(order//2 == np.roll(order//2,1)) or np.any(
+                        np.diff(angles[order],append=angles[order[0]]+2*np.pi)<eps):
+                    continue
+            hit = a[i]+u*da[i]
+            dz = hit[2]-(b[j,2]+v*db[j,2])
+            crossings.append((i+u,j+v,dict(segments=[i,j],xyMm=(1000*hit[:2]).round(4).tolist(),
+                             depthDeltaMm=round(float(1000*dz),6),
+                             edgeDistanceMm=round(float(1000*distances[r,c]),6))))
+    crossings.sort(key=lambda pair:pair[:2])
+    rows = [row for _,_,row in crossings]
+    alternates = any(l["depthDeltaMm"]*r["depthDeltaMm"]<0 for l,r in zip(rows,rows[1:]))
+    return dict(centerDistanceMm=round(nearest*1000,6),clearanceMm=round((nearest-2*CORD_RADIUS)*1000,6),
+                segments=segments,closestPointsMm=(1000*points).round(4).tolist(),crossingCount=len(rows),
+                crossings=rows,depthAlternates=alternates)
+
+
 def player_checks(frames, times, *, division, annotate=None):
     if not times:
         return []
@@ -98,17 +167,29 @@ def player_checks(frames, times, *, division, annotate=None):
         j = bisect_left(stamps, t)
         queries.append((j if stamps[j] == t else j-1, j, t))
     rows = []
-    for (i, j, t), item in zip(queries, sample(frames, queries, division=division, surface=True), strict=True):
+    tracks = [sample(frames,queries,division=division,surface=True,cord=cord)
+              for cord in range(len(frames[0]["strings"]))]
+    for (i, j, t), items in zip(queries,zip(*tracks,strict=True),strict=True):
         a, b = frames[i], frames[j]
-        u = item["u"]
+        u = items[0]["u"]
         body = (1-u)*np.asarray(a["body"]) + u*np.asarray(b["body"])
-        gaps = body_gaps(body, np.asarray(item["path"]))[0].min(axis=1)
-        drawn = np.asarray(item["surface"])
-        surface = body_gaps(body,drawn)[0].min(axis=1) if len(drawn)>=2 else None
         balls = (1-u)*np.asarray(a["balls"])+u*np.asarray(b["balls"])
-        shell, bearing = inspect_surface(a, b, item, profile)
-        row = dict(t=t, between=[i, j], fraction=u, length=item["length"],
-                         penetrations=sampled_penetrations(a,b,u,item["surface"]),
+        if len(items)==2:
+            pair = cord_pair(items[0]["surface"],items[1]["surface"])
+            if pair is not None:
+                pair["ballDepthDeltaMm"] = round(float(1000*(balls[0,2]-balls[1,2])),6)
+        for cord,item in enumerate(items):
+            gaps = body_gaps(body, np.asarray(item["path"]))[0].min(axis=1)
+            drawn = np.asarray(item["surface"])
+            surface = body_gaps(body,drawn)[0].min(axis=1) if len(drawn)>=2 else None
+            clearances = []
+            if surface is not None:
+                for ball in range(len(balls)):
+                    shell,bearing = inspect_surface(a,b,item,profile,ball)
+                    clearances.append(dict(ball=ball,shellClearanceMm=round(shell*1000,3),
+                                           bearingClearanceMm=round(bearing*1000,3)))
+            row = dict(t=t, between=[i, j], fraction=u, cord=cord, length=item["length"],
+                         penetrations=sampled_penetrations(a,b,u,item["surface"],cord),
                          armClearanceMm=dict(zip(LIMBS, (gaps[:len(LIMBS)]*1000).round(3).tolist())),
                          cordTorsoClearanceMm=round(float(gaps[TORSO].min())*1000,3),
                          cordNeckClearanceMm=round(float(gaps[-2])*1000,3),
@@ -118,23 +199,26 @@ def player_checks(frames, times, *, division, annotate=None):
                          cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
                          surfaceHeadClearanceMm=round(float(surface[-1])*1000,3) if surface is not None else None,
                          ballHeadClearanceMm=ball_head_mm(body,balls,radius),
-                         shellClearanceMm=round(shell*1000, 3) if shell is not None else None,
-                         bearingClearanceMm=round(bearing*1000, 3) if bearing is not None else None)
-        if a.get("unresolved") is not None:
-            def exposed(f):
-                return path_length(f, f["strings"][0]) + f["unresolved"][0]
-            row["exposed"] = (1-u)*exposed(a) + u*exposed(b)
-            row["unresolved"] = max(0., row["exposed"]-item["length"])
-        if annotate:
-            annotate(row, np.asarray(item["path"]))
-        rows.append(row)
+                         ballClearances=clearances,
+                         shellClearanceMm=min((c["shellClearanceMm"] for c in clearances),default=None),
+                         bearingClearanceMm=min((c["bearingClearanceMm"] for c in clearances),default=None))
+            if len(items)==2:
+                row["cordPair"] = pair
+            if a.get("unresolved") is not None:
+                def exposed(f):
+                    return path_length(f, f["strings"][cord]) + f["unresolved"][cord]
+                row["exposed"] = (1-u)*exposed(a) + u*exposed(b)
+                row["unresolved"] = max(0., row["exposed"]-item["length"])
+            if annotate:
+                annotate(row, np.asarray(item["path"]))
+            rows.append(row)
     return rows
 
 
 def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
     spec = DIVISIONS[clip.division]
     if (substeps is not None or at) and not spec["surfacePlayback"]:
-        raise ValueError("--substeps 和 --at 仅支持 1A 和 5A，其他组别请省略这两个选项")
+        raise ValueError(f"{clip.division} 不支持球槽绘制，请省略 --substeps 和 --at")
     if substeps is not None and not 2 <= substeps <= 128:
         raise ValueError("--substeps 须在 2 至 128 之间")
     if frames is None:
@@ -155,6 +239,9 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
                   minBallHeadClearanceMm=min(r["ballHeadClearanceMm"] for r in rows), sourceFrames=rows)
     if spec["counterweight"]:
         report["weightTrack"] = weight_track(frames, radius)
+    if spec["count"] == 2:
+        balls = np.asarray([f["balls"] for f in frames])
+        report["ballSweep"] = sweep(balls[:,0]-balls[:,1], 2*radius)
     if substeps is not None:
         report.update(substeps=substeps, subframes=audit(frames, clip.division, substeps),
                       ballSurface=audit_ball(frames, clip.division, substeps))

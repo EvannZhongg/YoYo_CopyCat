@@ -14,17 +14,27 @@ def _depth_limits(frames, spec):
     for i,orders in spec.depth_order.items():
         f = frames[i]
         for key,gap in orders.items():
-            point = f["weight"] if key == "CW" else f[key][spec.grip_indices[key]]
+            if key == "Y1":
+                point = f["balls"][1]
+            elif key == "CW":
+                point = f["weight"]
+            else:
+                point = f[key][spec.grip_indices[key]]
             yield i,key,gap>0,point[2]+gap
+
+
+def _depth_ceil(z):
+    """Smallest exported depth at or above the bound, ignoring binary roundoff."""
+    return np.ceil(z*1e5-1e-8)/1e5
 
 
 def _restrict_depth(lower, upper, limits):
     for i,key,front,bound in limits:
         # Round outwards to the depth grid used by fit_depth and export.
         if front:
-            lower[i] = max(lower[i],np.ceil(bound*1e5-1e-8)/1e5)
+            lower[i] = max(lower[i],_depth_ceil(bound))
         else:
-            upper[i] = min(upper[i],np.floor(bound*1e5+1e-8)/1e5)
+            upper[i] = min(upper[i],-_depth_ceil(-bound))
         if lower[i]>upper[i]:
             raise ValueError(f"第 {i} 帧 depthOrder 与 {key} 的相对深度和其他深度或避让约束冲突")
 
@@ -100,13 +110,17 @@ def head_depth(body, centers, radius):
     """
     head = body[:,3:5].mean(1)
     xy = centers[:,:2]-head[:,:2]
+    bound = swept_depth_gap(xy, RIG["headRadius"]+radius+.004)
+    return np.where(bound>0,head[:,2]+bound,-np.inf)
+
+
+def swept_depth_gap(xy, reach):
+    """Conservative depth gap at both ends of every overlapping XY sweep."""
     delta = np.diff(xy,axis=0)
     u = np.clip(-(xy[:-1]*delta).sum(1)/np.maximum((delta*delta).sum(1),1e-16),0,1)
     nearest = xy[:-1]+delta*u[:,None]
-    reach = RIG["headRadius"]+radius+.004
     dz = np.sqrt(np.maximum(0,reach**2-(nearest*nearest).sum(1)))
-    bound = np.maximum(np.r_[0,dz],np.r_[dz,0])
-    return np.where(bound>0,head[:,2]+bound,-np.inf)
+    return np.maximum(np.r_[0,dz],np.r_[dz,0])
 
 
 def finger_midpoints(hand):
@@ -206,15 +220,21 @@ def separate(frames,division):
     return frames
 
 
-def capsule_bounds(poses, behind, radius):
+def capsule_bounds(poses, behind, radius, *, moving_depth=False):
     """Evaluate eight samples per interval, in bounded blocks of frames."""
     n = len(behind)
-    lower = np.maximum(.155,head_depth(poses["body"],poses["balls"][:,0],radius))
+    rear = np.array(["head" in h for h in behind])
+    front = head_depth(poses["body"],poses["balls"][:,0],radius)
+    lower = np.where(rear,-1.1,np.maximum(.155,front))
     upper = np.full(n,1.1)
+    upper[rear] = np.minimum(1.1,2*poses["body"][rear,3:5,2].mean(1)-front[rear])
     radii = np.r_[np.full(36,.013),np.full(7,.042),
                   np.linspace(.056,.035,21),np.linspace(.069,.052,21)]
     guard2 = (radius+radii+.004)**2
     body = poses["body"]
+    # During a fast throw the hand and its ball travel together. Bound
+    # corrections to the measured Z trajectory in that moving frame.
+    origin = poses["balls"][:,0,2] if moving_depth else np.zeros(n)
     for side,el,wr in (("L",7,9),("R",8,10)):
         hand = poses[side]
         mid = finger_midpoints(hand)
@@ -224,6 +244,7 @@ def capsule_bounds(poses, behind, radius):
                               np.linspace(body[:,el],body[:,wr],21,axis=1),
                               np.linspace(body[:,el-2],body[:,el],21,axis=1)],axis=1)
         pts[:,:,:2] -= poses["balls"][:,:,:2]
+        pts[:,:,2] -= origin[:,None]
         hidden = np.array([side in h for h in behind])
         for start in range(0,n,128):
             step = np.arange(start*8,min((start+128)*8,8*n-7))
@@ -234,13 +255,66 @@ def capsule_bounds(poses, behind, radius):
             dz2 = guard2-xyz[:,:,0]**2-xyz[:,:,1]**2
             dz = np.sqrt(np.maximum(0,dz2))
             back = hidden[(step+4)//8,None]
-            lo = np.where((dz2>0)&~back,xyz[:,:,2]+dz,.155).max(1)
-            hi = np.where((dz2>0)&back,xyz[:,:,2]-dz,1.1).min(1)
+            lo = np.where((dz2>0)&~back,xyz[:,:,2]+dz,-np.inf).max(1)
+            hi = np.where((dz2>0)&back,xyz[:,:,2]-dz,np.inf).min(1)
             # Constrain both endpoints of an interpolated sample.
             for index in (left,right):
-                np.maximum.at(lower,index,lo)
-                np.minimum.at(upper,index,hi)
+                np.maximum.at(lower,index,lo+origin[index])
+                np.minimum.at(upper,index,hi+origin[index])
     return lower, upper
+
+
+def resolve_pair_depth(frames, spec):
+    """Keep one front/back order over a continuous overlap, even between frames."""
+    radius = ball_radius(spec["division"])
+    poses = {k:np.array([f[k] for f in frames]) for k in ("body","L","R","balls")}
+    balls = poses["balls"]
+    bounds = []
+    for k,track in enumerate(spec["tracks"]):
+        behind = [set() for _ in frames]
+        for start,stop,side in track["behind"]:
+            for row in behind[start:stop+1]:
+                row.add(side)
+        bounds.append(capsule_bounds(dict(poses,balls=balls[:,k:k+1]), behind, radius,
+                                     moving_depth=True))
+    lower,upper = (np.column_stack(pair) for pair in zip(*bounds))
+    target = balls[:,:,2]
+    gap = swept_depth_gap(balls[:,0,:2]-balls[:,1,:2], 2*radius+.001)
+    # The leading ball can pass behind the other string without the two
+    # projected ball discs ever meeting. Keep such observations independent
+    # of the swept collision interval, including both ends of a clear pass.
+    order = np.zeros(len(frames))
+    for i, marks in spec.depth_order.items():
+        order[i] = marks["Y1"]
+    edges = np.flatnonzero(np.diff(np.r_[False,gap>0,False]))
+    for start,stop in edges.reshape(-1,2):
+        rows = slice(start,stop)
+        observed = order[rows]
+        if observed.min() < 0 < observed.max():
+            raise ValueError(f"第 {start}–{stop-1} 帧双球连续重叠，depthOrder 不得中途反转")
+        if observed.any():
+            sign = 1 if observed.max()>0 else -1
+        else:
+            sign = 1 if target[rows,0].mean() >= target[rows,1].mean() else -1
+        order[rows] = sign*np.maximum(gap[rows],np.abs(observed))
+    rows = np.flatnonzero(order)
+    front = (order[rows]<0).astype(int)
+    back = 1-front
+    half = np.abs(order[rows])/2
+    # First reserve grid points inside the skeletal bounds. Otherwise
+    # rounding a pair outwards can push the rear ball into the arm.
+    center = np.clip(target[rows].mean(1),_depth_ceil(lower[rows,back])+half,
+                     -_depth_ceil(-upper[rows,front])-half)
+    near = _depth_ceil(center+half)
+    far = -_depth_ceil(half-center)
+    lower[rows,front] = np.maximum(lower[rows,front],near)
+    upper[rows,back] = np.minimum(upper[rows,back],far)
+    if (lower>upper).any():
+        raise ValueError(f"双球遮挡与骨架冲突，请检查帧 {np.where(lower>upper)[0]}")
+    for k in range(2):
+        depth = _smooth_depth(target[:,k],lower[:,k],upper[:,k])
+        for f,z in zip(frames,depth):
+            f["balls"][k][2] = round(float(z),5)
 
 
 def resolve_depth(frames, behind, spec):

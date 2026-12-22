@@ -1,5 +1,5 @@
 import manifest from '../models/manifest.json' with {type:'json'}
-import {avoidDigits,bones,supportPoint} from './contact.js'
+import {avoidDigits,bones,pairedFolds,supportPoint} from './contact.js'
 
 // String contacts change at keyframes. Between them, move the free strand
 // up to (or away from) the contact without replacing the whole polyline.
@@ -51,7 +51,8 @@ function mix(a,b,x) {
 function at(points,s,t) {
   const i=s.findIndex(v=>v>=t)
   if (i<0) return points.at(-1)
-  if (!i) return points[0]
+  // Preserve the original vertex when merging knots at a measured turn.
+  if (!i || s[i]===t) return points[i]
   return mix(points[i-1],points[i],(t-s[i-1])/(s[i]-s[i-1]))
 }
 
@@ -130,11 +131,24 @@ function openBight(points) {
 // Prepare each immutable source route once, including when playback lands
 // exactly on the keyframe. The protocol data and its contact list stay intact.
 const prepared=new WeakMap()
-function sourceCord(frame,index) {
+function sourceCord(frame,index,paired) {
   const route=frame.strings[index]
   const cached=prepared.get(route)
-  if(cached?.frame===frame)return cached
+  if(cached?.frame===frame && cached.paired===paired)return cached
   const keys=contactKeys(route),points=route.map(k=>position(frame,k))
+  // Pair these dense turns by material order, independently of remeshing
+  // along either lead. Their individual depths must survive interpolation.
+  let foldPoints
+  if(paired){
+    const folds=pairedFolds(keys,frame.strings[1-index],diameter)
+    if(folds.length)foldPoints=new Set()
+    folds.forEach(([start,end],id)=>{
+      for(let i=start;i<=end;i++){
+        keys[i]='@'+id+':'+(i-start)
+        foldPoints.add(points[i])
+      }
+    })
+  }
   let next=-1
   for(let i=keys.length-1;i>=0;i--){
     if(Array.isArray(keys[i]))continue
@@ -149,7 +163,7 @@ function sourceCord(frame,index) {
     }
     next=i
   }
-  const source={frame,keys,points,length:arc(points).at(-1)}
+  const source={frame,paired,keys,points,foldPoints,length:arc(points).at(-1)}
   prepared.set(route,source)
   return source
 }
@@ -160,7 +174,7 @@ function contactId(node){
 }
 
 // Match common contacts in cord order, reserving both ends so that a new
-// intermediate Y0 can never steal the permanent axle attachment.
+// intermediate axle visit can never steal the permanent attachment.
 function spans(a,b) {
   const m=a.length-1,n=b.length-1
   // A strand may slide along the same finger, including over a knuckle.
@@ -328,7 +342,7 @@ function transport(a,b,x,adaptive) {
 // A measured guide may become a named contact. Otherwise, when the
 // mesh changes, take the union of normalized arc coordinates so neither
 // end of the time interval loses even a short corner or loop.
-function correspond(a,b,adaptive) {
+function correspond(a,b,adaptive,departure) {
   // Adaptive particles have no persistent indices. Match by image arc
   // even for equal counts, or a rotating straight span can kink mid-frame.
   if(a.length===b.length && (!adaptive || a.length===2))return [a,b]
@@ -342,6 +356,10 @@ function correspond(a,b,adaptive) {
     knots.push(1)
     return [knots.map(r=>at(a,s,r)),knots.map(r=>at(b,t,r))]
   }
+  // Both first edges leave the tied knuckle. Match their free ends
+  // before merging knots so one mesh cannot insert a new return
+  // halfway through the other mesh's departure from the finger.
+  if(departure)s[1]=t[1]=Math.min(s[1],t[1])
   // Merge the two ordered knot lists. Two knots at the same image
   // distance on one side can be the ends of a real edge along Z.
   const left=[],right=[]
@@ -355,11 +373,18 @@ function correspond(a,b,adaptive) {
   return [left,right]
 }
 
-export function sampleCord(profile,from,to,index,x) {
-  const {points:p,keys,length:before}=sourceCord(from,index)
-  if(x<=0)return p.slice()
-  const {points:q,keys:nextKeys,length:after}=sourceCord(to,index)
-  if(x>=1)return q.slice()
+export function sampleCord(profile,from,to,index,x,foldKeys) {
+  // The viewer converts these points to and from vectors before drawing.
+  // Share exact keys with the surface fit, without editing source arrays.
+  const paired=!!foldKeys
+  foldKeys?.clear()
+  if(x<=0 || x>=1){
+    const {points,foldPoints}=sourceCord(x<=0?from:to,index,paired)
+    if(foldPoints)for(const p of foldPoints)foldKeys.add(p.join(','))
+    return points.slice()
+  }
+  const {points:p,keys,length:before,foldPoints:fromFold}=sourceCord(from,index,paired)
+  const {points:q,keys:nextKeys,length:after,foldPoints:toFold}=sourceCord(to,index,paired)
   const path=[mix(p[0],q[0],x)]
   const contacts=spans(keys,nextKeys)
   const digits=bones(from,to,index,x)
@@ -372,14 +397,24 @@ export function sampleCord(profile,from,to,index,x) {
     const [i,j]=contacts[k-1], [endA,endB]=contacts[k]
     // The two guides closing on a shared branch beside the axle must
     // approach from their own sides, without independent corrections.
-    const closing=endA-i===endB-j && endA-i>1 && keys[endA]==='Y0' &&
+    const closing=endA-i===endB-j && endA-i>1 && keys[endA]==='Y'+index &&
       (branch(nextKeys[endB-1]) || branch(keys[endA-1]))
-    const [a,b]=correspond(p.slice(i,endA+1),q.slice(j,endB+1),adaptive&&!closing)
+    const departure=i===0 && /^[LR]10$/.test(keys[0]) &&
+      Array.isArray(keys[1]) && Array.isArray(nextKeys[1])
+    const [a,b]=correspond(p.slice(i,endA+1),q.slice(j,endB+1),adaptive&&!closing,departure)
     // Matched junctions are already endpoints. A junction forming or
     // releasing inside the span still needs both visits to move together.
     const independent=!network || (adaptive && !keys.slice(i+1,endA).some(branch)
       && !nextKeys.slice(j+1,endB).some(branch))
     const span=constrained&&independent ? transport(a,b,x,adaptive) : a.map((p,h)=>mix(p,b[h],x))
+    // At pickup or release only one frame contains the fold. Its knots
+    // survive correspond() inside a larger span. Protect their interpolated
+    // positions without forcing the two independent cords into contact.
+    if(fromFold || toFold)for(let h=1;h<span.length;h++){
+      if(!fromFold?.has(a[h]) && !toFold?.has(b[h]))continue
+      foldKeys.add(span[h].join(','))
+      if(h<span.length-1)pins.push(path.length-1+h)
+    }
     path.push(...span.slice(1))
     if(closing)pins.push(path.length-2)
     const key=keys[endA]

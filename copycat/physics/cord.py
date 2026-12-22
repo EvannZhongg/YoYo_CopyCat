@@ -292,8 +292,34 @@ def fit_return(frame, index, budget, side, *, groove: Groove, adaptive=False):
     return locked
 
 
+def interlock(frame, marks):
+    """Thread two returns through each other at an explicitly observed fold.
+
+    The central segments run in perpendicular planes and touch at a distance
+    of one cord diameter. Their ends pass on opposite sides of the other
+    return. Keep these samples fixed through remeshing and material fitting.
+    """
+    paths = frame["strings"]
+    bends = [[], []]
+    for stations, upper_front in marks:
+        center = np.mean([path[j] for path,j in zip(paths,stations,strict=True)],axis=0)
+        side = 1 if anchor(frame,paths[0][0])[0] <= anchor(frame,paths[1][0])[0] else -1
+        for k,j in enumerate(stations):
+            hand = 1 if k==0 else -1
+            across = np.array([side*hand,0.,0.])
+            transverse = np.array([0.,-hand,-1. if upper_front=="R" else 1.])/np.sqrt(2.)
+            # Dimensions in cord diameters. A straight throat keeps the
+            # tubes tangent even though the surrounding turn is polygonal.
+            arc = [tuple((center+2*CORD_RADIUS*(u*across+v*transverse)).round(9).tolist())
+                   for u,v in ((-4,3),(-.5,2.4),(.5,1.25),(.5,-1.25),(-.5,-2.4),(-4,-3))]
+            bends[k].append((j,arc))
+    for path, turns in zip(paths,bends,strict=True):
+        for j,arc in sorted(turns,reverse=True):
+            path[j:j+1] = arc
+
+
 def fit_slack(frame,index,budget,transfer=False,reserve=0,*,free_swing=False,
-              adaptive=False, straight=()):
+              adaptive=False, straight=(), pin_guides=False):
     """Remesh evidence without adding slack unless exact length was requested."""
     path = frame["strings"][index]
     points = np.array([anchor(frame,k) for k in path])
@@ -302,13 +328,27 @@ def fit_slack(frame,index,budget,transfer=False,reserve=0,*,free_swing=False,
         raise ValueError(f'{frame["t"]:.3f} 秒的接触路径长 {s[-1]:.3f} 米，超过可用绳长')
     if budget-s[-1]<1e-7 or (adaptive and len(path)+reserve == 64):
         return set(range(len(path)))
+    # Independent smoothing must not separate a measured crossing in the
+    # image. Keep the observed vertices, leaving the added samples free.
     pinned = [j for j,k in enumerate(path) if j in (0,len(path)-1)
-              or isinstance(k,(str,tuple)) or transfer]
+              or isinstance(k,(str,tuple)) or transfer or (adaptive and pin_guides)]
     samples = min(32,64-len(path)-reserve)
     if samples<1 or s[-1]<1e-8:
         raise ValueError("缺少可用的自由绳段，请复核标定")
     widths = np.diff(s)
-    share = widths/s[-1]*samples
+    # Do not insert extra material inside the contact throat. Preserve
+    # its tuple markers until the finger surface solve has finished.
+    preserve = (str,tuple) if pin_guides else str
+    if pin_guides and any(isinstance(p,tuple) for p in path):
+        widths = widths.copy()
+        for j in range(len(widths)):
+            if isinstance(path[j],tuple) and isinstance(path[j+1],tuple):
+                widths[j] = 0.
+        if widths.sum()<1e-8:
+            raise ValueError("穿套点两侧缺少可用绳段")
+        share = widths/widths.sum()*samples
+    else:
+        share = widths/s[-1]*samples
     extra = np.floor(share).astype(int)
     extra[np.argsort(extra-share)[:samples-extra.sum()]] += 1
     if transfer:
@@ -354,7 +394,7 @@ def fit_slack(frame,index,budget,transfer=False,reserve=0,*,free_swing=False,
                     offsets.append(weight*np.array([swing*np.sin(2*np.pi*u),-4*u*(1-u)]))
     positions,offsets = np.array(positions),np.array(offsets)
     if adaptive:
-        frame["strings"][index] = [k if isinstance(k,str) else p
+        frame["strings"][index] = [k if isinstance(k,preserve) else p
                                    for k,p in zip(labels,positions.round(7).tolist())]
         return locked
     base = np.diff(positions,axis=0)
@@ -372,7 +412,7 @@ def fit_slack(frame,index,budget,transfer=False,reserve=0,*,free_swing=False,
         else:
             hi = mid
     positions[:,:2] += hi*offsets
-    frame["strings"][index] = [k if isinstance(k,str) else p
+    frame["strings"][index] = [k if isinstance(k,preserve) else p
                                for k,p in zip(labels,positions.round(7).tolist())]
     return locked
 
@@ -391,6 +431,10 @@ def phase_schedule(frames,index,budget,calibration):
                 raise ValueError("无效的收放绳状态或卷绕量")
             if j:
                 prior = keys[j-1][0]
+                previous = keys[j-1][2]
+                if ((phase == "normal" and value != previous) or (phase == "throw" and value > previous)
+                        or (phase == "return" and value < previous)):
+                    raise ValueError(f"第 {start} 帧卷绕量与 {phase} 状态冲突")
                 tags[prior+1:start+1] = [phase]*(start-prior)
                 wound[prior:start+1] = np.linspace(keys[j-1][2],value,start-prior+1)
             else:
@@ -429,7 +473,7 @@ def phase_schedule(frames,index,budget,calibration):
 
 
 def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=None,
-              refine_hands=False):
+              refine_hands=False, rope_plans=None):
     """Fit the tracking mesh, then resolve all ten fingers before export."""
     from copycat.physics.surface import solve_surfaces
     from copycat.physics.length import path_length, validate_options
@@ -439,7 +483,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
             solve_surfaces(frames,index)
         return
     adaptive = (calibration["lengthMode"] if calibration else length_mode or "adaptive") == "adaptive"
-    totals = _fit_material(frames,division,calibration,adaptive,cord_lengths)
+    totals = _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans)
     if refine_hands:
         from copycat.physics.fingers import articulate
         articulate(frames, division)
@@ -447,7 +491,8 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
     for index,total in enumerate(totals):
         wound = np.array([f["wound"][index] for f in frames])
         solve_surfaces(frames,index,None if inferred else total-wound,
-                       calibration=calibration,adaptive=adaptive)
+                       calibration=calibration,adaptive=adaptive,
+                       supports=rope_plans[index].supports if rope_plans else None)
         if adaptive:
             used = wound+[path_length(f,f["strings"][index]) for f in frames]
             if inferred:
@@ -456,7 +501,7 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
                 f["unresolved"][index] = round(max(0.,float(rest)),7)
 
 
-def _fit_material(frames,division,calibration,adaptive,cord_lengths):
+def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=None):
     from copycat.physics.length import candidate_limit, path_length, track_freehand
     groove = Groove.for_division(division)
     freehand = DIVISIONS[division]["counterweight"]
@@ -469,7 +514,11 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
         else:
             f.pop("unresolved",None)
     for index in range(len(frames[0]["strings"])):
-        if calibration is None:
+        if rope_plans:
+            budget = cord_lengths[index]
+            tags, wound = rope_plans[index].tags, rope_plans[index].wound
+            traced, returns = {}, {}
+        elif calibration is None:
             budget = (cord_lengths[index % len(cord_lengths)] if cord_lengths
                       else candidate_limit(frames,index))
             if freehand:
@@ -514,8 +563,13 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
                 if adaptive and calibration and not transfer:
                     from copycat.checks.straight import match_straight
                     straight.update(match_straight(f,calibration,i))
-                locked = fit_slack(f,index,budget-wound[i],transfer,
-                                   free_swing=calibration is None,adaptive=adaptive,straight=straight)
+                try:
+                    locked = fit_slack(f,index,budget-wound[i],transfer,
+                                       free_swing=calibration is None and not rope_plans,
+                                       adaptive=adaptive,straight=straight,
+                                       pin_guides=rope_plans is not None)
+                except ValueError as exc:
+                    raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}") from exc
                 if calibration and i in plan.straight:
                     fixed[i] = locked
             locked_by_frame[i] = locked
@@ -534,6 +588,10 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths):
                     fixed[i] = (outer,pickup) if i==e["release"] else (pickup,)
             deflect_strands(frames,fixed,budgets=budgets if adaptive else None)
             clear_body(frames,calibration,fixed,budgets=budgets if adaptive else None)
+        elif rope_plans:
+            deflect_strands(frames,locked_by_frame,index,budgets=budgets if adaptive else None)
+            clear_body(frames,{"division":division},locked_by_frame,index=index,
+                       budgets=budgets if adaptive else None)
         else:
             deflect_strands(frames,locked_by_frame,index,budgets=budgets if adaptive else None)
             for i,f in enumerate(frames):

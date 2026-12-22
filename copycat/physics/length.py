@@ -41,9 +41,16 @@ def candidate_limit(frames, index):
         if route[0] == "CW":
             score = min(score, f["weightConfidence"])
         supported.append(path_length(f, route) if score >= .6 else 0.)
+    peak = direct.index(max(direct))
+    if len(frames[0]["strings"]) > 1 and 0 < peak < len(frames)-1:
+        # In a two-cord shot the other bright string can suggest a long
+        # detour via the far hand. Trust a confirmed direct extension over
+        # that proposal only when both neighbouring exposures agree.
+        if all(len(routes[j]) == 2 and supported[j] for j in (peak-1,peak,peak+1)):
+            return direct[peak]
     pairs = [min(a, b) for j, (a, b) in enumerate(zip(supported, supported[1:]))
              if routes[j] == routes[j+1]]
-    return max(max(direct), max(pairs, default=0.))
+    return max(direct[peak], max(pairs, default=0.))
 
 
 def track_freehand(frames, budget):

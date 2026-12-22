@@ -62,33 +62,24 @@ def clearance(points,center,axis,profile):
     return float(shell),float(bearing)
 
 
-def inspect_surface(a,b,result,profile):
+def inspect_surface(a,b,result,profile,ball=0):
     if len(result["surface"])<2:
         # During a close catch, the entire path can be hidden inside the cup.
         return None,None
     u = result["u"]
     def blend(key):
-        return (1-u)*np.array(a[key][0])+u*np.array(b[key][0])
+        return (1-u)*np.array(a[key][ball])+u*np.array(b[key][ball])
     return clearance(result["surface"],blend("balls"),blend("axes"),profile)
 
 
-def audit_ball(frames,division,steps=8):
-    """Check every recorded pose and the interior samples of each interval."""
+def surface_samples(frames,division,steps,cord):
+    """Keep the signed turn across a batch boundary, even on the other axle."""
     from copycat.playback import sample
-    profile = ball_profile(division)
-    minimum = np.full(2,np.inf)
-    torso_min = neck_min = np.inf
-    torso_hits = []
-    failed,missing = [],[]
-    deepest = {}
-    differences = []
-    count = 0
     span = max(1,512//steps)
     for first in range(0,len(frames),span):
-        # Start before the active mount so a batch boundary cannot reset
-        # the signed turn accumulated around the bearing.
         start = first
-        while start and frames[start]["strings"][0].count("Y0")==2:
+        while start and any(isinstance(k,str) and k.startswith("Y")
+                            for k in frames[start]["strings"][cord][1:-1]):
             start -= 1
         block = frames[start:first+span+1]
         queries = [(i,i+1,a["t"]+(b["t"]-a["t"])*h/steps)
@@ -96,41 +87,63 @@ def audit_ball(frames,division,steps=8):
                    for a,b in [block[i:i+2]] for h in range(steps)]
         if first+span>=len(frames):
             queries.append((len(block)-1,len(block)-1,block[-1]["t"]))
-        for (i,j,t),result in zip(queries,sample(block,queries,division=division,surface=True),strict=True):
-            gaps = inspect_surface(block[i],block[j],result,profile)
+        results = sample(block,queries,division=division,surface=True,cord=cord)
+        for (i,j,t),result in zip(queries,results,strict=True):
+            yield start+i,start+j,t,result
+
+
+def audit_ball(frames,division,steps=8):
+    """Check every cord against every ball at recorded and interpolated times."""
+    profile = ball_profile(division)
+    cords,balls = range(len(frames[0]["strings"])),range(len(frames[0]["balls"]))
+    minimum = np.full((len(cords),len(balls),2),np.inf)
+    torso_min = neck_min = np.inf
+    torso_hits,missing = set(),set()
+    failed = {(cord,ball):[] for cord in cords for ball in balls}
+    deepest = {}
+    differences = []
+    for cord in cords:
+        for i,j,t,result in surface_samples(frames,division,steps,cord):
+            a,b = frames[i],frames[j]
             # The bearing and rim can change a span beside the hand. Check the
             # exact path drawn by the viewer too, including source timestamps.
             u = result["u"]
-            for hit in sampled_penetrations(block[i],block[j],u,result["surface"]):
-                key = start+i,hit["digit"]
+            for hit in sampled_penetrations(a,b,u,result["surface"],cord):
+                key = cord,i,hit["digit"]
                 if key not in deepest or hit["clearanceMm"] < deepest[key]["clearanceMm"]:
-                    deepest[key] = dict(between=[start+i,start+j],fraction=u,t=t,**hit)
+                    deepest[key] = dict(between=[i,j],fraction=u,t=t,**hit)
             points = np.asarray(result["surface"]).reshape(-1,3)
-            if len(points)>=2:
-                body = (1-u)*np.asarray(block[i]["body"])+u*np.asarray(block[j]["body"])
-                body_gap = body_gaps(body,points)[0]
-                neck_min = min(neck_min,body_gap[-2].min())
-                gap = body_gap[TORSO].min()
-                torso_min = min(torso_min,gap)
-                if gap<0:
-                    torso_hits.append(round(t,6))
             drawn = np.linalg.norm(np.diff(points,axis=0),axis=1).sum()
-            differences.append((float(drawn-result["length"])*1000,t))
-            if gaps[0] is None:
-                missing.append(round(t,6))
-            else:
-                minimum = np.minimum(minimum,gaps)
+            differences.append((float(drawn-result["length"])*1000,t,cord))
+            if len(points)<2:
+                missing.add(round(t,6))
+                continue
+            body = (1-u)*np.asarray(a["body"])+u*np.asarray(b["body"])
+            body_gap = body_gaps(body,points)[0]
+            neck_min = min(neck_min,body_gap[-2].min())
+            gap = body_gap[TORSO].min()
+            torso_min = min(torso_min,gap)
+            if gap<0:
+                torso_hits.add(round(t,6))
+            for ball in balls:
+                gaps = inspect_surface(a,b,result,profile,ball)
+                minimum[cord,ball] = np.minimum(minimum[cord,ball],gaps)
                 if min(gaps) < -1e-9:
-                    failed.append(round(t,6))
-            count += 1
-    worst,when = max(differences,key=lambda row:abs(row[0]))
-    return dict(samples=count,failedSeconds=failed,diameterMm=CORD_RADIUS*2000,
-                minSurfaceTorsoClearanceMm=round(float(torso_min)*1000,3) if np.isfinite(torso_min) else None,
-                torsoFailedSeconds=torso_hits,
-                minSurfaceNeckClearanceMm=round(float(neck_min)*1000,3) if np.isfinite(neck_min) else None,
-                penetrations=list(deepest.values()),missingSurfaceSeconds=missing,
-                maxAbsDrawnLengthDeltaMm=round(abs(worst),3),worstDeltaAt=round(when,6),
-                medianAbsDrawnLengthDeltaMm=round(float(np.median(np.abs([d for d,_ in differences]))),3),
-                minShellClearanceMm=round(minimum[0]*1000,3) if np.isfinite(minimum[0]) else None,
-                minBearingClearanceMm=round(minimum[1]*1000,3) if np.isfinite(minimum[1]) else None)
+                    failed[cord,ball].append(round(t,6))
+
+    def mm(m):
+        return round(float(m)*1000,3) if np.isfinite(m) else None
+
+    pairs = [dict(cord=c,ball=b,failedSeconds=hits,
+                  minShellClearanceMm=mm(minimum[c,b,0]),minBearingClearanceMm=mm(minimum[c,b,1]))
+             for (c,b),hits in failed.items()]
+    worst,when,cord = max(differences,key=lambda row:abs(row[0]))
+    return dict(samples=len(differences),diameterMm=CORD_RADIUS*2000,pairs=pairs,
+                failedSeconds=sorted({t for hits in failed.values() for t in hits}),
+                minSurfaceTorsoClearanceMm=mm(torso_min),torsoFailedSeconds=sorted(torso_hits),
+                minSurfaceNeckClearanceMm=mm(neck_min),penetrations=list(deepest.values()),
+                missingSurfaceSeconds=sorted(missing),maxAbsDrawnLengthDeltaMm=round(abs(worst),3),
+                worstDeltaAt=round(when,6),worstDeltaCord=cord,
+                medianAbsDrawnLengthDeltaMm=round(float(np.median(np.abs([d for d,_,_ in differences]))),3),
+                minShellClearanceMm=mm(minimum[:,:,0].min()),minBearingClearanceMm=mm(minimum[:,:,1].min()))
 

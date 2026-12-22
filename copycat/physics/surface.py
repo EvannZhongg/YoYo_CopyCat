@@ -12,7 +12,7 @@ import numpy as np
 from copycat.motion import CORD_RADIUS, contact_id
 from copycat.physics.cord import anchor, arc
 from copycat.physics.dynamics import digits
-from copycat.physics.fingers import DISPLAY, segment_pairs, visits
+from copycat.physics.fingers import DISPLAY, incident_edges, segment_pairs, visits
 
 DIRECTIONS = dict(front=(0,0,1), back=(0,0,-1), right=(1,0,0),
                   left=(-1,0,0), up=(0,1,0), down=(0,-1,0))
@@ -163,7 +163,7 @@ def support_legs(route, xyz, counts, i):
         j = i+step
         if j==len(route):
             break
-        while (0<j<len(route)-1 and not isinstance(route[j],str)
+        while (0<j<len(route)-1 and not isinstance(route[j],(str,tuple))
                and counts[tuple(xyz[j])]==1 and np.linalg.norm(xyz[j]-xyz[i])<.022):
             skip.append(j)
             j += step
@@ -257,10 +257,7 @@ def penetrations(points, bones, tie):
     delta = q-p
     gap = np.linalg.norm(delta,axis=2)-RADII[:,None]
     if tie is not None:
-        first = 1
-        while first<len(points)-1 and np.linalg.norm(points[first]-points[0])<DISPLAY[tie]:
-            first += 1
-        gap[3*tie:3*tie+3,:first] = np.inf
+        gap[3*tie:3*tie+3,incident_edges(points,0,DISPLAY[tie])] = np.inf
     return gap,delta,q
 
 
@@ -312,7 +309,7 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
     xyz = np.array([anchor(frame,k) for k in path],float)
     root = path[0]
     tie = (2 if root=="L10" else 7) if root in ("L10","R10") else None
-    fixed = [isinstance(k,(dict,str)) or i in locked for k,i in zip(path,ids)]
+    fixed = [isinstance(k,(dict,str,tuple)) or i in locked for k,i in zip(path,ids)]
     fixed[-1] = True
     # Equal measured guides are a single junction, even after remeshing.
     repeated = Counter(tuple(p) for p in xyz)
@@ -348,12 +345,21 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
                 if clearance(candidate[None],*bones).min()>=0:
                     xyz[np.array(source)==source[pick]] = candidate
                     continue
-            point = None
-            if min(t,1-t)>1e-5:
-                point = detour(xyz[j],xyz[j+1],near[bone,j],normal,depth,bones,tie if j==0 else None)
             removable = [k for k in (j,j+1) if not fixed[k] and source.count(source[k])==1]
+            # Splitting cannot clear a chord whose endpoint is itself inside
+            # the blocking capsule. Trim that endpoint before its neighbour.
+            blocked = []
+            if removable:
+                inside = clearance(xyz[removable],*bones)[:,bone] < -1e-7
+                blocked = [k for k,hit in zip(removable,inside) if hit]
+            point = None
+            if not blocked and min(t,1-t)>1e-5:
+                # A dense mesh can have several knots inside the tie. Apply
+                # the same local exit rule as the whole-segment check.
+                exiting = tie is not None and j < incident_edges(xyz,0,DISPLAY[tie]).stop
+                point = detour(xyz[j],xyz[j+1],near[bone,j],normal,depth,bones,tie if exiting else None)
             signature = tuple(xyz[j:j+2].round(7).flat)
-            if point is None and signature not in split_edges:
+            if not blocked and point is None and signature not in split_edges:
                 # Do not discard a measured bend on the other end of a
                 # long edge. Keep the local normal and progressively split.
                 if min(t,1-t)>.03 and np.linalg.norm(edge)>.018:
@@ -369,7 +375,7 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
                 fixed.insert(j+1,False)
                 source.insert(j+1,max(source)+1)
             elif removable:
-                cut = min(removable,key=lambda k:(ids[k] is not None,abs(j+t-k)))
+                cut = min(blocked or removable,key=lambda k:(ids[k] is not None,abs(j+t-k)))
                 xyz = np.delete(xyz,cut,axis=0)
                 for values in (source,ids,fixed,path):
                     values.pop(cut)
@@ -666,10 +672,12 @@ def match_wraps(prior, previous, current, route):
     return result
 
 
-def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True):
+def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True,supports=None):
+    if calibration:
+        supports = calibration.rope.supports
     prior = {}
     for i,f in enumerate(frames):
-        marks = calibration.rope.supports[i] if calibration else None
+        marks = supports[i] if supports is not None else None
         budget = budgets[i] if budgets is not None else None
         try:
             if calibration and prior and marks:

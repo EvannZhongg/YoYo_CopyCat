@@ -242,7 +242,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
     raise BodyProjectionError(f'{frame["t"]:.3f} 秒头颈、胸肩或手臂避让与绳长约束未收敛，请复核绳路')
 
 
-def swept_contacts(frames,active,division,steps=12):
+def swept_contacts(frames,active,division,steps=12,*,index=0):
     """Return each affected interval's worst hit in normalized material coordinates."""
     worst = {}
     for start in range(0,len(active),64):
@@ -250,7 +250,7 @@ def swept_contacts(frames,active,division,steps=12):
         block = [frames[j] for i in ids for j in (i,i+1)]
         queries = [(2*k,2*k+1,frames[i]["t"]*(1-h/steps)+frames[i+1]["t"]*(h/steps))
                    for k,i in enumerate(ids) for h in range(1,steps)]
-        for (k,_,_),result in zip(queries,sample(block,queries,division=division),strict=True):
+        for (k,_,_),result in zip(queries,sample(block,queries,division=division,cord=index),strict=True):
             i = ids[k//2]
             u = result["u"]
             body = (1-u)*np.asarray(frames[i]["body"])+u*np.asarray(frames[i+1]["body"])
@@ -266,15 +266,15 @@ def swept_contacts(frames,active,division,steps=12):
     return worst
 
 
-def clear_body(frames,spec,locked,*,budgets=None,intervals=None):
+def clear_body(frames,spec,locked,*,budgets=None,intervals=None,index=0):
     from copycat.physics.length import path_length
 
     def apply(i, *args, **kwargs):
         f = frames[i]
         budget = budgets[i] if budgets is not None else None
-        project(f,locked.get(i,()),*args,budget=budget,**kwargs)
+        project(f,locked.get(i,()),*args,index=index,budget=budget,**kwargs)
         if budget is not None:
-            f["unresolved"][0] = max(0., budget-path_length(f,f["strings"][0]))
+            f["unresolved"][index] = max(0., budget-path_length(f,f["strings"][index]))
 
     sides = {}
     for first,last,direction,margin in spec.get("armSide",[]):
@@ -294,7 +294,7 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None):
     # sides of the same fold. Recheck only intervals changed by a push.
     max_passes = 24
     for iteration in range(max_passes+1):
-        hits = swept_contacts(frames,active,spec["division"])
+        hits = swept_contacts(frames,active,spec["division"],index=index)
         if not hits:
             return
         if iteration==max_passes:

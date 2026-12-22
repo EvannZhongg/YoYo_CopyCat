@@ -27,7 +27,7 @@ def parser():
     for name in ("demo", "schema", "patch-schema", "timeline-schema"):
         sub.add_parser(name)
     sub.add_parser("calibration-schema").add_argument(
-        "--layer", choices=("observations", "hypotheses", "constraints", "candidates"))
+        "--layer", choices=("observations", "hypotheses", "constraints", "candidates", "paired"))
     comparison = sub.add_parser("compare-reviews")
     comparison.add_argument("before", type=Path)
     comparison.add_argument("after", type=Path)
@@ -98,6 +98,9 @@ def run(args):
         from copycat.demo import demonstration
         return emit(motion_json(demonstration()))
     if command == "calibration-schema":
+        if args.layer == "paired":
+            from copycat.analysis.calibration_spec import PairedSpec
+            return emit(PairedSpec.model_json_schema())
         from copycat.analysis.project import Project
         if args.layer:
             from pydantic import TypeAdapter
@@ -135,7 +138,14 @@ def run(args):
         write_project(args.output, files)
         return emit(plan.provenance)
     if command == "validate-calibration":
-        _, plan = resolve(sources(args.file), args.hypothesis)
+        if (args.file/"paired.json").is_file():
+            from copycat.analysis.calibration import load_paired
+            plan = load_paired(args.file, args.hypothesis)
+            details = dict(division=plan["division"], sha256=plan["sha256"],
+                           interlockGaps=plan.interlock_gaps())
+        else:
+            _, plan = resolve(sources(args.file), args.hypothesis)
+            details = plan.provenance
         if args.video:
             from copycat.analysis.sampling import open_video
             if plan["sha256"] != file_digest(args.video):
@@ -143,7 +153,7 @@ def run(args):
             with open_video(args.video) as (sampling, _):
                 plan.check_timeline(sampling)
         return emit(dict(valid=True, frameCount=len(plan.axes), videoChecked=bool(args.video),
-                         **plan.provenance))
+                         **details))
     if args.file.is_dir() and command in ("inspect-calibration", "apply-patch"):
         files = sources(args.file)
         if command == "apply-patch":
