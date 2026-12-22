@@ -86,8 +86,8 @@ class FingerReturn(unittest.TestCase):
         event = dict(start=0, end=1, joint="R7", side=1, evidence="index")
         marks = dict(cordLength=.45, guides={}, routes=[[0, ["R10", "Y0", "R8", "Y0"], None]], fingerReturns=[event])
         with self.assertRaisesRegex(ValueError, "标定不符"):
-            RopePlan(marks, len(self.frames), ["R10"], 0)
+            RopePlan(marks, len(self.frames), ["R10"], 0, free_end=False)
         event["joint"] = "R8"
         marks["fingerReturns"].append(event)
         with self.assertRaisesRegex(ValueError, "覆盖"):
-            RopePlan(marks, len(self.frames), ["R10"], 0)
+            RopePlan(marks, len(self.frames), ["R10"], 0, free_end=False)

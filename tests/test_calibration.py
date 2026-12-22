@@ -72,7 +72,7 @@ class Tracking(unittest.TestCase):
         marks = [dict(frame=0,status="partial",lines=[line]),
                  dict(frame=1,status="not_visible",lines=[])]
         spec = dict(ball=[[0,0,1]]*2,pixelsPerMeter=1,observations=marks)
-        f = dict(t=0,strings=[[[20,0,0],[0,0,0]]])
+        f = dict(t=0,balls=[[0,0,0]],strings=[[[20,0,0],[0,0,0]]])
         validate_observations(spec,2)
         rows = check_frames([f,f],spec)
         self.assertEqual(rows[0]["edges"],[20])
@@ -116,7 +116,7 @@ class Tracking(unittest.TestCase):
         errors,extra = compare_lines(np.array([a,b,[50,19],a]),[[a,b]],[])
         self.assertAlmostEqual(errors[0],0)
         self.assertAlmostEqual(extra,19)
-        f = dict(t=0,strings=[[a+[0],b+[0],[50,-19,0],a+[0]]])
+        f = dict(t=0,balls=[a+[0]],strings=[[a+[0],b+[0],[50,-19,0],a+[0]]])
         with self.assertRaisesRegex(ValueError,"线位超限"):
             enforce([f],dict(ball=[[0,0,1]],pixelsPerMeter=1,observations=[
                 dict(frame=0,status="visible",limit=3,lines=[[a,b]],masks=[])]))

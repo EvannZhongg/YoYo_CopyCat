@@ -187,12 +187,12 @@ class Motion(MotionHeader):
         previous = [None]*count
         normal_length = [None]*count
         prior = [None]*count
-        constrained = (spec["lengthSolver"] and not freehand) or any(
+        constrained = (spec["lengthSolver"] and not freehand and not spec["freeEnd"]) or any(
             f.phase is not None for f in self.frames)
         has_wound = self.frames[0].wound is not None
         adaptive = self.frames[0].unresolved is not None
         if adaptive and (not spec["lengthSolver"] or not has_wound or not constrained):
-            raise ValueError("按画面求解仅支持有卷绕量的 1A、3A 或带收放状态的 5A")
+            raise ValueError("按画面求解需要支持整绳约束的组别、卷绕量和收放状态")
         for j,f in enumerate(self.frames):
             if (f.unresolved is not None) != adaptive or (adaptive and len(f.unresolved) != count):
                 raise ValueError(f"第 {j} 帧须逐绳、整段提供 unresolved 或整段省略")
@@ -238,7 +238,8 @@ class Motion(MotionHeader):
                         from copycat.physics.surface import validate_support
                         validate_support(getattr(f,node["joint"][0]),node,j)
                 if constrained:
-                    contacts = [ref for k in path[1:-1] if (ref := reference(k))]
+                    visits = path[1:] if spec["freeEnd"] else path[1:-1]
+                    contacts = [ref for k in visits if (ref := reference(k))]
                     if previous[i] is not None and not one_contact_change(previous[i],contacts):
                         raise ValueError(f"{f.t:.4f} 秒接触顺序跳变，请补充搭绳或脱绳中间帧")
                     previous[i] = contacts

@@ -1,7 +1,7 @@
 import manifest from '../models/manifest.json' with {type:'json'}
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {fitSurfaceLength} from '../web/contact.js'
+import {approach,fitSurfaceLength} from '../web/contact.js'
 import {position,sampleCord as sample} from '../web/cord.js'
 
 const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['1A'].profile])
@@ -19,9 +19,100 @@ test('surface length compensation cannot cut back through a turning chest',()=>{
     body[3]=body[4]=rotate([0,.18,.02])
     const hand=Array.from({length:21},()=>[2,2,2])
     const curve=[[-.075,-.085,.111],[0,-.085,.118],[.075,-.085,.111]].map(rotate)
-    const result=fitSurfaceLength(curve,[curve[0],curve[2]],{body,L:hand,R:hand},[0,0,2],null,0)
+    const result=fitSurfaceLength(curve,[curve[0],curve[2]],{body,L:hand,R:hand},[0,0,2],null,0,.04)
     const r=Math.max(...manifest.rig.chestProfile.map(p=>p[0]))
     assert.ok(distance(result[1],[0,-.085,0])>=r*manifest.rig.chestScaleZ+manifest.cordDiameterMm/2000)
+  }
+})
+
+test('bearing compensation preserves bends over the turned waist, pelvis and legs',()=>{
+  const rig=manifest.rig,hand=Array(21).fill([2,2,2])
+  for(const rotate of [p=>p,([x,y,z])=>[z,y,-x]]){
+    const body=Array(17).fill([0,0,0])
+    body[3]=body[4]=[0,.18,0]
+    const sections=[[0,-.493,rig.pelvisRadii[2]],[0,rig.waistOffsetY-.004,rig.waistRadii[2]]]
+    for(let i=0;i<2;i++){
+      const x=i?-.106:.106
+      body[5+i]=rotate([i?-.19:.19,0,0])
+      body[11+i]=rotate([x,-.493,0])
+      body[13+i]=rotate([x,-.943,0])
+      body[15+i]=rotate([x,-1.383,0])
+      sections.push([x,-.493-.17*.45,rig.thighRadii[0]],[x,-.943-.17*.44,rig.shinRadii[0]])
+    }
+    const fit=curve=>fitSurfaceLength(curve,[curve[0],curve[2]],{body,L:hand,R:hand},[0,0,2],null,0,.04)
+    for(const [x,y,z] of sections){
+      const bend=[[-.075,-.004],[0,.0015],[.075,-.004]].map(([u,v])=>rotate([x+u,y,z+v]))
+      assert.deepEqual(fit(bend),bend)
+      const clear=bend.map(([a,b,c])=>[a+.8,b,c])
+      assert.ok(length(fit(clear))<length(clear))
+    }
+  }
+})
+
+test('a strand rotating under a raised thigh clears the chord between frames',()=>{
+  const profile=manifest.profiles[manifest.divisions['4A'].profile]
+  const body=Array(17).fill([0,0,0])
+  body[3]=body[4]=[0,.18,0]
+  body[5]=[.2,0,0]
+  body[6]=[-.2,0,0]
+  body[11]=[0,-.493,0]
+  body[13]=body[15]=[0,-.493,.45]
+  body[12]=body[14]=body[16]=[-.212,-.493,0]
+  const pose=(angle,r=.085,z=.11)=>{
+    const c=Math.cos(angle),s=Math.sin(angle)
+    const point=x=>[x*c+r*s,-.493+x*s-r*c,z]
+    return {body,R:{10:point(-.12)},balls:[point(.12)],strings:[['R10','Y0',point(.22)]],unresolved:[.02]}
+  }
+  const a=pose(-.4),b=pose(.4),original=structuredClone([a,b])
+  const mid=sample(profile,a,b,0,.5)
+  assert.ok(mid.length>3)
+  assert.ok(length(mid)<=.36+1e-7)
+  const expected=.12*Math.cos(.4)
+  assert.ok(Math.abs(mid[0][0]+expected)<1e-10 && mid.some(p=>Math.abs(p[0]-expected)<1e-10))
+  assert.ok(radialGap(mid.map(([x,y])=>[x,y+.493]))>=manifest.rig.thighRadii[0]+manifest.cordDiameterMm/2000)
+  assert.deepEqual([a,b],original)
+  // This line would meet a constant-radius thigh, but clears the taper.
+  const free=pose(0,.067,.39)
+  assert.deepEqual(sample(profile,free,free,0,.5),raw(free))
+  const cropped=pose(0,.02,0)
+  cropped.body=body.slice().fill([0,-.493,0],11)
+  assert.deepEqual(sample(profile,cropped,cropped,0,.5),raw(cropped))
+})
+
+test('the taper minimum accounts for radius loss along the bone',()=>{
+  const {legTaperStart,thighRadii:[r,s]}=manifest.rig
+  const size=.45*(1-legTaperStart),slope=(r-s)/size
+  const h=.06,z=size*.6
+  const hit=approach([0,0,0],[0,0,size],[-.1,h,z],[.1,h,z],r,r-s)
+  assert.ok(Math.abs(hit.gap-(h*Math.sqrt(1-slope*slope)+slope*z))<1e-10)
+  assert.ok(Math.abs(hit.t-.5)<1e-10)
+  assert.ok(hit.u<.6)
+})
+
+test('a swept strand clears either shoe at the toe after a pelvis turn',()=>{
+  const {shoeRadii,shoeOffsetZ,shoeYaw}=manifest.rig
+  for(const yaw of [0,Math.PI/2])for(const side of [1,-1]){
+    const body=Array(17).fill([0,0,0])
+    body[3]=body[4]=[0,.18,0]
+    for(const i of [0,1]){
+      const x=i?-.106:.106
+      for(const [j,y] of [[11,-.493],[13,-.943],[15,-1.383]]){
+        body[j+i]=[x*Math.cos(yaw),y,-x*Math.sin(yaw)]
+      }
+    }
+    const ankle=body[side===1?15:16],angle=yaw+side*shoeYaw
+    const c=Math.cos(angle),s=Math.sin(angle)
+    const frame=(y,dz=-.004)=>{
+      const z=shoeOffsetZ+shoeRadii[2]+dz
+      const point=x=>[ankle[0]+c*x+s*z,ankle[1]+y,ankle[2]-s*x+c*z]
+      return {body,R:{10:point(-.08)},balls:[point(.08)],strings:[['R10','Y0']],unresolved:[.04]}
+    }
+    const mid=sampleCord(frame(-.03),frame(.03),0,.5)
+    const forward=([x,,z])=>s*(x-ankle[0])+c*(z-ankle[2])
+    assert.ok(Math.max(...mid.map(forward))>=shoeOffsetZ+shoeRadii[2]+manifest.cordDiameterMm/2000)
+    assert.ok(length(mid)<=.2+1e-7)
+    const clear=frame(0,.004)
+    assert.deepEqual(sampleCord(clear,clear,0,.5),raw(clear))
   }
 })
 
@@ -134,6 +225,35 @@ function radialGap(path){
     return Math.hypot(a+t*dx,b+t*dy)
   }))
 }
+
+test('4A a free tip sweeps around the index during pickup and release',()=>{
+  const profile=manifest.profiles[manifest.divisions['4A'].profile]
+  const radius=(manifest.geometry.fingerRadiiMm[1]+manifest.cordDiameterMm/2)/1000
+  const L=Array.from({length:21},()=>[1,1,1])
+  for(let i=5;i<=8;i++)L[i]=[0,0,(i-7.5)*.02]
+  const frame=(t,tip)=>{
+    const f={t,L,R:{10:[.0103,.15,0]},balls:[[.3,.3,.3]],strings:[['R10',tip]]}
+    f.unresolved=[.19-length(raw(f))]
+    return f
+  }
+  const held=frame(0,{joint:'L7',along:.5,side:'right',point:[.0103,0,0]})
+  const free=frame(1,[-.018,.021,0])
+  const source=structuredClone([held,free])
+  for(const [a,b] of [[held,free],[free,held]]){
+    assert.deepEqual(sample(profile,a,b,0,0),raw(a))
+    assert.deepEqual(sample(profile,a,b,0,1),raw(b))
+    let tip=raw(a).at(-1)
+    for(let i=1;i<=64;i++){
+      const path=sample(profile,a,b,0,i/64)
+      assert.deepEqual(path[0],a.R[10])
+      assert.ok(radialGap(path)>=radius-1e-7)
+      assert.ok(length(path)<=.19+1e-7)
+      assert.ok(distance(tip,path.at(-1))<.002)
+      tip=path.at(-1)
+    }
+  }
+  assert.deepEqual([held,free],source)
+})
 
 test('a rolling 5A strand slides across a knuckle without cutting the finger',()=>{
   const frame=(theta,j)=>{

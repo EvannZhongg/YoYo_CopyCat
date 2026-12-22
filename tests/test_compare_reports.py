@@ -13,8 +13,10 @@ def report(error):
         coverage=dict(fullyChecked=1), failed=[],supportAudit=dict(mismatchedFrames=[]),
         ropes=[dict(lengthMode="adaptive",unresolvedMm=dict(median=1,max=2,worstFrame=0))],
         penetrationReview=[],minArmClearanceMm=3,minCordHeadClearanceMm=2,minCordTorsoClearanceMm=3,minCordNeckClearanceMm=3,minBallHeadClearanceMm=3,
-        subframes=dict(penetrations=[],minArmClearanceMm=2,minCordHeadClearanceMm=3,minCordTorsoClearanceMm=3,minCordNeckClearanceMm=2),
-        ballSurface=dict(penetrations=[],failedSeconds=[],maxAbsDrawnLengthDeltaMm=2),
+        minCordLowerBodyClearanceMm=4,
+        subframes=dict(penetrations=[],minArmClearanceMm=2,minCordLowerBodyClearanceMm=3,minCordHeadClearanceMm=3,minCordTorsoClearanceMm=3,minCordNeckClearanceMm=2),
+        ballSurface=dict(penetrations=[],failedSeconds=[],maxAbsDrawnLengthDeltaMm=2,
+                         minSurfaceLowerBodyClearanceMm=3,lowerBodyFailedSeconds=[]),
         straight=dict(review=[{"frame":0,"line":1,"span":0,"from":"R10","to":"L7",
                                "reason":"matched","spanErrorPx":error}]))
 
@@ -68,6 +70,8 @@ class CompareReports(unittest.TestCase):
         after.update(observationsSha256="a"*64,projectionSha256="b"*64,substeps=8,failed=[1])
         after["supportAudit"]["mismatchedFrames"] = [1]
         after["subframes"]["minArmClearanceMm"] = -2
+        after["subframes"]["minCordLowerBodyClearanceMm"] = -3
+        after["ballSurface"].update(minSurfaceLowerBodyClearanceMm=-4,lowerBodyFailedSeconds=[.015])
         result = compare_reports(report(1),after)
         self.assertEqual(result["lines"]["status"],"observationsDiffer")
         self.assertNotIn("medianPx",result["lines"])
@@ -75,6 +79,18 @@ class CompareReports(unittest.TestCase):
         self.assertEqual(result["after"]["supportMismatchCount"],1)
         self.assertEqual(result["after"]["failedFrames"],[1])
         self.assertEqual(result["after"]["geometry"]["minArmClearanceMm"],-2)
+        self.assertEqual(result["before"]["geometry"]["minCordLowerBodyClearanceMm"],3)
+        self.assertEqual(result["after"]["geometry"]["minCordLowerBodyClearanceMm"],-3)
+        self.assertEqual(result["after"]["geometry"]["minSurfaceLowerBodyClearanceMm"],-4)
+        self.assertEqual(result["after"]["geometry"]["lowerBodyFailures"],1)
+
+    def test_lower_body_minimum_ignores_missing_samples(self):
+        a,b = report(1),report(2)
+        a["minCordLowerBodyClearanceMm"] = b["minCordLowerBodyClearanceMm"] = None
+        a["subframes"]["minCordLowerBodyClearanceMm"] = None
+        result = compare_reports(a,b)
+        self.assertIsNone(result["before"]["geometry"]["minCordLowerBodyClearanceMm"])
+        self.assertEqual(result["after"]["geometry"]["minCordLowerBodyClearanceMm"],3)
 
     def test_alternative_pickup_compares_whole_paths_without_reusing_span_errors(self):
         a,b = report(1),report(7)

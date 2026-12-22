@@ -1,9 +1,9 @@
-"""Swept cord clearance against the head, neck, torso and both arms."""
+"""Swept cord clearance against the articulated body."""
 import numpy as np
 from copycat.physics.cord import anchor, arc
 from copycat.playback import sample
 from copycat.physics.torso import chest_frame, chest_gaps
-from copycat.motion import CORD_RADIUS, RIG
+from copycat.motion import CORD_RADIUS, GEOMETRY, RIG
 
 # Tapered capsules enclose the rendered shells and wrist bands.
 # Include the visible cord radius (scene.js), even on the outer bend.
@@ -61,6 +61,23 @@ def elbow_arc(body,side,entry):
         angles = -angles
     radius = (RADII[1,0]+.005)/np.cos(np.pi/(2*WRAP_SEGMENTS))
     return center+radius*(np.cos(angles)*outward+np.sin(angles)*[0.,0.,1.])
+
+
+def thigh_arc(body, side, entry, along):
+    """Lower semicircle around a lifted thigh, in material order."""
+    hip = 11 if side == "L" else 12
+    axis = body[hip+2]-body[hip]
+    center = body[hip]+along*axis
+    lateral = np.cross([0.,1.,0.],axis)
+    if np.linalg.norm(lateral) < 1e-6:
+        raise ValueError("大腿竖直，无法确定膝下绕行方向")
+    lateral /= np.linalg.norm(lateral)
+    down = np.cross(lateral,axis)/np.linalg.norm(axis)
+    if entry == "R":
+        lateral = -lateral
+    angles = np.linspace(0,np.pi,WRAP_SEGMENTS+1)[:,None]
+    radius = np.interp(along,[TAPER_START,1],RIG["thighRadii"])+CORD_RADIUS+.005
+    return center+radius/np.cos(np.pi/(2*WRAP_SEGMENTS))*(np.cos(angles)*lateral+np.sin(angles)*down)
 
 
 def arm_gaps(body,p):
@@ -135,7 +152,72 @@ def head_gaps(body,p):
     return distance-RIG["headRadius"]-CORD_RADIUS,u,normal
 
 
-TORSO = slice(len(LIMBS),-2)
+# The leg shells keep their widest radius near the proximal joint.
+# A cylinder through 30% of the bone followed by a taper encloses the
+# bulge, the joint sphere and the rim in scene.js.
+TAPER_START = RIG["legTaperStart"]
+LEG_RADII = np.repeat([RIG["thighRadii"],RIG["shinRadii"]],2,axis=0)
+LEG_SHELLS = np.vstack((LEG_RADII[:,[0,0]],LEG_RADII))
+LOWER_BODY = slice(len(LIMBS),len(LIMBS)+len(LEG_SHELLS)+4)
+TORSO = slice(LOWER_BODY.stop,-2)
+
+
+def _ellipsoid_gap(center,axes,radii,p):
+    """Tangent-plane clearance at the closest point in unit-sphere space."""
+    scaled = ((p-center)@axes.T)/radii
+    delta = np.diff(scaled,axis=0)
+    u = np.clip(-(scaled[:-1]*delta).sum(1)/np.maximum((delta*delta).sum(1),1e-16),0,1)
+    closest = scaled[:-1]+delta*u[:,None]
+    magnitude = np.linalg.norm(closest,axis=1)
+    # At the centre the gradient vanishes. Use the shortest escape axis.
+    radial = closest/np.maximum(magnitude[:,None],1e-12)
+    radial[magnitude<1e-12] = np.eye(3)[np.argmin(radii)]
+    gradient = (radial/radii)@axes
+    scale = np.linalg.norm(gradient,axis=1)
+    return (magnitude-1)/scale,u,gradient/scale[:,None]
+
+
+def _pelvis_axes(lateral):
+    # Same shortest rotation from +X onto the hip line as the renderer.
+    x,y,z = lateral/np.linalg.norm(lateral)
+    if 1+x<1e-14:
+        return np.diag([-1.,1.,-1.])
+    yz = y*z/(1+x)
+    return np.array([[x,y,z],[-y,1-y*y/(1+x),-yz],[-z,-yz,1-z*z/(1+x)]])
+
+
+def lower_body_gaps(body,p,basis,radius=CORD_RADIUS):
+    """Free space for a polyline with a scalar or per-edge outer radius."""
+    start,end = body[11:15],body[13:17]
+    bend = start+TAPER_START*(end-start)
+    gaps,u,normals = _capsule_gaps(np.vstack((start,bend)),np.vstack((bend,end)),p,LEG_SHELLS)
+    # Some synthetic rigs omit the lower body. A zero-length limb has no
+    # direction and must not introduce a phantom leg at the origin.
+    gaps[np.tile(np.linalg.norm(end-start,axis=1)<1e-8,2)] = np.inf
+    rows = [np.vstack((gaps,np.full((4,len(p)-1),np.inf))),
+            np.vstack((u,np.zeros((4,len(p)-1)))),
+            np.concatenate((normals,np.zeros((4,len(p)-1,3))))]
+    lateral = body[11]-body[12]
+    if np.linalg.norm(lateral)>1e-8:
+        axes = _pelvis_axes(lateral)
+        c,s = np.cos(RIG["shoeYaw"]),np.sin(RIG["shoeYaw"])
+        for i,sine in enumerate((s,-s)):
+            if np.linalg.norm(body[15+i]-body[13+i])<1e-8:
+                continue
+            shoe = np.array([[c,0,-sine],[0,1,0],[sine,0,c]])@axes
+            center = body[15+i]+RIG["shoeOffsetZ"]*shoe[2]
+            for row,v in zip(rows,_ellipsoid_gap(center,shoe,RIG["shoeRadii"],p)):
+                row[i-4] = v
+        hips = _ellipsoid_gap(body[11:13].mean(0),axes,RIG["pelvisRadii"],p)
+        for row,v in zip(rows,hips):
+            row[-2] = v
+    if basis is not None:
+        base,axes = basis
+        waist = _ellipsoid_gap(base+axes[1]*RIG["waistOffsetY"],axes,RIG["waistRadii"],p)
+        for row,v in zip(rows,waist):
+            row[-1] = v
+    rows[0] -= radius
+    return rows
 
 
 def body_gaps(body,p):
@@ -160,7 +242,9 @@ def body_gaps(body,p):
     if basis is not None:
         capsules = tuple(np.concatenate((a[:-1],b[None],a[-1:]))
                          for a,b in zip(capsules,chest_gaps(basis,p)))
-    return tuple(np.concatenate((a,h[None])) for a,h in zip(capsules,head_gaps(body,p)))
+    lower = lower_body_gaps(body,p,basis)
+    return tuple(np.concatenate((a[:len(LIMBS)],b,a[len(LIMBS):],h[None]))
+                 for a,b,h in zip(capsules,lower,head_gaps(body,p)))
 
 
 class BodyProjectionError(ValueError):
@@ -179,7 +263,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
     free = np.array([not isinstance(k,(str,dict)) and j not in locked for j,k in enumerate(path)])
     if not free.any():
         if gaps.min()<0:
-            raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过头颈、胸肩或手臂，请检查标定')
+            raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过身体，请检查标定')
         return
     eye = np.eye(len(p))
     bend = np.diff(eye,n=2,axis=0)[free[1:-1]]
@@ -239,7 +323,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
                 reaction = np.linalg.solve(system+1e-8*np.eye(len(h)),rate[inward])
                 w -= response@(reaction[:,None]*normals)
         p += w*(error/max(1e-12,(gradient*w).sum()))
-    raise BodyProjectionError(f'{frame["t"]:.3f} 秒头颈、胸肩或手臂避让与绳长约束未收敛，请复核绳路')
+    raise BodyProjectionError(f'{frame["t"]:.3f} 秒身体避让与绳长约束未收敛，请复核绳路')
 
 
 def swept_contacts(frames,active,division,steps=12,*,index=0):
@@ -298,7 +382,7 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None,index=0):
         if not hits:
             return
         if iteration==max_passes:
-            raise ValueError(f"帧间头颈、胸肩或手臂避让未收敛，请复核帧 {sorted(hits)}")
+            raise ValueError(f"帧间身体避让未收敛，请复核帧 {sorted(hits)}")
         corrections = {}
         for i,(gap,u,fraction,normal) in hits.items():
             for j,w in ((i,1-u),(i+1,u)):
@@ -306,3 +390,88 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None,index=0):
         for i,rows in corrections.items():
             apply(i,padding=sides.get(i,(None,.003))[1],corrections=rows)
         active = sorted({j for i in corrections for j in (i-1,i) if 0<=j<len(frames)-1})
+
+
+def _rim_extent(before,after,radial,along,u):
+    # Both rims project onto the separating plane at the closest point
+    # along the axis. The whole strip lies behind the farther projected rim.
+    return np.maximum(before*radial+u*along,after*radial-(1-u)*along)
+
+
+def hand_lower_gaps(body,hand,*,side=None):
+    """Signed metres by lower-body shell and hand part, without the cord.
+
+    Columns are the 15 phalanges (thumb first), wrist, thumb saddle,
+    both wrist bands, then the consecutive rings of the palm shell.
+    """
+    shell = RIG["handShell"]
+    wrist = hand[0]
+    fingers = hand[1:].reshape(5,4,3)
+    bones = np.stack((fingers[:,:-1],fingers[:,1:]),axis=2).reshape(-1,2,3)
+    thumb = hand[1]+shell["thumbAlong"]*(hand[2]-hand[1])-wrist
+    center = wrist+.5*thumb
+    # If the wrists meet, the side supplied by the frame disambiguates the bands.
+    index = "LR".index(side) if side is not None else np.linalg.norm(body[9:11]-wrist,axis=1).argmin()
+    elbow = body[7+index]
+    a = elbow+shell["bandStart"]*(wrist-elbow)
+    b = a+shell["bandExtent"]*(wrist-a)
+    trim = a+shell["bandTrim"]*(b-a)
+
+    spread = hand[5]-hand[17]
+    forward = .5*(hand[9]+hand[13])-wrist
+    normal = np.cross(spread,forward)
+    if np.linalg.norm(normal)>1e-12:
+        forward /= np.linalg.norm(forward)
+        normal /= np.linalg.norm(normal)
+    else:
+        forward,normal = np.eye(3)[1:]
+    side = np.cross(forward,normal)
+    width = np.clip(np.linalg.norm(spread)/shell["palmSpread"],*shell["widthScale"])
+    radius,height = np.asarray(shell["palmProfile"]).T
+    palm = wrist+height[:,None]*forward
+
+    # Interleaved connecting edges are not part of the hand. In particular
+    # no edge runs from one fingertip to the base of the next finger.
+    points = np.vstack((bones.reshape(-1,3),wrist,wrist,center,center,a,b,a,trim,palm))
+    gaps,u,n = lower_body_gaps(body,points,chest_frame(body),radius=0.)
+    keep = np.r_[np.arange(0,2*len(bones)+8,2),np.arange(2*len(bones)+8,len(points)-1)]
+    gaps,u,n = (values[:,keep] for values in (gaps,u,n))
+    r = np.array(GEOMETRY["fingerRadiiMm"])/1000
+    gaps[:,:15] -= np.outer(r,[1.,1.,shell["tipScale"]]).ravel()
+    gaps[:,15] -= np.linalg.norm(n[:,15]*shell["wristRadii"],axis=1)
+    axis = thumb/max(np.linalg.norm(thumb),1e-12)
+    radial = np.linalg.norm(np.cross(n[:,16],axis),axis=1)
+    gaps[:,16] -= np.hypot(shell["thumbRadius"]*radial,shell["thumbScale"]*(n[:,16]@thumb))
+    axis = (b-a)/max(np.linalg.norm(b-a),1e-12)
+    gaps[:,17:19] -= np.linalg.norm(np.cross(n[:,17:19],axis),axis=2)*shell["bandRadii"]
+
+    planes = n[:,19:]
+    extent = np.hypot(width*(planes@side),shell["depthScale"]*(planes@normal))
+    slope = np.diff(height)*(planes@forward)
+    gaps[:,19:] -= _rim_extent(radius[:-1],radius[1:],extent,slope,u[:,19:])
+    return gaps
+
+
+# Each row in scene.js mixes the elbow and wrist radii and sets an axial
+# coordinate relative to the midpoint. Keep the three surfaces separate.
+_FOREARM_EDGES = np.array([(a,b) for name in ("outer","inner","rim")
+                           for a,b in zip(RIG["limbShell"][name],RIG["limbShell"][name][1:])])
+_FOREARM_RADII = _FOREARM_EDGES[:,:,:2]@RIG["forearmRadii"]
+_FOREARM_T = _FOREARM_EDGES[:,:,2]+.5
+
+
+def forearm_lower_gaps(body,side):
+    """Signed metres by lower-body shell and elbow, shell, joint and rim."""
+    i = 7+"LR".index(side)
+    elbow = body[i]
+    span = body[i+2]-elbow
+    axis = span/max(np.linalg.norm(span),1e-12)
+    points = elbow+_FOREARM_T.reshape(-1,1)*span
+    gaps,u,n = lower_body_gaps(body,np.vstack((elbow,elbow,points)),chest_frame(body),radius=0.)
+    gaps = gaps[:,::2]
+    gaps[:,0] -= RIG["forearmRadii"][0]*RIG["limbShell"]["jointScale"]
+    planes = n[:,2::2]
+    radial = np.linalg.norm(np.cross(planes,axis),axis=2)
+    along = (_FOREARM_T[:,1]-_FOREARM_T[:,0])*(planes@span)
+    gaps[:,1:] -= _rim_extent(*_FOREARM_RADII.T,radial,along,u[:,2::2])
+    return gaps

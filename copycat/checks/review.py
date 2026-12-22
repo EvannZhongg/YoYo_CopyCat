@@ -9,11 +9,12 @@ import numpy as np
 
 from copycat.analysis.calibration import lookup
 from copycat.analysis.cups import cup_pair, compare_cups
-from copycat.analysis.calibration_spec import FINGERS, PINS
+from copycat.analysis.calibration_spec import FINGERS, route_pins
 from copycat.physics.cord import anchor
-from copycat.checks.linecheck import projection, weak_span, check_frames, compare_lines
+from copycat.checks.linecheck import (projection, project_points, path_pins, weak_span,
+                                      check_frames, compare_lines)
 from copycat.checks.straight import check_straight
-from copycat.motion import DIVISIONS, MotionFile
+from copycat.motion import DIVISIONS, MotionFile, ball_profile
 from copycat.assets import digest
 from copycat.physics.axle import audit_axes
 from copycat.checks.diagnostics import diagnose, player_checks as geometry_checks
@@ -35,13 +36,13 @@ def line_annotation(spec):
     marks = {r["frame"]:(r["limit"],r["lines"],r["masks"]) for r in spec["observations"]
              if r["status"]=="visible"}
 
-    def annotate(row, path):
+    def annotate(row, path, center):
         i,j = row["between"]
         u = row["fraction"]
         def blend(a,b):
             return (1-u)*np.asarray(a)+u*np.asarray(b)
         ball = blend(spec["ball"][i][:2],spec["ball"][j][:2])
-        xy = ball+(path[:,:2]-path[-1,:2])*[1,-1]*spec["pixelsPerMeter"]
+        xy = project_points(path,center,ball,spec["pixelsPerMeter"])
         row.update(pixels=xy.round(3).tolist(), passed=None)
         paired = any(a<=i and j<=b for a,b in spec.get("paired",[]))
         if (i==j and i in marks) or paired:
@@ -87,10 +88,11 @@ def audit_supports(frames, plan, cord):
         for key in route[1:]:
             if key in FINGERS:
                 expected.append(next(marks))
-            elif key in ("Y0", "Y1"):
+            elif key in ("Y0", "Y1", "FREE"):
                 expected.append(key)
-        actual = [node if isinstance(node,str) else {k:node[k] for k in ("joint","along","side")}
-                  for node in frame["strings"][cord] if isinstance(node,(str,dict))]
+        path = frame["strings"][cord]
+        actual = [{k:path[j][k] for k in ("joint","along","side")} if isinstance(path[j],dict) else key
+                  for j,key in path_pins(path).items()]
         if actual != expected:
             mismatches.append(dict(frame=i, cord=cord, expected=expected, actual=actual))
     return mismatches
@@ -103,7 +105,8 @@ def observation_digest(spec, *, assignments=True):
         spans = [h.get("span") for h in row.get("lineHints", [])]
         refs = None
         if assignments and any(span is not None for span in spans):
-            refs = [[k for k in spec.rope.routes[i] if k in PINS or k == "CW"],
+            route = spec.rope.routes[i]
+            refs = [[route[j] for j in route_pins(route)],
                     [h.get("between") for h in row["lineHints"]]]
         rows.append([row["frame"],spec["ball"][i][:2],row["status"],row["lines"],
                      row.get("limit"),row.get("masks"),spans if refs else None,refs])
@@ -115,11 +118,15 @@ def compare_reports(first, second, frames=None):
     """Compare reviews of the same exposures. Never rank two different references."""
     def summary(r):
         sub, drawn = r["subframes"], r["ballSurface"]
+        lower = r["minCordLowerBodyClearanceMm"],sub["minCordLowerBodyClearanceMm"]
         geometry = dict(sourcePenetrations=len(r["penetrationReview"]),
                         subframePenetrations=len(sub["penetrations"]),
                         drawnPenetrations=len(drawn["penetrations"]),
                         shellFailures=len(drawn["failedSeconds"]),
                         minArmClearanceMm=min(r["minArmClearanceMm"],sub["minArmClearanceMm"]),
+                        minCordLowerBodyClearanceMm=min((gap for gap in lower if gap is not None),default=None),
+                        minSurfaceLowerBodyClearanceMm=drawn["minSurfaceLowerBodyClearanceMm"],
+                        lowerBodyFailures=len(drawn["lowerBodyFailedSeconds"]),
                         minCordTorsoClearanceMm=min(r["minCordTorsoClearanceMm"],sub["minCordTorsoClearanceMm"]),
                         minCordNeckClearanceMm=min(r["minCordNeckClearanceMm"],sub["minCordNeckClearanceMm"]),
                         minCordHeadClearanceMm=min(r["minCordHeadClearanceMm"],sub["minCordHeadClearanceMm"]),
@@ -252,6 +259,7 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
     pairs = [[] for _ in spec.tracks]
     previous = None
     ppm = spec["pixelsPerMeter"]
+    radius_px = ball_profile(clip.division)["diameter"]*ppm/2000
     writer = None
     with open_video(video) as (plan, images):
         spec.check_timeline(plan)
@@ -273,13 +281,13 @@ def compare(video, motion, output=None, report=None, crop=None, zoom=1, at=None,
                              for k,center in enumerate(centers)]
                 if report and layered:
                     ball = np.asarray(centers[0][:2])
-                    masks = [[*ball,12]]
+                    masks = [[*ball,radius_px]]
                     for hand,index in spec.grip_indices.items():
                         center = anchor(frames[i],hand+str(index))
-                        pos = ball+(center[:2]-frame.balls[0][:2])*[ppm,-ppm]
+                        pos = project_points(center,frame.balls[0],ball,ppm)
                         masks.append([*pos,23])
                     if frame.weight is not None:
-                        pos = ball+(np.asarray(frame.weight[:2])-frame.balls[0][:2])*[ppm,-ppm]
+                        pos = project_points(frame.weight,frame.balls[0],ball,ppm)
                         masks.append([*pos,10])
                     weak = weak_span(grey,paths[0],masks)
                     hints.append(dict(frame=i,t=frame.t,weakRunPx=weak,checked=i in checked_ids,

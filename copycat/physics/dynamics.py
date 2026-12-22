@@ -1,4 +1,4 @@
-"""Image-constrained particle dynamics for ordered, sliding 1A, 3A and 5A strings.
+"""Image-constrained particle dynamics for ordered, sliding strings.
 
 Integrate in the camera plane (metres). Each particle's depth comes from the
 support geometry. Never displace a named contact or use Z to correct length.
@@ -197,7 +197,9 @@ def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), *, groo
     bones = digits(f)
     forward = reverse = None
     if strokes:
-        lines = [np.asarray(line)/[scale,-scale]+p[-1,:2] for line in strokes]
+        # Strokes are measured relative to the ball even in a free flight.
+        center = f["balls"][index][:2]
+        lines = [np.asarray(line)/[scale,-scale]+center for line in strokes]
         a,b = (np.concatenate([line[part] for line in lines])
                for part in (slice(None,-1),slice(1,None)))
         chunks = [np.linspace(x,y,2+int(np.linalg.norm(x-y)*scale/5)) for x,y in zip(a,b)]

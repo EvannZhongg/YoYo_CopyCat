@@ -5,9 +5,8 @@ must never make the evidence for the original straight run disappear.
 """
 import numpy as np
 
-from copycat.analysis.calibration_spec import PINS
-from copycat.checks.linecheck import distances, samples
-from copycat.motion import reference
+from copycat.analysis.calibration_spec import route_pins
+from copycat.checks.linecheck import distances, path_pins, project_points, samples
 from copycat.physics.cord import anchor, arc
 from copycat.physics.fingers import DISPLAY, visits
 
@@ -28,7 +27,8 @@ def _spans(frame,points):
     still used for line coverage, length, and penetration checks.
     """
     path = frame["strings"][0]
-    pins = [j for j,k in enumerate(path) if reference(k) is not None]
+    labels = path_pins(path)
+    pins = list(labels)
     bounds = np.column_stack((pins[:-1],pins[1:]))
     for node,joint,k in visits(path):
         if not isinstance(path[node],dict):
@@ -48,12 +48,7 @@ def _spans(frame,points):
                 if abs(gap-DISPLAY[k])>.0005:
                     break
                 bounds[span,end] = h
-    return pins,bounds
-
-
-def _project(points, spec, i):
-    scale = spec["pixelsPerMeter"]
-    return np.asarray(spec["ball"][i][:2]) + (points[:, :2]-points[-1, :2])*[scale, -scale]
+    return list(labels.values()),bounds
 
 
 def _matches(chords, marks, *, fitting=False):
@@ -104,7 +99,8 @@ def match_straight(frame, spec, i):
     points = np.array([anchor(frame,k) for k in path])
     _,bounds = _spans(frame,points)
     best = {}
-    for span, row in _matches(_project(points, spec, i)[bounds], marks, fitting=True):
+    xy = project_points(points,frame["balls"][0],spec["ball"][i][:2],spec["pixelsPerMeter"])
+    for span, row in _matches(xy[bounds], marks, fitting=True):
         if row["ambiguous"]:
             continue
         if span not in best or row["coverage"] > best[span]["coverage"]:
@@ -143,11 +139,10 @@ def check_straight(frames, spec):
             continue
         path = frame["strings"][0]
         points = np.asarray([anchor(frame, k) for k in path])
-        pins,bounds = _spans(frame,points)
-        xy = _project(points, spec, i)
+        refs,bounds = _spans(frame,points)
+        xy = project_points(points,frame["balls"][0],spec["ball"][i][:2],spec["pixelsPerMeter"])
         route = spec.rope.routes[i]
-        keys = [j for j, k in enumerate(route) if k in PINS or k == "CW"]
-        refs = [reference(path[j]) for j in pins]
+        keys = route_pins(route)
         same_route = [route[j] for j in keys] == refs
         matches = list(_matches(xy[bounds], marks))
         # A named material span can be known even where the image does not

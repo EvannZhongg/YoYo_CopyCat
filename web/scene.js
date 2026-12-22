@@ -1,7 +1,7 @@
 import * as T from 'three'
 import manifest from '../models/manifest.json' with {type:'json'}
 import {axleRadius,throatRatio,mountAngles,mountAt,cordRadius,surfacePath} from './groove.js'
-import {sampleCord,fingerContacts} from './cord.js'
+import {position,sampleCord,fingerContacts} from './cord.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
 
@@ -46,19 +46,19 @@ function ring(group,radius,tube,y,mat) {
 
 // A single palm spans the metacarpals. The thumb saddle sits on its
 // radial edge, and the visible phalanges taper from knuckle to fingertip.
-const palmShell=turn([[0,-.014],[.021,-.011],[.031,.001],[.037,.024],
-  [.043,.052],[.044,.068],[.041,.077],[.033,.084],[.013,.09],[0,.092]])
+const handShell=manifest.rig.handShell
+const palmShell=turn(handShell.palmProfile)
 const phalanx=turn([[0,-.46],[.78,-.46],[.98,-.39],[1,-.29],[.95,.08],
   [.91,.34],[.79,.44],[0,.45]],16)
 function makeHand(root,i) {
-  const wrist=oval(root,joint,[.03,.029,.029])
+  const wrist=oval(root,joint,handShell.wristRadii)
   const palm=mesh(root,palmShell,white)
-  const thumb=oval(root,white,[.019,.032,.015])
+  const thumb=mesh(root,sphere,white)
   const bands=[mesh(root,cylinder,rim),mesh(root,cylinder,blue)]
   const digits=[]
   for(let j=1;j<21;j++){
     const base=j%4===1, tip=j%4===0
-    const radius=manifest.geometry.fingerRadiiMm[Math.floor((j-1)/4)]/1000*(tip?.90:1)
+    const radius=manifest.geometry.fingerRadiiMm[Math.floor((j-1)/4)]/1000*(tip?handShell.tipScale:1)
     const metal=tip||base?porcelain:rim
     const knuckle=oval(root,metal,[radius,radius,radius])
     const ref=(i?'R':'L')+j
@@ -79,13 +79,13 @@ function makeHand(root,i) {
         forward.clone().cross(normal),forward,normal))
     }
     palm.position.copy(h[0])
-    palm.scale.set(T.MathUtils.clamp(spread.length()/.064,.94,1.15),1,.46)
-    const pad=h[1].clone().lerp(h[2],.32)
-    between(thumb,h[0],pad,.018)
-    thumb.scale.y*=.65
-    const a=body[7+i].clone().lerp(h[0],.84),b=a.clone().lerp(h[0],.36)
-    between(bands[0],a,b,.032)
-    between(bands[1],a,a.clone().lerp(b,.4),.033)
+    palm.scale.set(T.MathUtils.clamp(spread.length()/handShell.palmSpread,...handShell.widthScale),1,handShell.depthScale)
+    const pad=h[1].clone().lerp(h[2],handShell.thumbAlong)
+    between(thumb,h[0],pad,handShell.thumbRadius)
+    thumb.scale.y*=handShell.thumbScale
+    const a=body[7+i].clone().lerp(h[0],handShell.bandStart),b=a.clone().lerp(h[0],handShell.bandExtent)
+    between(bands[0],a,b,handShell.bandRadii[0])
+    between(bands[1],a,a.clone().lerp(b,handShell.bandTrim),handShell.bandRadii[1])
     digits.forEach(update=>update(h,pins))
   }
 }
@@ -143,8 +143,8 @@ function makeBody(root) {
   const rig=manifest.rig
   const shell=mesh(chest,turn(rig.chestProfile),white)
   shell.scale.z=rig.chestScaleZ
-  oval(chest,joint,[.138,.084,.089],[0,-.408,0])
-  const pelvis=oval(root,white,[.164,.119,.107])
+  oval(chest,joint,rig.waistRadii,[0,rig.waistOffsetY,0])
+  const pelvis=oval(root,white,rig.pelvisRadii)
   const neck=mesh(root,sphere,joint)
   ring(chest,.076,.004,.055,rim).scale.y=.84
   mesh(head,turn([[0,-.117],[.037,-.113],[.06,-.094],[.076,-.056],[.087,-.011],
@@ -165,11 +165,12 @@ function makeBody(root) {
   function limb(from,to,r1,r2,mat=white) {
     const g=new T.Group()
     root.add(g)
-    mesh(g,turn([[0,-.475],[r1*.78,-.46],[r1*.94,-.424],[r1,-.33],[r1*.99,-.23],
-      [r1*.94,-.09],[(r1+r2)/2,.08],[r2*1.04,.28],[r2,.381],[r2*.95,.42],[r2*.74,.437],[0,.439]]),mat)
-    mesh(g,turn([[0,-.5],[r1*.79,-.5],[r1*.8,-.443],[r2*.81,.415],[r2*.81,.5],[0,.5]]),joint)
-    mesh(g,turn([[r2*.995,.37],[r2*1.012,.38],[r2*1.003,.392],[r2*.98,.396]]),rim)
-    const base=oval(root,joint,[r1*.81,r1*.81,r1*.81])
+    const shell=rig.limbShell
+    const surface=profile=>turn(profile.map(([a,b,y])=>[a*r1+b*r2,y]))
+    mesh(g,surface(shell.outer),mat)
+    mesh(g,surface(shell.inner),joint)
+    mesh(g,surface(shell.rim),rim)
+    const base=oval(root,joint,Array(3).fill(r1*shell.jointScale))
     segments.push(body=>{
       base.position.copy(body[from])
       between(g,body[from],body[to],1)
@@ -191,14 +192,14 @@ function makeBody(root) {
       clavicle.scale.y*=.63
     })
     limb(5+i,7+i,.061,.045)
-    limb(7+i,9+i,.052,.031,porcelain)
-    limb(11+i,13+i,.082,.057)
-    limb(13+i,15+i,.06,.039)
-    const shoe=oval(root,joint,[.056,.053,.125])
+    limb(7+i,9+i,...rig.forearmRadii,porcelain)
+    limb(11+i,13+i,...rig.thighRadii)
+    limb(13+i,15+i,...rig.shinRadii)
+    const shoe=oval(root,joint,rig.shoeRadii)
     segments.push(body=>{
       shoe.quaternion.copy(pelvis.quaternion)
-      shoe.rotateY(sign*.12)
-      shoe.position.set(0,0,.054).applyQuaternion(shoe.quaternion).add(body[15+i])
+      shoe.rotateY(sign*rig.shoeYaw)
+      shoe.position.set(0,0,rig.shoeOffsetZ).applyQuaternion(shoe.quaternion).add(body[15+i])
     })
   }
   return body=>{
@@ -291,10 +292,10 @@ export function mirrorModel(model,camera,controls,enabled){
   controls.update()
 }
 
-// Include the flying weight or both axles in a close-up. Use the actual
+// Include the flying weight or detached ball in a close-up. Use the actual
 // interpolated paths so a paused subframe and a recorded frame fit alike.
 export function cordView(frame,camera){
-  const points=[...frame.L,...frame.R,...frame.strings.flat()]
+  const points=[...frame.L,...frame.R,...frame.balls,...frame.strings.flat()]
   const target=new T.Box3().setFromPoints(points).getCenter(new T.Vector3())
   const slope=Math.tan(T.MathUtils.degToRad(camera.fov/2))
   let distance=1.05
@@ -377,7 +378,7 @@ export function studio(container,models){
     if(mode==='top')delta=vec([0,1.9,.001])
     if(mode==='back')delta=vec([0,.15,-1.95])
     if(mode==='hands'&&current) {
-      if(division.counterweight||division.count>1){
+      if(division.counterweight||division.freeEnd||division.count>1){
         const focus=cordView(current,camera)
         target.copy(focus.target)
         delta=vec([0,0,focus.distance])
@@ -401,6 +402,7 @@ export function studio(container,models){
       for(const f of clip.frames){
         const points=[...f.balls,f.L[7],f.R[7],f.L[10],f.R[10]]
         if(f.weight)points.push(f.weight)
+        if(division.freeEnd)for(const route of f.strings)for(const k of route)points.push(position(f,k))
         for(const point of points){
           p.fromArray(point).multiply(model.scale).sub(target)
           const extent=Math.max((Math.abs(p.dot(right))+.065)/camera.aspect,
@@ -448,12 +450,15 @@ export function studio(container,models){
     const label=container.querySelector('#cordState')
     if(label){
       const names={normal:'常态',throw:'发球',return:'回收'}
-      const state=phase?.map((tag,j)=>{
+      const labels=division.freeEnd
+        ? clip.frames[idx].strings.map((route,j)=>route.includes('Y'+j)?'搭绳':'离绳')
+        : phase?.map(tag=>names[tag])
+      const state=labels?.map((tag,j)=>{
         const points=f.strings[j]
         let length=0
         for(let i=1;i<points.length;i++)length+=points[i].distanceTo(points[i-1])
         const name=division.count>1 ? cordsByIndex[j].name+' ' : ''
-        return name+names[tag]+' '+Math.round(length*1000)/10+' cm'
+        return name+tag+' '+Math.round(length*1000)/10+' cm'
       }).join(' / ')||''
       if(label.textContent!==state)label.textContent=state
     }

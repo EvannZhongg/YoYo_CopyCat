@@ -2,8 +2,8 @@
 import numpy as np
 
 from copycat.motion import CORD_RADIUS, GEOMETRY, ball_profile
-from copycat.physics.armcord import TORSO, body_gaps
-from copycat.physics.fingers import sampled_penetrations
+from copycat.physics.armcord import LOWER_BODY, TORSO, body_gaps
+from copycat.physics.fingers import clearance_mm as mm, sampled_penetrations
 
 AXLE = GEOMETRY["axleRadiusMm"]/1000
 STEP = .0002
@@ -97,8 +97,8 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
     profile = ball_profile(division)
     cords,balls = range(len(frames[0]["strings"])),range(len(frames[0]["balls"]))
     minimum = np.full((len(cords),len(balls),2),np.inf)
-    torso_min = neck_min = np.inf
-    torso_hits,missing = set(),set()
+    torso_min = lower_min = neck_min = np.inf
+    torso_hits,lower_hits,missing = set(),set(),set()
     failed = {(cord,ball):[] for cord in cords for ball in balls}
     mounted = [r["cords"] for r in cross_mounts for _ in range(r["startFrame"],r["endFrame"]+1)]
     holds = {}
@@ -127,6 +127,10 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
             torso_min = min(torso_min,gap)
             if gap<0:
                 torso_hits.add(round(t,6))
+            lower = body_gap[LOWER_BODY].min()
+            lower_min = min(lower_min,lower)
+            if lower<0:
+                lower_hits.add(round(t,6))
             for ball in balls:
                 gaps = inspect_surface(a,b,result,profile,ball)
                 minimum[cord,ball] = np.minimum(minimum[cord,ball],gaps)
@@ -136,9 +140,6 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
                 # A sustained visit should stay close even between exposures.
                 if mounted and cord!=ball and cord in mounted[i] and (u==0 or cord in mounted[j]):
                     holds.setdefault((cord,ball),[]).append((gaps[1],t))
-
-    def mm(m):
-        return round(float(m)*1000,3) if np.isfinite(m) else None
 
     pairs = [dict(cord=c,ball=b,failedSeconds=hits,
                   minShellClearanceMm=mm(minimum[c,b,0]),minBearingClearanceMm=mm(minimum[c,b,1]))
@@ -151,6 +152,7 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
     worst,when,cord = max(differences,key=lambda row:abs(row[0]))
     return dict(samples=len(differences),diameterMm=CORD_RADIUS*2000,pairs=pairs,
                 failedSeconds=sorted({t for hits in failed.values() for t in hits}),
+                minSurfaceLowerBodyClearanceMm=mm(lower_min),lowerBodyFailedSeconds=sorted(lower_hits),
                 minSurfaceTorsoClearanceMm=mm(torso_min),torsoFailedSeconds=sorted(torso_hits),
                 minSurfaceNeckClearanceMm=mm(neck_min),penetrations=list(deepest.values()),
                 missingSurfaceSeconds=sorted(missing),maxAbsDrawnLengthDeltaMm=round(abs(worst),3),

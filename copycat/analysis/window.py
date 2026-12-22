@@ -74,6 +74,9 @@ def inspect_calibration(raw, frames=None, fields=None, candidates=None, report=N
                     summary[key] = [[i,*data[key][i]] for i in range(lo,hi+1)]
             summary["grips"] = context(data["grips"],lo,hi,0)
             summary["depth"] = context(data["depth"],lo,hi,"frame")
+            if plan.get("legLifts"):
+                summary["legLifts"] = {side:dict(mark, keys=context(mark["keys"],lo,hi,0))
+                                       for side,mark in plan["legLifts"].items()}
         if "guides" in selected:
             active = {k for route in plan.rope.routes[section] for k in route}
             summary["guides"] = {k:context(v,lo,hi,0) for k,v in plan["guides"].items() if k in active}

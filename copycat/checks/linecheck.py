@@ -5,9 +5,20 @@ from copycat.motion import reference
 from copycat.physics.cord import anchor
 
 
+def project_points(points, center, ball_xy, scale):
+    """Register all points to the observed ball, independently of the cord's ends."""
+    return ball_xy + (np.asarray(points)[...,:2]-center[:2])*[scale,-scale]
+
+
 def projection(frame, ball_xy, scale, cord=0):
     path = np.array([anchor(frame,k) for k in frame["strings"][cord]])
-    return ball_xy + (path[:,:2]-path[-1,:2])*[scale,-scale]
+    return project_points(path,frame["balls"][cord],ball_xy,scale)
+
+
+def path_pins(path):
+    """A released tip is a material endpoint but has no contact reference."""
+    return {j:key or "FREE" for j,node in enumerate(path)
+            if (key := reference(node)) is not None or j==len(path)-1}
 
 
 def samples(line):
@@ -45,7 +56,7 @@ def line_targets(path, xy, row):
     hints = row.get("lineHints")
     if not hints:
         return [xy] * len(row["lines"])
-    pins = [j for j,k in enumerate(path) if reference(k) is not None]
+    pins = list(path_pins(path))
     return [xy if "span" not in hint else xy[pins[hint["span"]]:pins[hint["span"]+1]+1]
             for hint in hints]
 
@@ -121,9 +132,9 @@ def check_frames(frames, spec, *, enforcing=False):
         hints = row.get("lineHints", [])
         same_route = True
         if any("span" in h for h in hints):
-            from copycat.analysis.calibration_spec import PINS
-            expected = [k for k in spec.rope.routes[i] if k in PINS or k == "CW"]
-            same_route = expected == [r for k in path if (r := reference(k))]
+            from copycat.analysis.calibration_spec import route_pins
+            route = spec.rope.routes[i]
+            same_route = [route[j] for j in route_pins(route)] == list(path_pins(path).values())
         targets = line_targets(path,xy,row) if same_route else None
         errors,extra = compare_lines(xy,strokes,row["masks"] if visible else None,targets)
         if visible:

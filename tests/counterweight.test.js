@@ -30,17 +30,18 @@ test('5A bead has a 20 mm spherical shell and an open 2 mm cylindrical bore',()=
   assert.ok(Math.abs(hit.distance-.001)<1e-9)
 })
 
-test('close-up fits a high flying CW or two full cords and both hands',()=>{
+test('close-up fits a detached ball, a high flying CW or two full cords and both hands',()=>{
   const first=[new Vector3(-.2,.7,.65),new Vector3(-.48,.24,.6),new Vector3(.02,-.11,.43)]
   const second=[new Vector3(.13,0,.4),new Vector3(.86,.16,.52),new Vector3(.72,-.6,.47)]
-  for(const strings of [[first],[first,second]])for(const aspect of [.6,1.9]){
-    const frame={L:[new Vector3(.13,0,.4)],R:[new Vector3(-.2,0,.35)],strings}
+  for(const strings of [[first],[first,second],[second]])for(const aspect of [.6,1.9]){
+    const balls=strings[0]===second ? [new Vector3(-.5,1.2,.6)] : strings.map(s=>s.at(-1))
+    const frame={L:[new Vector3(.13,0,.4)],R:[new Vector3(-.2,0,.35)],strings,balls}
     const camera=new PerspectiveCamera(32,aspect,.01,32)
     const {target,distance}=cordView(frame,camera)
     camera.position.copy(target)
     camera.position.z+=distance
     camera.updateMatrixWorld()
-    for(const p of [...frame.L,...frame.R,...frame.strings.flat()]){
+    for(const p of [...frame.L,...frame.R,...balls,...frame.strings.flat()]){
       const v=p.clone().project(camera)
       assert.ok(Math.max(Math.abs(v.x),Math.abs(v.y))<1)
     }

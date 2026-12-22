@@ -11,7 +11,7 @@ def validate_options(division, length_mode, cord_lengths):
         return
     spec = DIVISIONS[division]
     if not spec["lengthSolver"]:
-        raise ValueError("绳长选项仅适用于 1A、3A、5A")
+        raise ValueError("该组别不支持绳长选项")
     if length_mode is not None and length_mode not in get_args(LengthMode):
         raise ValueError("绳长模式须为 adaptive 或 fixed")
     if cord_lengths is not None:

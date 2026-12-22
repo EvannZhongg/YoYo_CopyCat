@@ -75,7 +75,7 @@ def parser():
     a.add_argument("-d", "--division", choices=DIVISIONS, required=True)
     a.add_argument("-o", "--output", type=Path)
     a.add_argument("--length-mode", choices=get_args(LengthMode),
-                   help="1A、3A、5A 按画面或严格守恒。省略时沿用标定设置，无设置时按画面")
+                   help="1A、3A、4A、5A 按画面或严格守恒。省略时沿用标定设置，无设置时按画面")
     a.add_argument("--cord-length", type=float, nargs="+", dest="cord_lengths", metavar="M",
                    help="整绳长度（米），覆盖标定或自动估计。3A 可给共用值或按右、左给两个值")
     a.add_argument("--hypothesis", help="指定标定目录中的假设名")

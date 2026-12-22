@@ -22,7 +22,7 @@ test('free bends absorb wrap length while all supports and rim guides stay fixed
   const length=p=>p.slice(1).reduce((s,b,i)=>s+Math.hypot(...b.map((v,j)=>v-p[i][j])),0)
   for(const delta of [-.004,.002]){
     const target=length(curve)+delta
-    const result=fitSurfaceLength(curve,[center,[target,0,0]],pose,center)
+    const result=fitSurfaceLength(curve,[center,[target,0,0]],pose,center,null,null,.04)
     assert.ok(Math.abs(length(result)-target)<1e-6)
     for(const i of [0,4,6,7,8])assert.deepEqual(result[i],curve[i])
     assert.deepEqual(curve,copy)
@@ -33,7 +33,7 @@ test('a steep lead can slide outside the cup without cutting through the cap',()
   const pose={body:Array(17).fill([1,1,1]),L:Array(21).fill([1,1,1]),R:Array(21).fill([1,1,1])}
   for(const sign of [-1,1]){
     const curve=[[.029,0,sign*.024],[.01,.01,sign*.024],[.012,0,sign*.045]]
-    const fit=fitSurfaceLength(curve,[center,[.03,0,0]],pose,center,axis,.024)
+    const fit=fitSurfaceLength(curve,[center,[.03,0,0]],pose,center,axis,.024,.04)
     assert.deepEqual(fit[0],curve[0])
     assert.deepEqual(fit.at(-1),curve.at(-1))
     assert.ok(fit.every(p=>p[2]*sign>=.024))
@@ -111,6 +111,61 @@ test('a crossing of the angle cut survives scrubbing and resets on release',()=>
   assert.equal(bearingAt(angles,1,1),null)
   assert.equal(bearingAt(angles,2,1),angles[3])
   assert.ok(Math.abs(bearingAt(angles,0,.75)-radians(185))<1e-10)
+})
+
+const offstring=manifest.profiles[manifest.divisions['4A'].profile]
+
+test('4A retains the bearing turn up to release, without attaching the free tip',()=>{
+  const frame=(d,mounted=true)=>({
+    balls:[center],axes:[axis],R:{10:ray(0,0)},
+    strings:[['R10',...(mounted?['Y0']:[]),ray(d,0)]]
+  })
+  const frames=[frame(170),frame(190),frame(60,false),frame(190)]
+  const turns=mountAngles(frames)
+  assert.ok(Math.abs(mountAt(turns,0,0,.5).angles[0]-Math.PI)<1e-10)
+  assert.equal(mountAt(turns,0,1,1).angles[0],null)
+  for(const i of [3,1,2,0]){
+    const pose=frames[i],path=sampleCord(offstring,pose,pose,0,0)
+    const visible=surfacePath(path,0,pose,offstring,mountAt(turns,0,i,0))
+    assert.deepEqual(visible[0],path[0])
+    assert.deepEqual(visible.at(-1),path.at(-1))
+    if(i===2)assert.deepEqual(visible,path)
+    else{
+      const arc=visible.filter(bearing)
+      assert.ok(arc.length>2)
+      assert.ok(Math.abs(signedTurn(arc)-radians([170,190,0,-170][i]))<1e-8)
+    }
+  }
+})
+
+test('4A an occluded tip and a crossing without Y0 cannot create a bearing wrap',()=>{
+  for(const guides of [[[.025,0,.025]],[center,[.02,0,-.1]]]){
+    const pose={R:{10:[.02,0,.1]},balls:[center],axes:[axis],strings:[['R10',...guides]]}
+    const mounts=mountAt(mountAngles([pose]),0,0,0)
+    const path=sampleCord(offstring,pose,pose,0,0)
+    const visible=surfacePath(path,0,pose,offstring,mounts)
+    assert.equal(mounts.angles[0],null)
+    assert.ok(visible.length>=2)
+    assert.ok(!visible.some(bearing))
+    if(guides.length>1){
+      assert.ok(visible.slice(1,-1).every(p=>radius(p)>offstring.diameter/2000+cordRadius))
+      assert.deepEqual(visible.at(-1),guides.at(-1))
+    }
+  }
+})
+
+test('4A preserves a rolling fingertip support and interpolates its release to a free point',()=>{
+  const L=Array(21).fill([1,1,1])
+  L.splice(5,4,...[-.06,-.04,-.02,.02].map(y=>[-.2,y,0]))
+  const frame=(t,end)=>({t,L,R:{10:ray(30,0)},balls:[center],axes:[axis],
+    unresolved:[.08],strings:[['R10','Y0',end]]})
+  const held=sign=>({joint:'L7',along:.5,side:'auto',point:[-.2,0,sign*.011]})
+  const a=frame(0,held(1)),b=frame(1,held(-1)),c=frame(2,[-.18,0,-.03])
+  const mid=sampleCord(offstring,a,b,0,.5)
+  assert.ok(Math.abs(Math.hypot(mid.at(-1)[0]+.2,mid.at(-1)[2])-.011)<1e-10)
+  const tip=sampleCord(offstring,b,c,0,.5).at(-1)
+  assert.ok(Math.abs(tip[0]+.19)<1e-10 && Math.abs(tip[2]+.0205)<1e-10)
+  assert.deepEqual(sampleCord(offstring,c,b,0,.5).at(-1),tip)
 })
 
 test('5A keeps the wrap side at 180 degrees without winding up every free orbit',()=>{
@@ -271,7 +326,7 @@ test('3A opposite mounts cross the angle cut independently and end at their own 
     assert.ok(sign*tail[axial]>cordRadius)
     assert.ok(arc.every(p=>sign*p[j===0 ? 0 : 2]>cordRadius))
   }
-  assert.deepEqual(mountAt(turns,0,2,0),{angles:[null,null],shared:[1,0]})
+  assert.deepEqual(mountAt(turns,0,2,0),{angles:[null,null],shared:[1,0],freeEnd:false})
   assert.deepEqual(mountAt(turns,0,1,.5).shared,[1,.5])
   assert.ok(Math.abs(mountAt(turns,1,2,0).angles[0]+radians(190))<1e-8)
   assert.deepEqual(frames,original)

@@ -186,16 +186,17 @@ function upload(){
   let file
   const group=$('#group'),mode=$('#lengthMode'),right=$('#cordLength'),left=$('#leftLength')
   function showLengthOptions(){
-    const {lengthSolver:supported,count}=models.divisions[group.value]
+    const {lengthSolver:supported,count,freeEnd}=models.divisions[group.value]
     const dual=count===2
     $('#modeField').hidden=$('#lengthFields').hidden=!supported
     $('#lengthLabel').textContent=dual?'右手绳长（米）':'整绳长度（米）'
     $('#leftField').hidden=!dual
-    $('#lengthHint').textContent={
-      '':'优先采用标定设置，未指定时按画面还原绳路。',
+    const hint={
+      '':'自动匹配原片和组别的本地标定，未指定模式时按画面还原绳路。',
       adaptive:'按可见绳路还原，未确认的余量不会强行弯成松圈。',
       fixed:'每帧用足放出的绳长。绳长估计偏大时，直线可能弯曲。'
     }[mode.value]
+    $('#lengthHint').textContent=(freeEnd?'绳长从系绳中指量到自由端，球离绳时绳长不变。':'')+hint
   }
   group.onchange=mode.onchange=showLengthOptions
   showLengthOptions()
@@ -296,11 +297,14 @@ async function library(){
   }
 }
 click('desk',()=>{modal.close();viewer.view();selectView('home')})
+const groupNames=feature=>Object.entries(models?.divisions??{})
+  .filter(([,spec])=>spec[feature]).map(([name])=>esc(name)).join('、')
 click('help',()=>dialog('使用指南',`
   <p><b>观察动作</b><br>拖动旋转，右键拖动平移，滚轮缩放。触屏可双指缩放和平移。点击取景框聚焦双手，点击回转箭头复位。</p>
   <p><b>镜像练习</b><br>点击「镜像」左右翻转模型、球、配重、绳和轨迹。左上角的手指提示跟随模型。原片、步骤和导出数据保持原方向。打开另一条回放时恢复原方向。</p>
   <p><b>慢放练习</b><br>点击步骤跳转，按空格播放或暂停，方向键逐帧查看。开启步骤循环可反复练习一个动作。</p>
-  <p><b>绳长设置</b><br>上传 1A、3A、5A 视频时可填整绳长度，包含轴上卷绕的部分。3A 按原片骨架区分右、左手。按画面模式下，左上角显示当前还原出的三维绳路长度，未确认的余量单独记录。</p>
+  <p><b>绳长设置</b><br>上传 ${groupNames('lengthSolver')} 视频时可填整绳长度，包含轴上卷绕的部分。双绳按原片骨架区分左右手。选择「按画面」时，左上角只显示已还原的三维绳路长度，未确认的余量单独记录。</p>
+  <p><b>${groupNames('freeEnd')} 离绳</b><br>上传时会按原片和组别匹配本地标定。整绳长度从系绳中指量到自由端。回放标记了球轴接触时，左上角显示「搭绳」，其余时刻显示「离绳」。点击取景框可同时查看双手、整绳和球。</p>
   <p><b>阅读结果</b><br>绳线以橙色显示，只有系绳的中指关节会高亮。左上角按绳序列出系绳和托绳的手指。蓝色虚线是球的历史轨迹。遮挡处的指位、深度、球轴与绕法为估计，可打开原片核对。</p>
   <p><b>接入 Agent</b><br>在「我的招式」导出动作 JSON，在上传窗口导入修订版。协议版本为 yoyo/3。</p>
   <footer><a href="/api/schema" download="yoyo.schema.json">下载 JSON Schema</a><a href="/docs" target="_blank">本地 API 文档</a></footer>`))

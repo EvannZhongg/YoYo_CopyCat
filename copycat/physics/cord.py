@@ -177,12 +177,15 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previo
     of the length residual. On a simple span this is arc interpolation.
     """
     path = frame["strings"][index]
-    if len(path) != len(route) or not all(isinstance(path[j], str) for j in (0,-1)):
-        raise ValueError("实测绳路须从固定端到球轴，不能包含自动曲线")
+    if len(path) != len(route) or not isinstance(path[0],str) or (
+            not isinstance(path[-1],str) and route[-1] != "FREE"):
+        raise ValueError("实测绳路须保留材料两端，不能包含自动曲线")
     names = list(dict.fromkeys(route))
     order = np.array([names.index(k) for k in route])
     nodes = [path[route.index(k)] for k in names]
     free = np.array([not isinstance(k, str) for k in nodes])
+    if route[-1] == "FREE":
+        free[order[-1]] = False
     points = np.array([anchor(frame,k) for k in nodes], float)
     floating = free.copy()
     for name,offset in (axial_offsets or {}).items():
@@ -357,7 +360,7 @@ def fit_slack(frame,index,budget,transfer=False,reserve=0,*,free_swing=False,
     positions = [points[0]]
     locked = {0}
     labels = [path[0]]
-    refs = [j for j,k in enumerate(path) if isinstance(k,str)]
+    refs = [j for j,k in enumerate(path) if isinstance(k,str) or j == len(path)-1]
     protected = {refs[n] for n in straight if refs[n+1] == refs[n]+1}
     offsets = [np.zeros(2)]
     for first,last in zip(pinned,pinned[1:]):
@@ -505,7 +508,8 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
 def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=None):
     from copycat.physics.length import candidate_limit, path_length, track_freehand
     groove = Groove.for_division(division)
-    freehand = DIVISIONS[division]["counterweight"]
+    spec = DIVISIONS[division]
+    freehand = spec["counterweight"]
     plans = [calibration.rope] if calibration else rope_plans
     totals = []
     for f in frames:
@@ -521,13 +525,13 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
                       else candidate_limit(frames,index))
             if freehand:
                 track_freehand(frames,budget)
-            else:
+            elif not spec["freeEnd"]:
                 track_contacts(frames,index,budget)
             if not cord_lengths:
                 # Discard the allowance for proposed mounts rejected by the
                 # sequence decoder. Length is independent for each cord.
                 budget = max(path_length(f, f["strings"][index]) for f in frames)
-            if freehand:
+            if freehand or spec["freeEnd"]:
                 tags, wound = ["normal"]*len(frames), np.zeros(len(frames))
             else:
                 tags, wound = phase_schedule(frames,index,budget,None)

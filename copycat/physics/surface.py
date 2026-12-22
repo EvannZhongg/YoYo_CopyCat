@@ -684,7 +684,7 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
             if spec:
                 points = np.array([anchor(trial,k) for k in path])
                 if body_gaps(np.array(trial["body"]),points)[0].min()<0:
-                    raise ValueError("手臂、胸肩或头颈间隙不足")
+                    raise ValueError("绳与身体间隙不足")
                 if visible and i in spec.rope.traced:
                     error += 8*spec["pixelsPerMeter"]*crossing_penalty(points)
         except ValueError as exc:

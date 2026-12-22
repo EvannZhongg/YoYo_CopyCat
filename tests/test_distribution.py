@@ -15,11 +15,11 @@ class Distribution(unittest.TestCase):
     def test_manifest_matches_protocol_and_solver_capabilities(self):
         self.assertEqual(set(DIVISIONS), set(get_args(Division)))
         self.assertEqual({k:v["calibrationMode"] for k,v in DIVISIONS.items()},
-                         {"1A":"layered","2A":None,"3A":"paired","4A":None,"5A":"layered"})
+                         {"1A":"layered","2A":None,"3A":"paired","4A":"layered","5A":"layered"})
         self.assertEqual({k for k,v in DIVISIONS.items() if v.get("pairedCords")},{"3A"})
         for key, expected in {
-            "lengthSolver": {"1A", "3A", "5A"},
-            "surfacePlayback": {"1A", "3A", "5A"},
+            "lengthSolver": {"1A", "3A", "4A", "5A"},
+            "surfacePlayback": {"1A", "3A", "4A", "5A"},
             "counterweight": {"5A"},
             "freeEnd": {"4A"},
         }.items():

@@ -8,11 +8,11 @@ import numpy as np
 
 from copycat.motion import DIVISIONS, ROOT
 from copycat.rig.hand import hand_pose
-from copycat.rig.skeleton import arm_scale, filtered, normalize, reconstruct_body, solve_arm
+from copycat.rig.skeleton import arm_scale, filtered, lift_leg, normalize, reconstruct_body, solve_arm
 from copycat.analysis.project import resolve, sources
 from copycat.analysis.calibration_spec import PairedPlan
 from copycat.physics.cord import anchor, constrain, interlock
-from copycat.physics.armcord import elbow_arc, nape_arc
+from copycat.physics.armcord import elbow_arc, nape_arc, thigh_arc
 from copycat.physics.torso import chest_frame
 from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
@@ -229,7 +229,8 @@ def reconstructed(points, scores, times, spec):
     origin = filtered(points[:,[5,6]].mean(1),2)
     def project(pixels):
         return (pixels-origin)*[1,-1]/scale
-    freehand = DIVISIONS[spec["division"]]["counterweight"]
+    division = DIVISIONS[spec["division"]]
+    freehand = division["counterweight"]
     paired = isinstance(spec, PairedPlan)
     steps = [dict(t=times[i],title=title,note=note) for i,title,note in spec["steps"]]
     depth = interpolate(spec["depth"], indices)
@@ -243,11 +244,13 @@ def reconstructed(points, scores, times, spec):
     scores = np.asarray(scores)
     reach = arm_scale(xy,scores,yaw)
     body = reconstruct_body(xy,scores,yaw=yaw,scale=reach)
+    for side, lift in spec.get("legLifts", {}).items():
+        lift_leg(body, side, lift["keys"])
     grips = interpolate(spec["grips"], indices)
     positions = [np.c_[project(np.asarray(track["ball"])[:,:2]), depth[:,3+k] if paired else bz]
                  for k,track in enumerate(spec.tracks)]
     catches = {}
-    if not freehand:
+    if not freehand and not division["freeEnd"]:
         for pos,rope in zip(positions, spec.ropes, strict=True):
             side = rope.routes[0][0][0]
             catches[side] = pos[:,:2], rope.budgets
@@ -309,8 +312,12 @@ def reconstructed(points, scores, times, spec):
         for k in spec.rope.routes[i]:
             if k in wraps:
                 wrap = wraps[k]
-                arc = (nape_arc(body[i],wrap["entry"],lifts[k][i]) if k in lifts else
-                       elbow_arc(body[i],wrap["side"],wrap["entry"]))
+                if k in lifts:
+                    arc = nape_arc(body[i],wrap["entry"],lifts[k][i])
+                elif wrap["type"] == "thigh":
+                    arc = thigh_arc(body[i],wrap["side"],wrap["entry"],wrap["along"])
+                else:
+                    arc = elbow_arc(body[i],wrap["side"],wrap["entry"])
                 path.extend(ArmAnchor(p) for p in arc.round(6))
                 route.extend([k]*len(arc))
             else:
@@ -327,6 +334,13 @@ def reconstructed(points, scores, times, spec):
             f["weightConfidence"] = q
     bounds, = resolve_depth(frames, spec)
     for f,route in zip(frames,expanded_routes,strict=True):
+        if route[-1] == "FREE":
+            # A free tip has no measured depth. Continue the working plane
+            # of the last pin, even when the ball is in flight.
+            path = f["strings"][0]
+            pin = next(k for k in reversed(path) if isinstance(k,(str,tuple)) and
+                       not (isinstance(k,str) and k.startswith("~")))
+            path[-1] = (*path[-1][:2], anchor(f,pin)[2])
         release_guides(f,route)
         round_loops(f,route,spec.get("curves",[]))
         projected_depth(f)

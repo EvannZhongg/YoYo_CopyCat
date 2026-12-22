@@ -4,7 +4,7 @@
 
 ## 共用观测和复核
 
-1A、3A、5A 使用同一条 `observe --candidates` 流程。先读[候选与观测](../skills/yoyo-analysis/references/CANDIDATES.md)，独立看原片，再按球号核对 `tracks[k].samples`。重复曝光保留逐帧位置，共享首帧索引。`cups.json` 仅记录有双杯候选的独立曝光，每条以 `ball`、`frame` 定位。
+1A、3A、4A、5A 使用同一条 `observe --candidates` 流程。先读[候选与观测](../skills/yoyo-analysis/references/CANDIDATES.md)，独立看原片，再按球号核对 `tracks[k].samples`。重复曝光保留逐帧位置，共享首帧索引。`cups.json` 仅记录有双杯候选的独立曝光，每条以 `ball`、`frame` 定位。
 
 确认球心后，先按[球轴识别与校准](../skills/yoyo-analysis/references/AXLE.md)记录每颗球的初值和转向，再判搭轴。完成标定后按同一份原片执行 `validate-calibration`、`analyze` 和 `review`。逐球核对 `axles[].mismatchedFrames` 和 `axles[].cupProjection`。前者检查回放与计划的一致性，后者检查独立曝光中双杯方向与回放轴的投影夹角。投影不可比或误差超过 15° 时回看原片。
 
@@ -37,7 +37,9 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 把 `--at 0` 改为交叉、搭脱或收球的秒数。按[双绳几何检查](finger-contact.md#如何复核)核对各球与各绳，再在工作台关闭镜像，对照原片确认球位与股序。双绳工程没有逐线观测，`coverage.verificationStatus` 为 `unavailable`。只看几何时可独立运行 `diagnose`。
 
-## 1A、5A 分层标注
+## 1A、4A、5A 分层标注
+
+[4A 离绳](../skills/yoyo-analysis/references/OFFSTRING.md)沿用分层工程，分别标注球的搭脱和绳尾的松开、接回。托绳时以指面为末端，脱手时以 `guides.FREE` 给出绳尾像素位置。球在空中时仍逐帧记录球心和轴向。
 
 以下分层工程支持 `--hypothesis` 选取解释、`review` 回投原片和 `compare-reviews` 对比报告。
 
@@ -72,7 +74,7 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 | 采样和跟踪 | 统一时间轴和分析像素系。自动路径从姿态和像素推测轨迹与接触。标定路径仍从原片提取身体和手部关键点 | analysis/sampling.py、analyze.py、cups.py |
 | 编译与校验 | 先应用选定假设的区间修改，再按最终路线解析股。arm 可作形状锚点，导向点、释放点、贴指弧不增加物理股序。校验端点、接触顺序、每帧最多一次搭脱、支点身份、区间互斥及深度条件 | analysis/project.py、timeline.py、calibration_spec.py |
 | 三维重建 | 以肩中心为原点，像素按比例换算为米，Y 翻转，+Z 朝向镜头。插值深度、握点和导向点，结合手型先验与手臂可达性拟合骨架。球轴由独立观测确定 | analysis/calibration.py、rig、physics/axle.py |
-| 深度、碰撞和接触 | 按身体绕行标注生成后颈或肘外侧的绳弧，避开头颈、胸肩和手臂，检查相对深度，处理松圈、绕臂、脱线、回股和实测曲线。对配重和球检查帧间扫掠。达到几何限值仍须核对原片 | physics/collision.py、reach.py、armcord.py、torso.py |
+| 深度、碰撞和接触 | 按身体绕行标注生成后颈、肘外侧或大腿下方的绳弧，避开头颈、胸肩、手臂、腰臀和双腿，检查相对深度，处理松圈、绕臂、脱线、回股和实测曲线。对配重和球检查帧间扫掠。达到几何限值仍须核对原片 | physics/collision.py、reach.py、armcord.py、torso.py |
 | 整绳和指面 | phase_schedule 统一卷绕。先按材料预算处理直股、松弛和特殊路径，再用动力学调整自由点、拟合手指和绕行弧。相邻帧按经过身份保留绕行先验 | physics/cord.py、length.py、dynamics.py、fingers.py、surface.py |
 | 输出与验收 | 结构校验、源帧回投、播放器插值、实际绘制球槽分别检查。播放端恢复省略的时间、轴和腕点，匹配共同支点再插值自由段 | motion.py、checks、web/motion.js、cord.js、groove.js |
 
@@ -80,7 +82,7 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 ## 如何读失败
 
-遇到绕头或绕肘，先在原片找入线和出线，再在对应股上标注 [bodyWraps](../skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)。碰撞检查只能排除穿模，颈前和颈后都可能有足够净距。逐帧查看中面交点的方向，再对帧间时刻检查实际绘制路径的胸肩净距。仅有局部描线时，保留遮挡假设的证据和不确定性。
+遇到绕头、绕肘或腿下穿绳，先在原片找入线和出线，再在对应股上标注 [bodyWraps](../skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)。碰撞检查只能排除穿模，颈前和颈后都可能有足够净距。绕颈时逐帧查看中面交点的方向。穿腿时结合抬腿和落脚时序核对大腿下方的进出线。按[身体绕行诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)同时检查源帧、帧间和实际绘制路径的净距。仅有局部描线时，保留遮挡假设的证据和不确定性。
 
 | 现象 | 优先检查 |
 | --- | --- |

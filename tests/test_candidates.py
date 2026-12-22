@@ -143,7 +143,7 @@ class DraftCompilation(unittest.TestCase):
 
     def test_candidate_identity_and_clock(self):
         for changes in [dict(source="agent"), dict(sha256="b"*64), dict(fps=60),
-                        dict(division="4A"),dict(division="5A"),dict(weight=None),dict(weight=self.candidates["tracks"][0]["samples"]),
+                        dict(division="2A"),dict(division="5A"),dict(weight=None),dict(weight=self.candidates["tracks"][0]["samples"]),
                         dict(gripJoints=["L7","R10"]), dict(gripConfidence=[[1,1]]),
                         dict(exposureFrames=[0,1,0]),dict(grips=[[1,1,2,3,4]]*3),
                         dict(reviewQueue=[dict(frame=2,reasons=["Y0Low"])]),

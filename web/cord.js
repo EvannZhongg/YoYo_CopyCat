@@ -430,6 +430,10 @@ export function sampleCord(profile,from,to,index,x,foldKeys) {
   // recorded reserve. Only a real contact can consume the spare length.
   const deployed=before+(after-before)*x
   const curve=adaptive||!constrained ? path : conserveNetwork(path,pins,deployed)
+  // During pickup or release a coordinate tip is free to sweep around
+  // fingers. Keep both measured endpoints exact at their source times.
+  // A sustained support or a permanent bearing stays pinned throughout.
+  if(Array.isArray(keys.at(-1))||Array.isArray(nextKeys.at(-1)))pins.pop()
   const limit=adaptive ? deployed+(1-x)*from.unresolved[index]+x*to.unresolved[index]
     : constrained ? deployed : Infinity
   const throat=profile.diameter*manifest.geometry.throatRatio/2000+manifest.geometry.grooveMarginMm/1000

@@ -22,10 +22,11 @@ export function bearingAngles(frames,index=0,ball=index){
   const axle='Y'+ball
   let prior=null
   return frames.map(f=>{
-    // Only an interior visit turns a strand. The permanent attachment
-    // belongs to the cord's own axle, not to a cross-mounted second ball.
+    // Count only interior visits. A free tip, like a strand crossing to
+    // another ball, has no permanent attachment at this bearing.
     const route=f.strings[index], j=route.indexOf(axle)
-    if(j<1 || j===route.length-1 || route.indexOf(axle,j+1)!==(ball===index ? route.length-1 : -1)){
+    const terminal=route.at(-1)===axle ? route.length-1 : -1
+    if(j<1 || j===terminal || route.indexOf(axle,j+1)!==terminal){
       prior=null
       return null
     }
@@ -34,10 +35,9 @@ export function bearingAngles(frames,index=0,ball=index){
     const b=sub(position(f,route[j+1]),f.balls[ball])
     const angle=Math.atan2(dot(n,cross(a,b)),dot(a,b)-dot(a,n)*dot(b,n))
     prior=unwrap(angle,prior)
-    // A flying counterweight can orbit the axle without storing line on
-    // the bearing. Keep the signed side across the ±π cut, but do not
-    // accumulate complete revolutions for a single freehand mount.
-    if(route[0]==='CW' && Math.abs(prior)>=tau)prior=angle
+    // A flying counterweight or free tip can orbit without storing line.
+    // Keep the side across ±π without accumulating complete revolutions.
+    if((route[0]==='CW'||route.at(-1)!=='Y'+index) && Math.abs(prior)>=tau)prior=angle
     return prior
   })
 }
@@ -49,39 +49,42 @@ export function bearingAt(angles,i,u){
 }
 
 export function mountAngles(frames){
-  return frames[0].strings.map((_,index)=>
-    frames[0].balls.map((_,ball)=>bearingAngles(frames,index,ball)))
+  return frames[0].strings.map((route,index)=>({
+    freeEnd:route.at(-1)!=='Y'+index,
+    tracks:frames[0].balls.map((_,ball)=>bearingAngles(frames,index,ball))
+  }))
 }
 
 export function mountAt(turns,index,i,u){
-  const angles=turns[index].map(track=>bearingAt(track,i,u))
+  const {freeEnd,tracks}=turns[index]
+  const angles=tracks.map(track=>bearingAt(track,i,u))
   // Ease the two seats apart while a cross mount is being picked up.
   // Keep playback independent of render order and direction.
   const shared=angles.map((_,ball)=>{
-    const track=turns[1-ball]?.[ball]
+    const track=turns[1-ball]?.tracks[ball]
     if(!track)return 0
     const from=Number(track[i]!=null)
     const to=i+1<track.length ? Number(track[i+1]!=null) : from
     return from+(to-from)*u
   })
-  return {angles,shared}
+  return {angles,shared,freeEnd}
 }
 
 // Clear intermediate axles first. Only the owning bearing takes the
 // terminal tangent, and both passes share the original material budget.
-export function surfacePath(path,index,pose,spec,{angles=[],shared=[]}={}){
+export function surfacePath(path,index,pose,spec,{angles=[],shared=[],freeEnd=false}={}){
   const {balls,axes}=pose
   const seat=ball=>(index===0 ? 1 : -1)*(shared[ball]||0)
   let curve=path
   for(let i=0;i<balls.length;i++){
-    if(i!==index)curve=surfaceCord(curve,balls[i],axes[i],spec,angles[i],pose,null,seat(i))
+    if(i!==index)curve=surfaceCord(curve,balls[i],axes[i],spec,angles[i],pose,{source:null,share:seat(i)})
   }
-  return surfaceCord(curve,balls[index],axes[index],spec,angles[index],pose,path,seat(index))
+  return surfaceCord(curve,balls[index],axes[index],spec,angles[index],pose,{source:path,share:seat(index),freeEnd})
 }
 
 // Conservative meridian for the selected profile. The straight cone lies
 // inside the open gap, with margins for cord thickness and chord error.
-export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=path,share=0) {
+export function surfaceCord(path,center,axis,spec,turn=null,pose=null,{source=path,share=0,freeEnd=false}={}) {
   const radius=spec.diameter/2000, half=spec.width/2000, gap=spec.gap/2000
   const hub=axleRadius+cordRadius+.00022
   const rim=radius+cordRadius+margin, cap=half+.0011+cordRadius+margin
@@ -95,7 +98,8 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=pat
   // Separate their tube centres along the bearing, easing in as the two
   // guides close. Keep the protocol positions and the holder unchanged.
   let tailZ=0
-  if(source && turn!=null){
+  const tied=source && !freeEnd
+  if(tied && turn!=null){
     const j=path.findIndex((p,i)=>i>1 && i<path.length-2 && Math.hypot(...sub(p,center))<1e-8)
     if(j>1){
       const distance=Math.hypot(...sub(path[j-1],path.at(-2)))
@@ -186,7 +190,7 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=pat
     if(first.z*sign>=cap)return
     let previous=a,b=first
     while(!b.clear){
-      if(b.r<1e-8||i+1===path.length)return
+      if((b.r<1e-8 && (!freeEnd || turn!=null)) || i+1===path.length)return
       previous=b
       b=polar(path[++i])
     }
@@ -292,7 +296,7 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=pat
     for(let j=0;j<=steps;j++){
       const point=polar(j===steps ? b : mix(a,b,lo+(hi-lo)*j/steps))
       if(!point.clear){
-        if(point.r<1e-8 && Math.abs(point.z)<=slot)atAxle=true
+        if(point.r<1e-8 && Math.abs(point.z)<=slot && (!freeEnd || turn!=null))atAxle=true
         if(!inside && out.at(-1)!==last.p){
           last.guide=out.at(-1)
           out.push(last.p)
@@ -320,7 +324,7 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,source=pat
   // An overlapping pair of balls cannot be cleared by stealing the
   // terminal point from its owner. Preserve it for the next pass.
   if(!source&&inside)return path
-  if(source && inside && last.clear){
+  if(tied && inside && last.clear){
     const dir=last.dir||perpendicular()
     wrap(last,{r:hub,z:tailSeat,dir})
     // The terminal segment ends tangent to the bearing. Its centreline

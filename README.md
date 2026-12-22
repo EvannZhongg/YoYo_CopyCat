@@ -26,11 +26,13 @@ node yoyo.mjs start
 
 在 3A 回放中，橙绳从右中指 R10 连到蓝球 Y0，青绳从左中指 L10 连到紫球 Y1。左上角按绳色列出收放状态和长度。双手交叉、搭上对侧球轴或打开镜像时，球和绳的对应关系保持不变。
 
-单机位下，遮挡处的指位、绳股前后关系和绕轴顺序依赖估计。1A、5A 绕后颈或过肘时，可按[身体绕行标注](skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)指定绳股经过的部位和入线方向。检查时应同时看后颈的前后位置和胸肩净距。更新求解器后，需要重新分析原视频才能更新已有动作。
+在 [4A 离绳回放](skills/yoyo-analysis/references/OFFSTRING.md)中，左上角按球轴接触标记显示「搭绳」或「离绳」。用近景同时查看双手、整绳和球，核对绳股入槽和托绳手松开、接回绳尾的时刻。自动分析只估计搭脱，甩尾、卷绕和遮挡处的绕行需要对照原片标定。
+
+单机位下，遮挡处的指位、绳股前后关系和绕轴顺序依赖估计。1A、4A、5A 绕后颈、过肘或从抬起的大腿下穿绳时，可按[身体绕行标注](skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)指定绳股经过的部位和入线方向。从不同视角核对绳股走向，再按[身体绕行诊断](skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)分别检查绳与头颈、胸肩、手臂及下半身的净距。抬腿和转身时，还可分左右检查手、前臂是否穿过腰臀或腿脚。更新求解器后，需要重新分析原视频才能更新已有动作。
 
 ## 绳长怎么选
 
-上传 1A、3A、5A 时可以填整根绳长，单位米，包含轴上卷绕部分。留空时优先采用标定值，无标定时用解码后各帧绕过支点的最短路径的最大值估算。全程没拉紧会低估，误追球位可能高估。3A 可以单独设置右、左两根绳。
+上传 1A、3A、4A、5A 时可以填整根绳长，单位米，包含轴上卷绕部分。留空时优先采用标定值，无标定时用解码后各帧绕过支点的最短路径的最大值估算。全程没拉紧会低估，误追球位可能高估。3A 可以单独设置右、左两根绳。
 
 | 模式 | 适用场景 |
 | --- | --- |
@@ -50,7 +52,7 @@ node yoyo.mjs start
 
 上传和命令行分析会按原片摘要和组别自动匹配 `calibrations/<原片 SHA-256>/`，试算时可用 `--calibration` 指定独立目录。先从原片核对每颗球的[双杯与球轴](skills/yoyo-analysis/references/AXLE.md)。未标定的自动分析使用固定轴。
 
-1A、3A、5A 共用[候选提取](skills/yoyo-analysis/references/CANDIDATES.md)。先运行 `node yoyo.mjs scratch`，替换下方目录、原片和组别。
+1A、3A、4A、5A 共用[候选提取](skills/yoyo-analysis/references/CANDIDATES.md)。先运行 `node yoyo.mjs scratch`，替换下方目录、原片和组别。
 
 ```text
 node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 3A
@@ -61,7 +63,7 @@ node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json -
 
 **3A** 使用[双绳标定](docs/annotation-flow.md#3a-双绳标定)。目录中的 `paired.json` 共用一副骨架和时间轴，逐球记录轨迹与球轴，逐绳记录搭脱、收放和长度。食指与本球之间出现去回双股时，在对应轨迹上用 `fingerReturns` 指定分股区间和出槽方向。用 `depthOrder` 记录球心前后，用 `interlocks` 绑定两绳的共同折返点。搭上对侧球轴时，用 `crossMounts` 标明持续区间并在各绳路中写出球轴。普通投影交叉保持独立。用 `validate-calibration` 查看跨轴分段 `crossMountRuns` 和穿套间隔 `interlockGaps`。按[双球分析步骤](skills/yoyo-analysis/references/DUAL.md)重算并用 `review` 检查每球轴向、两绳支点和几何。双绳缺少逐线标注，线位验收状态为 `unavailable`。无原片时用 `diagnose`。
 
-**1A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。可在 `takeCandidates` 中选择已核对的球、握点和配重。`review` 还按逐线标注验收线位。
+**1A、4A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。可在 `takeCandidates` 中选择已核对的球和握点，5A 还可选配重。`review` 还按逐线标注验收线位。
 
 下面用同一批观测试算一个名为 pickup 的假设。先用 `node yoyo.mjs scratch` 创建输出目录，替换示例路径、原片和假设名。只有一个假设时可以省略 `--hypothesis`，多个假设可用 selected 指定默认项。
 

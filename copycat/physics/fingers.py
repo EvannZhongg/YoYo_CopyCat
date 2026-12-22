@@ -716,10 +716,19 @@ def refine_supports(frames,neighbors,guard):
         targets.reverse()
 
 
+def clearance_mm(m):
+    """Omitted body geometry or an undrawn surface has no measurable gap."""
+    return round(float(m)*1000,3) if np.isfinite(m) else None
+
+
 def audit(frames,division,steps=8):
     """Sample each independent cord. Only its own tie may exit inside a digit."""
-    from copycat.physics.armcord import LIMBS, TORSO, body_gaps
-    arm_min = torso_min = neck_min = head_min = np.inf
+    from copycat.physics.armcord import (LIMBS, LOWER_BODY, TORSO, body_gaps,
+                                         forearm_lower_gaps, hand_lower_gaps)
+    arm_min = torso_min = lower_min = neck_min = head_min = np.inf
+    lower_hits = set()
+    hand_min,forearm_min = (dict.fromkeys("LR",np.inf) for _ in range(2))
+    pose_review = []
     count,exceptions,drift = 0,[],0.
     other,transitions,collisions = [],[],[]
     cords = range(len(frames[0]["strings"]))
@@ -732,8 +741,24 @@ def audit(frames,division,steps=8):
         for u,pose,xyz,_,error in rows:
             count += 1
             body_gap = body_gaps(pose["body"],xyz)[0]
+            # The pose is common to both cords. A negative shell gap calls for
+            # visual review even if every strand stays clear of the body.
+            if cord==0:
+                closest_part = np.inf
+                for side in "LR":
+                    hand = hand_lower_gaps(pose["body"],pose[side],side=side).min()
+                    forearm = forearm_lower_gaps(pose["body"],side).min()
+                    hand_min[side] = min(hand_min[side],hand)
+                    forearm_min[side] = min(forearm_min[side],forearm)
+                    closest_part = min(closest_part,hand,forearm)
+                if closest_part<0:
+                    pose_review.append(round(a["t"]+u*(b["t"]-a["t"]),6))
             arm_min = min(arm_min,body_gap[:len(LIMBS)].min())
             torso_min = min(torso_min,body_gap[TORSO].min())
+            lower = body_gap[LOWER_BODY].min()
+            lower_min = min(lower_min,lower)
+            if lower<0:
+                lower_hits.add(round(a["t"]+u*(b["t"]-a["t"]),6))
             neck_min = min(neck_min,body_gap[-2].min())
             head_min = min(head_min,body_gap[-1].min())
             drift = max(drift,error)
@@ -751,6 +776,11 @@ def audit(frames,division,steps=8):
     return dict(samples=count,maxLengthErrorMm=float(drift*1000),fingerReview=exceptions,
                 otherStrandReview=other,transitionReview=transitions,penetrations=collisions,
                 minArmClearanceMm=round(float(arm_min)*1000,3),
+                minCordLowerBodyClearanceMm=clearance_mm(lower_min),
+                lowerBodyFailedSeconds=sorted(lower_hits),
+                minHandLowerBodyClearanceMm={s:clearance_mm(v) for s,v in hand_min.items()},
+                minForearmLowerBodyClearanceMm={s:clearance_mm(v) for s,v in forearm_min.items()},
+                handLowerBodyReviewSeconds=pose_review,
                 minCordTorsoClearanceMm=round(float(torso_min)*1000,3),
                 minCordNeckClearanceMm=round(float(neck_min)*1000,3),
                 minCordHeadClearanceMm=round(float(head_min)*1000,3))

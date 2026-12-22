@@ -8,7 +8,7 @@
 | `hypotheses.json` | 用 observationsSha256 绑定复核后的观测表，division 为 5A。用 cases 表达不同脱手和接回时刻，selected 可指定默认项。takeCandidates 可选 weight。补遮挡点用 `[帧,x,y,0]`。每个 depth 键均含 weightZ。grips 始终跟踪两侧食指 7，按 R、L 顺序记录，即使手已脱绳 |
 | `constraints.json` | 用 pixelsPerMeter 和 cordLength 表达尺度与单绳总长。limitPx、limits、lines 的用法与 1A 相同。straightSpans 用 between 指定两个经过 id，股序由编译器解析 |
 
-省略[分层字段表](CALIBRATION.md)里标为仅 1A 的字段。配重与球有遮挡依据时，在对应 case 的 [depthOrder](DEPTH.md) 中用 CW 作参照。放开配重不代表轴上放绳，只有确实发生收放才改 phases。
+省略[分层字段表](CALIBRATION.md)里限 1A 或 1A、4A 的字段。配重与球有遮挡依据时，在对应 case 的 [depthOrder](DEPTH.md) 中用 CW 作参照。放开配重不代表轴上放绳，只有确实发生收放才改 phases。
 
 ## 配重脱手和接回
 

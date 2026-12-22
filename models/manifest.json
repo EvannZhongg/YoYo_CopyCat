@@ -12,9 +12,26 @@
   "geometry": {"axleRadiusMm":4, "fingerGuardMm":7.45, "fingerRadiiMm":[11,9.5,9.5,9.5,8],
     "grooveMarginMm":0.4, "throatRatio":0.37, "wallMidWidthRatio":0.32, "maxFlareSlope":0.55},
   "rig": {"shoulders":0.395,"upperArm":0.31,"forearm":0.265,"palm":0.089,
+    "shoeRadii":[0.056,0.053,0.125],"shoeOffsetZ":0.054,"shoeYaw":0.12,
+    "legTaperStart":0.3,"thighRadii":[0.082,0.057],"shinRadii":[0.06,0.039],
+    "pelvisRadii":[0.164,0.119,0.107],"waistRadii":[0.138,0.084,0.089],"waistOffsetY":-0.408,
     "headRadius":0.121,"neckRadius":0.069,
     "shoulderRadius":0.079,"clavicleRadius":0.043,"collar":[0.052,0.019,0],
     "chestPlaneCount":24,"chestScaleZ":0.595,"chestProfile":[[0,-0.405],[0.118,-0.405],[0.136,-0.393],[0.143,-0.35],[0.146,-0.29],[0.158,-0.22],[0.181,-0.154],[0.193,-0.085],[0.19,-0.022],[0.177,0.013],[0.139,0.035],[0.082,0.058],[0.065,0.059],[0,0.053]],
+    "forearmRadii":[0.052,0.031],
+    "limbShell":{
+      "jointScale":0.81,
+      "outer":[[0,0,-0.475],[0.78,0,-0.46],[0.94,0,-0.424],[1,0,-0.33],[0.99,0,-0.23],[0.94,0,-0.09],[0.5,0.5,0.08],[0,1.04,0.28],[0,1,0.381],[0,0.95,0.42],[0,0.74,0.437],[0,0,0.439]],
+      "inner":[[0,0,-0.5],[0.79,0,-0.5],[0.8,0,-0.443],[0,0.81,0.415],[0,0.81,0.5],[0,0,0.5]],
+      "rim":[[0,0.995,0.37],[0,1.012,0.38],[0,1.003,0.392],[0,0.98,0.396]]
+    },
+    "handShell":{
+      "palmProfile":[[0,-0.014],[0.021,-0.011],[0.031,0.001],[0.037,0.024],[0.043,0.052],[0.044,0.068],[0.041,0.077],[0.033,0.084],[0.013,0.09],[0,0.092]],
+      "palmSpread":0.064,"widthScale":[0.94,1.15],"depthScale":0.46,
+      "tipScale":0.9,"wristRadii":[0.03,0.029,0.029],
+      "thumbAlong":0.32,"thumbRadius":0.018,"thumbScale":0.65,
+      "bandStart":0.84,"bandExtent":0.36,"bandTrim":0.4,"bandRadii":[0.032,0.033]
+    },
     "fingers":[[0.039,0.031,0.026],[0.041,0.026,0.019],[0.045,0.029,0.021],[0.042,0.027,0.019],[0.033,0.021,0.017]]},
   "profiles": {
     "butterfly":{"diameter":56,"width":44.4,"gap":4.7,"wallMidRatio":0.66,"source":"https://yoyofactory.com/products/shutter-yoyo"},
@@ -23,9 +40,9 @@
   },
   "divisions":{
     "1A":{"label":"单手线上","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true},
-    "2A":{"label":"双手回旋","profile":"loop","count":2,"lengthSolver":false,"counterweight":false,"freeEnd":false,"calibrationMode":null,"defaultAxis":[1,0,0],"surfacePlayback":false},
+    "2A":{"label":"双手回旋","profile":"loop","count":2,"lengthSolver":false,"maxReachM":1.06,"counterweight":false,"freeEnd":false,"calibrationMode":null,"defaultAxis":[1,0,0],"surfacePlayback":false},
     "3A":{"label":"双手线上","profile":"butterfly","count":2,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"paired","pairedCords":true,"defaultAxis":[0,0,1],"surfacePlayback":true},
-    "4A":{"label":"离绳","profile":"wide","count":1,"lengthSolver":false,"counterweight":false,"freeEnd":true,"calibrationMode":null,"defaultAxis":[0,0,1],"surfacePlayback":false},
+    "4A":{"label":"离绳","profile":"wide","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":true,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true},
     "5A":{"label":"离手","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":true,"freeEnd":false,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true}
   }
 }

@@ -1,13 +1,61 @@
 // Metres. Inflate the displayed phalanges by the cord radius.
 import manifest from '../models/manifest.json' with {type:'json'}
 const radii=manifest.geometry.fingerRadiiMm.map(mm=>(mm+manifest.cordDiameterMm/2)/1000)
-const guardPad=manifest.cordDiameterMm/2000+.0015
+const cordRadius=manifest.cordDiameterMm/2000
+const guardPad=cordRadius+.0015
 const headCenter=body=>lerp(body[3],body[4],.5)
 const shoulderCenter=body=>lerp(body[5],body[6],.5)
-function headAndNeck(from,to=from,x=0){
-  const head=lerp(headCenter(from),headCenter(to),x)
-  const base=lerp(shoulderCenter(from),shoulderCenter(to),x)
+function headAndNeck(body){
+  const head=headCenter(body),base=shoulderCenter(body)
   return [[head,head,manifest.rig.headRadius+guardPad],[base,head,manifest.rig.neckRadius+guardPad]]
+}
+function chestAxes(body){
+  const axis=sub(shoulderCenter(body),lerp(body[11],body[12],.5))
+  const facing=cross(sub(body[5],body[6]),axis)
+  if(Math.hypot(...facing)<1e-8)return
+  const up=unit(axis),front=unit(facing)
+  return [cross(up,front),up,front]
+}
+
+// Match the piecewise leg profile and local ellipsoid frames used by
+// physics/armcord.py. The pelvis can turn independently of the chest.
+function lowerObstacles(body){
+  const pad=guardPad
+  const guards=[]
+  for(let j=11;j<=14;j++){
+    const a=body[j],b=body[j+2]
+    if(!a||!b||distance(a,b)<1e-8)continue
+    const [r,s]=j<13?rig.thighRadii:rig.shinRadii
+    const bend=lerp(a,b,rig.legTaperStart)
+    guards.push({a,b:bend,radius:r+pad,centers:[],lower:true},
+      {a:bend,b,radius:r+pad,taper:r-s,centers:[],lower:true})
+  }
+  if(!body[11]||!body[12])return guards
+  function oval(p,axes,radii){
+    const extent=Math.max(...radii)
+    const scaled=axes.map((axis,i)=>axis.map(v=>v/radii[i]))
+    guards.push({a:p,b:p,radius:extent+pad,centers:[],lower:true,
+      extent,scaled,short:radii.indexOf(Math.min(...radii))})
+  }
+  if(distance(body[11],body[12])>1e-8){
+    const [x,y,z]=unit(sub(body[11],body[12]))
+    const k=1+x<1e-14?0:1/(1+x)
+    const pelvis=k ? [[x,y,z],[-y,1-y*y*k,-y*z*k],[-z,-y*z*k,1-z*z*k]] : [[-1,0,0],[0,1,0],[0,0,-1]]
+    oval(lerp(body[11],body[12],.5),pelvis,rig.pelvisRadii)
+    // The renderer yaws each shoe about the pelvis's local Y axis, then
+    // offsets the centre of its ellipsoid forward from the ankle.
+    for(let i=0;i<2;i++){
+      const ankle=body[15+i],knee=body[13+i]
+      if(!ankle||!knee||distance(knee,ankle)<1e-8)continue
+      const c=Math.cos(rig.shoeYaw),s=(i?-1:1)*Math.sin(rig.shoeYaw)
+      const right=pelvis[0].map((v,j)=>c*v-s*pelvis[2][j])
+      const front=pelvis[2].map((v,j)=>c*v+s*pelvis[0][j])
+      oval(ankle.map((v,j)=>v+rig.shoeOffsetZ*front[j]),[right,pelvis[1],front],rig.shoeRadii)
+    }
+  }
+  const axes=chestAxes(body)
+  if(axes)oval(shoulderCenter(body).map((v,i)=>v+rig.waistOffsetY*axes[1][i]),axes,rig.waistRadii)
+  return guards
 }
 const lerp=(a,b,t)=>a.map((v,i)=>v+t*(b[i]-v))
 const clamp=x=>Math.max(0,Math.min(1,x))
@@ -27,7 +75,9 @@ for(const x of [1,-1])for(const y of [1,-1])for(const z of [1,-1]){
 
 // Closest points on two finite segments, including nearly parallel edges.
 // u lies on the bone, t on the string. AABB reject before the narrow phase.
-export function approach(a,b,c,d,pad){
+// With a taper, gap includes the radius lost along the bone. Subtract
+// the proximal radius to obtain clearance, as for a uniform capsule.
+export function approach(a,b,c,d,pad,taper=0){
   for(let k=0;k<3;k++){
     if(Math.min(a[k],b[k])-Math.max(c[k],d[k])>pad ||
        Math.min(c[k],d[k])-Math.max(a[k],b[k])>pad)return
@@ -37,18 +87,34 @@ export function approach(a,b,c,d,pad){
   const m=a[0]-c[0],n=a[1]-c[1],o=a[2]-c[2]
   const aa=x*x+y*y+z*z,bb=x*i+y*j+z*k,cc=i*i+j*j+k*k
   const dd=x*m+y*n+z*o,ee=i*m+j*n+k*o,det=aa*cc-bb*bb
-  const s=det>1e-14*aa*cc?clamp((bb*ee-cc*dd)/det):0
-  const t=clamp((bb*s+ee)/Math.max(cc,1e-15))
-  const u=clamp((bb*t-dd)/Math.max(aa,1e-15))
+  let t,u
+  if(taper){
+    // Minimize distance + taper*u against the infinite strand first.
+    // If its projection lies beyond an end, solve against that end.
+    const minimum=(speed2,along,offset2)=>{
+      if(speed2<=taper*taper)return 0
+      const h2=Math.max(0,offset2-along*along/speed2)
+      return clamp(-along/speed2-taper*Math.sqrt(h2/(speed2*(speed2-taper*taper))))
+    }
+    const offset=m*m+n*n+o*o,inv=cc>1e-15?1/cc:0
+    u=minimum(aa-bb*bb*inv,dd-bb*ee*inv,offset-ee*ee*inv)
+    const projection=(bb*u+ee)*inv
+    t=clamp(projection)
+    if(t!==projection)u=minimum(aa,dd-bb*t,offset+t*(cc-2*ee))
+  }else{
+    const s=det>1e-14*aa*cc?clamp((bb*ee-cc*dd)/det):0
+    t=clamp((bb*s+ee)/Math.max(cc,1e-15))
+    u=clamp((bb*t-dd)/Math.max(aa,1e-15))
+  }
   const normal=[t*i-u*x-m,t*j-u*y-n,t*k-u*z-o]
-  const gap=Math.hypot(...normal)
+  const size=Math.hypot(...normal),gap=size+taper*u
   if(gap>=pad)return
-  if(gap<1e-10){
+  if(size<1e-10){
     const perpendicular=[y*k-z*j,z*i-x*k,x*j-y*i]
     const size=Math.hypot(...perpendicular)
     return {t,u,gap,normal:size>1e-10?perpendicular.map(v=>v/size):[0,0,1]}
   }
-  return {t,u,gap,normal:normal.map(v=>v/gap)}
+  return {t,u,gap,normal:normal.map(v=>v/size)}
 }
 
 // Retain the arc's central contact on the moving bone. Cartesian interpolation
@@ -124,17 +190,34 @@ export function bones(from,to,index,x){
   return result
 }
 
+function guardHit(guard,p,q,pad){
+  const {a,b,radius,taper,scaled}=guard
+  const hit=approach(a,b,p,q,radius+pad,taper)
+  if(!hit||!scaled)return hit
+  // An enclosing sphere is only a broad-phase test. Evaluate the actual
+  // tangent-plane clearance at the closest point in unit-sphere space.
+  const origin=sub(p,a),edge=sub(q,p)
+  const v=scaled.map(n=>dot(n,origin)),w=scaled.map(n=>dot(n,edge))
+  const t=clamp(-dot(v,w)/Math.max(1e-16,dot(w,w)))
+  const closest=v.map((x,i)=>x+t*w[i]),size=Math.hypot(...closest)
+  const gradient=size<1e-12 ? scaled[guard.short] : closest.map((_,i)=>
+    (closest[0]*scaled[0][i]+closest[1]*scaled[1][i]+closest[2]*scaled[2][i])/size)
+  const scale=Math.hypot(...gradient),gap=guard.extent+(size-1)/scale
+  if(gap<radius+pad)return {t,gap,normal:gradient.map(v=>v/scale)}
+}
+
 function contacts(path,digits,pad=0){
   const hits=[]
   // Only the short, contiguous departure from the tied knuckle is inside
   // a digit. Every later return and every supported span must stay outside.
   let departure=0
   while(departure<path.length-1&&distance(path[0],path[departure])<radii[2])departure++
-  for(let j=0;j+1<path.length;j++)for(const {a,b,radius,tie,centers} of digits){
+  for(let j=0;j+1<path.length;j++)for(const guard of digits){
+    const {radius,tie,centers}=guard
     if(tie && j<departure)continue
-    const hit=approach(a,b,path[j],path[j+1],radius+pad-1e-7)
+    const hit=guardHit(guard,path[j],path[j+1],pad-1e-7)
     if(!hit || centers.some(c=>distance(c,path[j])<radius||distance(c,path[j+1])<radius))continue
-    hits.push({...hit,j,depth:radius-hit.gap})
+    hits.push({...hit,j,depth:radius-hit.gap,lower:guard.lower})
   }
   return hits.sort((a,b)=>b.depth-a.depth)
 }
@@ -271,10 +354,9 @@ function torsoMargins(body,curve,obstacles){
   const center=shoulderCenter(body)
   for(const p of [body[5],body[6]])obstacles.push([p,p,rig.shoulderRadius+guardPad])
   if(!body[11]||!body[12])return
-  const axis=sub(center,lerp(body[11],body[12],.5))
-  const facing=cross(sub(body[5],body[6]),axis)
-  if(Math.hypot(...facing)<1e-8)return
-  const up=unit(axis),front=unit(facing),side=cross(up,front)
+  const axes=chestAxes(body)
+  if(!axes)return
+  const [side,up,front]=axes
   for(const sign of [1,-1]){
     const [x,y,z]=rig.collar
     const collar=center.map((c,k)=>c+sign*x*side[k]+y*up[k]+z*front[k])
@@ -324,6 +406,7 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
     }
   }
   const obstacles=[...headAndNeck(pose.body),...fingerCapsules(pose,.00045)]
+  const lower=lowerObstacles(pose.body)
   // Slack used to pay for one bearing must not be taken from the other
   // ball's projected rim or cross-mounted axle.
   for(const ball of pose.balls??[]){
@@ -348,10 +431,15 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
       const h=approach(a,b,curve[i-1],curve[i],r+margin)
       if(h)margin=Math.max(0,h.gap-r)
     }
-    if(!face[i]||face[i]!==face[i-1])bound(center,center,.04)
+    if(!face[i]||face[i]!==face[i-1])bound(center,center,boundRadius)
     for(const [a,b,r] of obstacles){
       if(!margin)break
       bound(a,b,r)
+    }
+    for(const guard of lower){
+      if(!margin)break
+      const hit=guardHit(guard,curve[i-1],curve[i],margin)
+      if(hit)margin=Math.max(0,hit.gap-guard.radius)
     }
     free[i-1]=Math.min(free[i-1],margin)
     free[i]=Math.min(free[i],margin)
@@ -415,7 +503,7 @@ function sweepCorrections(p,free,active,first){
     if(!delta.has(i))delta.set(i,[0,0,0])
     return delta.get(i)
   }
-  for(const {j,t,normal,depth} of active){
+  for(const {j,t,normal,depth,lower} of active){
     const left=free[j]?1-t:0,right=free[j+1]?t:0
     const w=left*left+right*right
     if(w<1e-6)continue
@@ -425,15 +513,19 @@ function sweepCorrections(p,free,active,first){
       // neighbourhood to one side before refining its individual edges.
       // Independent closest normals on either side would split the strand.
       const edge=distance(p[j],p[j+1])
+      // A moving thigh can cross a whole run of adjacent samples. Push
+      // that run out together, scaling the falloff by the penetration.
+      const spread=lower ? Math.max(.02,depth*1.8) : .02
       for(const step of [-1,1]){
         const start=step===1?j+1:j
         let d=edge*(step===1?1-t:t)
-        for(let i=start;free[i]&&d<.035;i+=step){
+        for(let i=start;free[i]&&d<1.75*spread;i+=step){
           const q=correction(i)
           if(!q.some(Boolean)){
-            const travel=(depth+.0002)*Math.exp(-((d/.02)**2))
+            const travel=(depth+.0002)*Math.exp(-((d/spread)**2))
             for(let k=0;k<3;k++)q[k]=normal[k]*travel
           }
+          if(!p[i+step])break
           d+=distance(p[i],p[i+step])
         }
       }
@@ -454,7 +546,7 @@ function sweepCorrections(p,free,active,first){
 // Two neighbouring fingers can hide the exit from every single bend. In
 // that case connect a point visible from the left to one from the right.
 function detour(best,path,free,digits,l,r,mid,{j,t,normal,depth}){
-  const clear=(a,b)=>!digits.some(d=>approach(d.a,d.b,a,b,d.radius-1e-7))
+  const clear=(a,b)=>!digits.some(d=>guardHit(d,a,b,-1e-7))
   if(!clear(best[l],best[l])||!clear(best[r],best[r]))return null
   if(clear(best[l],best[r]))return [lerp(best[l],best[r],(mid-l)/(r-l))]
   const nearest=lerp(best[j],best[j+1],t)
@@ -552,7 +644,7 @@ function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat){
       const s=[0]
       for(let i=1;i<p.length;i++)s.push(s[i-1]+distance(p[i],p[i-1]))
       for(let a=0,b=1;b<p.length;b++){
-        if(free[b]&&!blocked?.has(b))continue
+        if(b+1<p.length&&free[b]&&!blocked?.has(b))continue
         for(let i=a+1;i<b;i++){
           const chord=lerp(p[a],p[b],(s[i]-s[a])/Math.max(1e-12,s[b]-s[a]))
           move(i,sub(chord,p[i]),1)
@@ -602,14 +694,19 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat){
   // Interpolation cuts chords across a rotating wrap. Resolve those hits
   // with the same pins and material budget as a moving finger.
   if(from.body&&to.body){
-    const guards=headAndNeck(from.body,to.body,x)
-    digits=digits.concat(guards.map(([a,b,radius])=>({a,b,radius,centers:[]})))
+    const body=from.body.map((p,i)=>lerp(p,to.body[i],x))
+    const guards=headAndNeck(body).map(([a,b,radius])=>({a,b,radius,centers:[]}))
+    digits=digits.concat(guards,lowerObstacles(body))
   }
   const collisions=contacts(curve,digits)
   const excess=p=>exact?Math.abs(length(p)-limit):Math.max(0,length(p)-limit)
   if(!collisions.length && excess(curve)<1e-7)return curve
   const solve=(c,h,reach)=>solveDigits(c,anchors,from,to,digits,x,limit,exact,excess,h,reach,throat)
-  let best=solve(curve,collisions,.022)
+  // Preserve every contact and the length constraint while allowing a
+  // free span to move by the distance needed to clear a swinging leg.
+  const depth=collisions.find(hit=>hit.lower)?.depth??0
+  const reach=Math.max(.022,depth*1.6)
+  let best=solve(curve,collisions,reach)
   let hits=contacts(best,digits)
   if(!hits.length)return best
   const consider=(seed,reach)=>{
@@ -621,19 +718,19 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat){
   }
   // Neighbouring fingers may pinch the strand. Give a blocked span room
   // to slide around a second digit, keeping all material visits in place.
-  consider(curve,.035)
+  consider(curve,Math.max(.035,2*depth))
   if(!hits.length||!collisions.length)return best
   // Opposing normals can trap a run inside a closing gap. Restart on
   // each side of the gap while retaining the best length-feasible fit.
   const {j,t,normal}=collisions[0],center=lerp(curve[j],curve[j+1],t)
   const dot=n=>n[0]*normal[0]+n[1]*normal[1]+n[2]*normal[2]
   for(const n of [...exits].sort((a,b)=>dot(b)-dot(a))){
-    const {p,move}=lengthConstraint(curve,anchors,from,to,x,limit,exact,excess,.022,throat)
+    const {p,move}=lengthConstraint(curve,anchors,from,to,x,limit,exact,excess,reach,throat)
     for(let i=1;i<p.length-1;i++){
-      const w=Math.exp(-((distance(p[i],center)/.043)**2))
-      move(i,n,.022*w)
+      const w=Math.exp(-((distance(p[i],center)/Math.max(.043,2*depth))**2))
+      move(i,n,reach*w)
     }
-    consider(p,.022)
+    consider(p,reach)
     if(!hits.length)return best
   }
   return best
@@ -684,7 +781,7 @@ function solveDigits(curve,anchors,from,to,digits,x,limit,exact,excess,collision
         const {j,t}=hit
         let l=j,r=j+1
         while(l>j-span&&free[l])l--
-        while(r<=j+span&&free[r])r++
+        while(r+1<best.length&&r<=j+span&&free[r])r++
         if(r-l<2)continue
         const mid=Math.max(l+1,Math.min(r-1,Math.round(j+t)))
         const apex=detour(best,path,free,digits,l,r,mid,hit)

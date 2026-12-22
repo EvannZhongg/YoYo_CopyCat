@@ -1,6 +1,6 @@
 # 从原片提取候选轨迹
 
-在仓库根目录创建工作目录。将示例中的 `scratch/run-example` 换成命令打印的相对路径，`practice.mp4` 换成原片。将 `-d` 换成实际组别（1A、3A、5A）。提取候选需要本地模型。
+在仓库根目录创建工作目录。将示例中的 `scratch/run-example` 换成命令打印的相对路径，`practice.mp4` 换成原片。将 `-d` 换成实际组别（1A、3A、4A、5A）。提取候选需要本地模型。
 
 ```text
 node yoyo.mjs scratch
@@ -104,7 +104,7 @@ node yoyo.mjs inspect-calibration scratch/run-example/reviewed.json
 
 - case 的 evidence 必填。edits 依次应用，assignments 在最终路线上解析。可独立给出 depthOrder、phases、axle、steps，后三者替换对应的共同设置。只写一个 case 时默认选它。多个 case 用 selected 指定默认项，命令行 --hypothesis 优先。
 - 上述示例使用候选。takeCandidates 只写核对过的轨迹。候选的握点关节必须与该假设首条路线相符。ball、weight 修订行统一用 [帧,x,y,评分]，grips 用 [帧,Rx,Ry,Lx,Ly]。重复曝光要逐帧确认。球、配重的实测位置不能被假设覆盖。
-- 未取候选的球或配重，逐帧用观测值或假设位置补齐，遮挡估计评分为 0。握点可只给关键帧。全手工时省略 takeCandidates 和 --candidates。配重组另见 [5A](FREEHAND.md)。
+- 未取候选的球或配重，逐帧用观测值或假设位置补齐，遮挡估计评分为 0。握点可只给关键帧。全手工时省略 takeCandidates 和 --candidates。离绳组另见 [4A](OFFSTRING.md)，配重组另见 [5A](FREEHAND.md)。
 - 如果三份输入及被选用的 candidates.json 已同目录且文件名标准，可直接用该目录。否则按下列命令组装。compile-calibration 校验指定假设并保留全部分支，输出目录须尚不存在。不会修改 selected。
 
 ```text

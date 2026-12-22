@@ -91,7 +91,7 @@ RouteNode = Annotated[str, Field(pattern=r"^[^~\s]\S*$")] | Annotated[
 def visit_ref(node):
     """Named arm contacts participate in editing, not in physical span numbering."""
     if isinstance(node, str):
-        return node if node in PINS or node in ("CW", "arm") else None
+        return node if node in PINS or node in ("CW", "arm", "FREE") else None
     if isinstance(node, dict):
         return node.get("joint")
     return node.joint if isinstance(node, FingerSupport) else None
@@ -105,8 +105,8 @@ class RouteKey(Record):
 
     @model_validator(mode="after")
     def check_ends(self):
-        if not isinstance(self.nodes[0], str) or not isinstance(self.nodes[-1], str):
-            raise ValueError("支点和释放点只能出现在绳路两端之间")
+        if not isinstance(self.nodes[0], str) or isinstance(self.nodes[-1], ReleaseGuide):
+            raise ValueError("绳头必须是固定引用，释放点只能在绳路两端之间")
         if self.ids is not None and (len(set(self.ids)) != len(self.ids)
                                      or len(self.ids) != sum(visit_ref(n) is not None for n in self.nodes)):
             raise ValueError(f"第 {self.startFrame} 帧 ids 必须与各次经过一一对应且互异")
@@ -204,12 +204,27 @@ class ElbowWrap(Record):
     evidence: Evidence
 
 
+class ThighWrap(Record):
+    type: Literal["thigh"]
+    side: Side
+    entry: Side = Field(description="沿材料方向，先从身体哪侧进入大腿下方")
+    along: TrackScore = Field(description="由髋至膝的位置比例")
+    evidence: Evidence
+
+
+class LegLift(Record):
+    keys: list[tuple[Index, TrackScore, Number, Number, Number]] = Field(
+        min_length=2, description="[帧, 抬腿权重, 水平朝向角, 大腿前摆角, 小腿前摆角]，单位度")
+    evidence: Evidence
+
+
 class Kinematics(Record):
     name: MotionName
     axle: AxlePlan
     steps: Steps
     guides: dict[VisitId, GuideTrack] = {}
-    bodyWraps: dict[VisitId, Annotated[NeckWrap | ElbowWrap, Field(discriminator="type")]] = {}
+    bodyWraps: dict[VisitId, Annotated[NeckWrap | ElbowWrap | ThighWrap, Field(discriminator="type")]] = {}
+    legLifts: dict[Side, LegLift] = {}
     curves: list[str] = []
     handYaw: dict[Side, list[tuple[Index, Number]]] = {}
     elbows: dict[Side, list[tuple[Index, Number, Number, Number]]] = {}
@@ -239,7 +254,7 @@ class CommonSpec(VideoClock, Kinematics, MaterialSettings):
 
 class TiedGeometry(Record):
     guideDepthMm: list[tuple[Index, dict[str, Number]]] = []
-    behind: list[tuple[Index, Index, Side]] = []
+    behind: list[tuple[Index, Index, Literal["L", "R", "head"]]] = []
     armContact: list[tuple[Index, Annotated[Number, Field(ge=0, le=1)], Number]] | None = None
     armTransfers: list[ArmTransfer] = []
     fingerReturns: list[FingerReturn] = []
@@ -304,6 +319,10 @@ def check_guide_name(name):
         raise ValueError(f"导向点名称无效或与保留节点冲突 {name}")
 
 
+def route_pins(route):
+    return [i for i, key in enumerate(route) if key in PINS or key in ("CW", "FREE")]
+
+
 def compact_routes(keys):
     """Remove only consecutive identical routes, preserving every material visit."""
     result = []
@@ -330,7 +349,7 @@ def split_route(nodes):
 
 
 class RopePlan:
-    def __init__(self, spec, count, roots, index):
+    def __init__(self, spec, count, roots, index, *, free_end):
         from copycat.physics.cord import phase_schedule
 
         for name, rows in spec["guides"].items():
@@ -357,13 +376,16 @@ class RopePlan:
         self.support_ids = []
         previous = {}
         for (start, nodes, ids), (stop, _, _) in zip(keys, keys[1:]+[(count, None, None)]):
-            if nodes[0] != roots[index] or nodes[-1] != axle:
-                raise ValueError(f"第 {start} 帧第 {index+1} 绳的端点错误")
             route, supports = split_route(nodes)
+            end = route[-1]
+            valid_end = (end in FINGERS or end == "FREE" and end in spec["guides"]) if free_end else end == axle
+            if nodes[0] != roots[index] or not valid_end:
+                raise ValueError(f"第 {start} 帧第 {index+1} 绳的端点错误")
             for key in route[1:-1]:
-                if key not in known:
+                if key not in known or key == "FREE":
                     raise ValueError(f"第 {start} 帧引用未知节点 {key}")
-            contacts = [key for key in route[1:-1] if key in pins]
+            visits = route[1:] if free_end else route[1:-1]
+            contacts = [key for key in visits if key in pins]
             if prior is not None and not one_contact_change(prior, contacts):
                 raise ValueError(f"第 {start} 帧第 {index+1} 绳接触顺序跳变")
             prior = contacts
@@ -373,7 +395,7 @@ class RopePlan:
                 refs = [ref for node in nodes if (ref := visit_ref(node)) is not None]
                 # The permanent axle/tie and a later visit to the same object
                 # cannot exchange identities, even when their labels coincide.
-                current = {name: (contact_id(ref), i==0, i==len(ids)-1)
+                current = {name: (contact_id(ref), i==0, not free_end and i==len(ids)-1)
                            for i,(name,ref) in enumerate(zip(ids,refs,strict=True))}
                 before = [(k,v) for k,v in previous.items() if k in current]
                 after = [(k,v) for k,v in current.items() if k in previous]
@@ -433,7 +455,7 @@ class RopePlan:
                 raise ValueError("直绳区间越界或倒置")
             for i in range(a, b+1):
                 route = self.routes[i]
-                pins = [j for j,k in enumerate(route) if k in PINS | {"CW"}]
+                pins = route_pins(route)
                 if (i in self.traced or i in self.transfers or i in self.returns
                         or route != self.routes[a] or span+1 >= len(pins)
                         or pins[span+1] != pins[span]+1 or route[pins[span]] == route[pins[span+1]]
@@ -467,7 +489,7 @@ class BoundPlan(Mapping):
         for k,track in enumerate(self.tracks):
             track["phases"] = [(r["endFrame"], r["phase"], r["woundM"]) for r in track["phases"]]
             track["routes"] = [(r["startFrame"], r["nodes"], r.get("ids")) for r in track["routes"]]
-            self.ropes.append(RopePlan(track, n, roots, k))
+            self.ropes.append(RopePlan(track, n, roots, k, free_end=DIVISIONS[model.division]["freeEnd"]))
 
     def bind_depth_order(self, marks, n):
         self.depth_order = {}
@@ -519,10 +541,15 @@ class CalibrationPlan(BoundPlan):
             if not a <= b < n:
                 raise ValueError(f"armSide 区间 {a}–{b} 越界或倒置")
         self.rope, = self.ropes
+        for side, lift in s["legLifts"].items():
+            check_keys(f"legLifts.{side}", lift["keys"], n)
         if not self.rope.offsets.keys() <= self.rope.traced.keys():
             raise ValueError("球槽导向点深度需在实测绳路范围内")
         guides = set(s["guides"])
         wraps = set(s["bodyWraps"])
+        if "FREE" in wraps or "FREE" in s["curves"] or (
+                "FREE" in guides and not DIVISIONS[model.division]["freeEnd"]):
+            raise ValueError("FREE 仅用于离绳路线末端的像素导向点")
         if wraps & guides:
             raise ValueError("身体绕行与像素导向点不能同名")
         for name,wrap in s["bodyWraps"].items():

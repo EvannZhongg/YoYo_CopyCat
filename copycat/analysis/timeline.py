@@ -95,7 +95,7 @@ def _gap(ids, pair, frame):
 
 def _slide(nodes, index, value, frame):
     a, b = visit_ref(nodes[index]), visit_ref(value)
-    if index in (0, len(nodes)-1) or a not in FINGERS or b not in FINGERS or contact_id(a) != contact_id(b):
+    if index == 0 or a not in FINGERS or b not in FINGERS or contact_id(a) != contact_id(b):
         raise ValueError(f"第 {frame} 帧只能在原支撑指上滑动，换指须分帧搭脱")
     nodes[index] = value
 
@@ -178,7 +178,10 @@ def _layouts(routes, start, end):
         if not ids:
             if signature != previous:
                 scope = f"f{frame}_" if frame else ""
-            ids = ["start", *(f"{scope}v{i}" for i in range(1,len(refs)-1)), "end"]
+            # The same material end can alternate between a held tip and
+            # a free point. These are different visits in an editable plan.
+            end_id = f"{scope}tip" if visit_ref(refs[-1]) in FINGERS else "end"
+            ids = ["start", *(f"{scope}v{i}" for i in range(1,len(refs)-1)), end_id]
         previous = None if row.get("ids") else signature
         if stop["startFrame"] > start:
             yield (dict(row,startFrame=max(start,frame)),min(end,stop["startFrame"]-1),

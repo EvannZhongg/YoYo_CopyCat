@@ -41,7 +41,7 @@ class LengthOptions(unittest.TestCase):
     def test_invalid_options_do_not_create_jobs(self):
         with TemporaryDirectory() as folder, patch.object(server, "DATA", Path(folder)), \
                 patch.object(server.queue, "submit") as submit:
-            for division, lengths in [("4A", [1.]), ("1A", [1., 1.]), ("5A", [0.])]:
+            for division, lengths in [("2A", [1.]), ("4A", [1., 1.]), ("1A", [1., 1.]), ("5A", [0.])]:
                 video = UploadFile(BytesIO(b"source"), size=6, filename="clip.mp4")
                 with self.subTest(division=division), self.assertRaises(HTTPException) as error:
                     server.upload(video, division, "adaptive", lengths)

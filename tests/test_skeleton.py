@@ -6,7 +6,7 @@ from copycat.analysis.analyze import filter_points
 from copycat.physics.collision import finger_midpoints
 from copycat.motion import RIG
 from copycat.rig.skeleton import (ANKLE_Y, HIPS, SHIN, THIGH, TORSO, normalize,
-                                  palm_axis, reconstruct_body, solve_arm)
+                                  arm_scale, lift_leg, palm_axis, reconstruct_body, solve_arm)
 
 
 class Skeleton(unittest.TestCase):
@@ -40,6 +40,49 @@ class Skeleton(unittest.TestCase):
         np.testing.assert_allclose(np.diff(body[:,15:17],axis=0),0.,atol=1e-10)
         self.assertTrue((body[:,13:15,2]>body[:,15:17,2]).all())
         self.assertGreater(np.ptp(body[:,0,0]),.03)
+
+    def test_leg_lift_blends_both_links_and_preserves_unmarked_stance(self):
+        standing = reconstruct_body(self.xy,self.scores)
+        for side,hip in (("L",11),("R",12)):
+            body = standing.copy()
+            knee,ankle = hip+2,hip+4
+            lift_leg(body,side,[[2,0,0,90,-30],[4,1,0,90,-30],
+                                [6,1,90,90,0],[8,0,90,90,0]])
+            self.check_lengths(body)
+            outside = np.r_[0:3,8:len(body)]
+            np.testing.assert_array_equal(body[outside],standing[outside])
+            untouched = [j for j in range(17) if j not in (knee,ankle)]
+            np.testing.assert_array_equal(body[:,untouched],standing[:,untouched])
+            thigh = (body[:,knee]-body[:,hip])/THIGH
+            shin = (body[:,ankle]-body[:,knee])/SHIN
+            np.testing.assert_allclose(thigh[4],[0,0,1],atol=1e-10)
+            np.testing.assert_allclose(shin[4],[0,-np.sqrt(.75),-.5],atol=1e-10)
+            np.testing.assert_allclose(thigh[5],[np.sqrt(.5),0,np.sqrt(.5)],atol=1e-10)
+            np.testing.assert_allclose(thigh[6],[1,0,0],atol=1e-10)
+            np.testing.assert_allclose(shin[6],[0,-1,0],atol=1e-10)
+            for directions in (thigh,shin):
+                np.testing.assert_allclose(directions[3],normalize(directions[2]+directions[4]))
+
+    def test_leg_heading_wrap_and_opposite_directions(self):
+        body = reconstruct_body(self.xy,self.scores)
+        lift_leg(body,"L",[[0,1,170,90,0],[2,1,-170,90,0]])
+        np.testing.assert_allclose(body[1,13]-body[1,11],[0,0,-THIGH],atol=1e-10)
+        body[0,14] = body[0,12]-[0,THIGH,0]
+        body[0,16] = body[0,14]-[0,SHIN,0]
+        lift_leg(body,"R",[[0,.5,0,180,-180]])
+        np.testing.assert_allclose(body[0,14]-body[0,12],[0,0,THIGH],atol=1e-10)
+        np.testing.assert_allclose(body[0,16]-body[0,14],[0,0,-SHIN],atol=1e-10)
+        self.check_lengths(body)
+
+    def test_complete_rotations_preserve_front_view_and_reach(self):
+        yaw = np.deg2rad(np.linspace(-135,135,len(self.xy)))
+        front = np.zeros(len(self.xy))
+        reference = reconstruct_body(self.xy,self.scores,yaw=yaw)
+        scale = arm_scale(self.xy,self.scores,front)
+        for turn in (-2*np.pi,2*np.pi,4*np.pi):
+            result = reconstruct_body(self.xy,self.scores,yaw=yaw+turn)
+            np.testing.assert_allclose(result,reference,atol=1e-10)
+            self.assertAlmostEqual(arm_scale(self.xy,self.scores,front+turn),scale)
 
     def test_missing_joints_do_not_collapse_or_flip(self):
         ref = reconstruct_body(self.xy,self.scores)
@@ -101,6 +144,17 @@ class Skeleton(unittest.TestCase):
             gap = (body[:,wr,0]/.249)**2+(body[:,wr,2]/.173)**2
             self.assertGreater(gap.min(),1.)
         self.check_lengths(body)
+
+    def test_behind_back_grip_crosses_spine_without_wrist_flip(self):
+        body = reconstruct_body(self.xy,self.scores,yaw=np.zeros(len(self.xy)))
+        hand = np.zeros((len(body),2,3))
+        hand[:,1] = [.0,-.04,.12]
+        target = np.tile([.0,-.30,-.20],(len(body),1))
+        target[:,0] = np.linspace(-.04,.04,len(body))
+        solved = solve_arm(body,hand,1,target,"L")
+        np.testing.assert_allclose(solved[:,1],target,atol=1e-9)
+        self.assertLess(solved[:,0,2].max(),-.19)
+        self.assertLess(np.linalg.norm(np.diff(solved[:,0],axis=0),axis=1).max(),.03)
 
     def test_full_extension_uses_hand_reach(self):
         body = reconstruct_body(self.xy,self.scores)

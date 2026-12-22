@@ -108,6 +108,45 @@ def _legs(body, xy, scores, yaw):
         body[:,a] = hip+delta
 
 
+def lift_leg(body, side, keys):
+    """Blend a keyed leg into the standing rig in place, only between marks.
+
+    Rows are frame, blend, heading (+Z toward +X), thigh and shin degrees.
+    Both link angles start at vertical down, in the same sagittal plane.
+    """
+    if not len(keys):
+        return
+    frames,blend,heading,thigh,shin = np.asarray(keys,float).T
+    weight = np.interp(np.arange(len(body)),frames,blend,left=0.,right=0.)
+    active = np.flatnonzero(weight>0)
+    if not len(active):
+        return
+    azimuth = np.interp(active,frames,np.unwrap(np.deg2rad(heading)))
+    pitch = np.deg2rad(np.column_stack([np.interp(active,frames,angle)
+                                       for angle in (thigh,shin)]))[:,:,None]
+    forward = np.c_[np.sin(azimuth),np.zeros(len(active)),np.cos(azimuth)][:,None,:]
+    target = forward*np.sin(pitch)
+    target[:,:,1] = -np.cos(pitch[:,:,0])
+
+    # Rotate each bone from its standing direction. Blending joint positions
+    # directly would shorten both links while lifting and lowering the foot.
+    hip = 11 if side=="L" else 12
+    leg = body[active,hip:hip+5:2]
+    links = np.diff(leg,axis=1)
+    length = np.linalg.norm(links,axis=2,keepdims=True)
+    rest = normalize(links)
+    cosine = np.clip((rest*target).sum(2,keepdims=True),-1.,1.)
+    tangent = rest-cosine*target
+    opposite = (cosine[:,:,0]<0) & (np.linalg.norm(tangent,axis=2)<1e-8)
+    if opposite.any():
+        # An exact half-turn leaves the rotation plane ambiguous.
+        right = np.c_[np.cos(azimuth),np.zeros(len(active)),-np.sin(azimuth)][:,None,:]
+        tangent[opposite] = (np.cross(right,target)*np.where(pitch<0,-1.,1.))[opposite]
+    angle = np.arccos(cosine)*(1-weight[active,None,None])
+    direction = target*np.cos(angle)+normalize(tangent)*np.sin(angle)
+    body[active,hip+2:hip+5:2] = leg[:,:1]+np.cumsum(direction*length,axis=1)
+
+
 def arm_scale(xy, scores, yaw):
     """One shoulder and arm scale for the take, never a per-frame stretch.
 
@@ -115,7 +154,7 @@ def arm_scale(xy, scores, yaw):
     Require both short projected upper arms and a narrow shoulder girdle
     before reducing the nominal reach. Keep a margin for foreshortening.
     """
-    valid = (scores[:,5:9].min(1)>.45) & (abs(yaw)<np.pi/3)
+    valid = (scores[:,5:9].min(1)>.45) & (np.cos(yaw)>.5)
     if valid.sum()<12:
         return 1.
     upper = np.linalg.norm(xy[valid,5:7]-xy[valid,7:9],axis=2)
@@ -165,6 +204,9 @@ def reconstruct_body(xy, scores, *, yaw=None, scale=1.):
 
 def _torso(xy,scores,yaw,scale):
     body = np.zeros((len(xy),17,3))
+    # Calibrated turns can pass 360 degrees. Face and hip blending depend
+    # on the current viewing angle, independent of earlier revolutions.
+    yaw = np.arctan2(np.sin(yaw),np.cos(yaw))
     shoulders = xy[:,5]-xy[:,6]
     # Unwrap the shoulder order on the rear side of a turn. A near-profile
     # observation carries almost no information about shoulder elevation.
@@ -227,7 +269,11 @@ def _fit_palm(hand, index, target, shoulder, across, forward, near, far, down):
     wrist = target-grip
     x = (wrist*across).sum(1,keepdims=True)
     z = (wrist*forward).sum(1,keepdims=True)
-    normal = normalize(across*x/.264**2+forward*np.maximum(.01,z)/.19**2)
+    # A grip behind the back must use the rear tangent of the torso.
+    # Clamping its depth to the front flips the wrist as x crosses zero.
+    rear = (target*forward).sum(1,keepdims=True) < -.12
+    depth = np.where(rear,np.minimum(-.01,z),np.maximum(.01,z))
+    normal = normalize(across*x/.264**2+forward*depth/.19**2)
     support = np.hypot(.264*(normal*across).sum(1,keepdims=True),
                        .19*(normal*forward).sum(1,keepdims=True))
     bound = ((target*normal).sum(1,keepdims=True)-support)/np.maximum(radius,1e-8)
