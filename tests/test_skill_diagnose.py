@@ -105,8 +105,8 @@ class GeometryCheck(unittest.TestCase):
         self.motion.write_text(motion_json(Motion(**self.data, frames=self.frames)), encoding="utf8")
 
     def run_cli(self, *args):
-        script = ROOT / "skills/yoyo-analysis/scripts/diagnose.py"
-        return subprocess.run([sys.executable, script, self.motion, "--report", self.report, *args],
+        script = ROOT / "yoyo.py"
+        return subprocess.run([sys.executable, script, "diagnose", self.motion, "--report", self.report, *args],
                               capture_output=True, encoding="utf8", cwd=self.motion.parent)
 
     def test_source_and_interpolation(self):

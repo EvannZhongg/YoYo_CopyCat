@@ -10,16 +10,17 @@
 <header><div class="inner">
   <div class="brand"><img src="./logo.png" width="43" height="43" alt="">YoYo CopyCat</div>
   <nav><button class="active" id="desk"><i data-lucide="box"></i>练习台</button><button id="library"><i data-lucide="folder-open"></i>我的招式</button></nav>
-  <div class="actions"><button id="help" title="使用指南"><i data-lucide="circle-help"></i><span>使用指南</span></button>
-  <button id="upload" class="primary"><i data-lucide="upload"></i>上传视频</button></div>
+  <div class="actions"><button hidden id="update" title="下载并安装更新"><i data-lucide="download"></i></button><div class="languages"><button data-lang="zh">ZH</button><button data-lang="en">EN</button></div><button id="help" title="使用指南"><i data-lucide="circle-help"></i><span>使用指南</span></button>
+  <button id="upload" class="primary"><i data-lucide="upload"></i><span>上传视频</span></button></div>
 </div></header>
 <main>
 <section class="player" id="player" aria-busy="true">
+  <div id="empty" hidden><p>暂无招式，可上传视频或导入 JSON。</p><button id="emptyAdd" class="primary">上传或导入</button></div>
   <div id="stage">
     <div class="overlay">
       <div class="heading">
-        <div><h1 id="name">侧挂搭绳</h1><b id="division">1A</b></div>
-        <span id="subtitle">Trapeze</span>
+        <div><h1 id="name"></h1><b id="division"></b></div>
+        <span id="subtitle"></span>
         <span id="cordState" title="每根绳的收放或搭绳状态与当前三维绳路长度"></span>
         <span id="fingerState" title="按绳序列出当前帧标记的接触，遮挡处为推断"></span>
       </div>

@@ -1,7 +1,7 @@
 // Use the same interpolation as the viewer, including changes of contact.
 import { readFileSync } from 'node:fs'
-import { sampleCord } from '../../../web/cord.js'
-import { mountAngles, mountAt, surfacePath } from '../../../web/groove.js'
+import { sampleCord } from './cord.js'
+import { mountAngles, mountAt, surfacePath } from './groove.js'
 
 const {frames,queries,profile,surface,cord,pairedCords}=JSON.parse(readFileSync(0,'utf8'))
 const turns=surface ? mountAngles(frames) : []

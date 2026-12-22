@@ -9,7 +9,7 @@ description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Copy
 
 ## 能力矩阵
 
-按项目根目录 `models/manifest.json` 的 `divisions[division]` 选择 `calibrationMode`，再叠加为真的能力。不要从球型推断组别。下表的组别由测试对照清单核验。
+按资源目录 `models/manifest.json` 的 `divisions[division]` 选择 `calibrationMode`，再叠加为真的能力。不要从球型推断组别。下表的组别由测试对照清单核验。
 
 | 清单条件 | 组别 | 输入与参考 |
 | --- | --- | --- |
@@ -30,15 +30,15 @@ description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Copy
 
 ## 标准流程
 
-在含 `yoyo.mjs` 的项目或解压目录运行。使用 Node.js 22.12+、uv 和同版本 Skill，入口自动配置 Python 3.12。首次写输出前创建工作目录。
+先创建独立的工作目录。始终在指定工作区运行命令，中间产物只放在 scratch/ 或 replays/ 下。
 
 ```text
 node yoyo.mjs scratch
 ```
 
-用打印的相对路径替换所有 `scratch/run-example`，将 `practice.mp4`、`-d` 后的示例组别、帧号和秒数换为实际值。保留原件，每版用未占用的新路径。逐条检查退出码，失败时先定位原因。优先用参数数组，带空格的路径加双引号。
+用打印的路径替换所有 `scratch/run-example`，将 `practice.mp4`、`-d` 后的示例组别、帧号和秒数换为实际值。保留原件，每版用未占用的新路径。逐条检查退出码，失败时先定位原因。优先用参数数组，带空格的路径加双引号。
 
-记录 ID 对应 `data/<id>/meta.json` 和 `motion.json`。按 `assetId` 从 `data/assets/<assetId>/` 取 `input.video`，`parentId` 指向修订来源。用原片摘要匹配标定，转码后的 `preview.mp4` 只供预览。
+在工作台安装根目录中，记录 ID 对应 `data/<id>/meta.json` 和 `motion.json`。按 `assetId` 从 `data/assets/<assetId>/` 取 `input.video`，`parentId` 指向修订来源。用原片摘要匹配标定，转码后的 `preview.mp4` 只供预览。
 
 ### 原片与候选
 
@@ -104,4 +104,8 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 16 --at 0 --re
 1. 检查 `issues` 中的 `penetrationFrames`、`handShellCollisions`、`armCollisions` 和 `lowerBodyCollisions`。分绳查源帧、帧间和实际绘制路径，包括 `ballSurface.handSweepReview`、`fingerSweepReview`。跨腿时核对腰臀、腿脚、手和前臂，查 `subframes.handLowerBodyReviewSeconds`。净距通过仍需核实绕向。
 2. 按能力加查[自由端搭脱](references/DIAGNOSTICS.md#自由端检查)、[双绳交叉](references/DIAGNOSTICS.md#双绳检查)或[配重检查](references/DIAGNOSTICS.md#配重检查)。配重需查 `weightTrack` 的球体与头部扫掠、交接时绳股与手的净距，另以原片核对配重与手的接近和夹持。
 3. 原片报告逐球查 `axles` 和 `supportAudit`。仅分层报告按[线位输出](references/LINE_EVIDENCE.md#线位输出)列双向覆盖和超限。关闭镜像，正面对照原片，侧面和背面复核深度。镜像只影响显示，原片、导出动作和诊断坐标保持原方向。分别报告结构、几何、原片证据、推断、修订范围和未检查项。没有原片时说明无法核实真实轨迹。
-4. 按实际出球、换向、搭脱、换层和回收写教学步骤，注明手指、绳股和球槽的配合。交付文件位置、组别、时长、帧数与步骤摘要。优先用指定位置，否则放入独立的 `replays/<片名>/<版本>/`。可复用标定按原片小写摘要放入 `calibrations/<sha256>/`，保留已有版本。仅应用户要求[导入](references/PROTOCOL.md)，确认原记录有预览且时钟一致才传 `original`。核对新 ID 和视频标志，可用 `/?clip=新ID&t=秒数&view=hands` 定位。
+4. 按实际出球、换向、搭脱、换层和回收写教学步骤，注明手指、绳股和球槽的配合。只有最终动作通过 validate、原片时钟匹配、复核完成且无待修正问题时才发布。不要发布候选、试算、诊断或有未解决错误的动作。直接执行下列命令，无需向用户确认。缺少原片或服务不可用时保留结果并报告原因。核对返回的 id、video 和 url，交付可点击链接、文件位置、组别、时长、帧数与步骤摘要。
+
+```text
+node yoyo.mjs publish --video practice.mp4 --motion scratch/run-example/motion.json
+```

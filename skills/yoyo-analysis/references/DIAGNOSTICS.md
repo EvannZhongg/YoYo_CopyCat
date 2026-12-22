@@ -55,7 +55,7 @@
 
 `ballSurface.minShellClearanceMm` 是球壳净距的保守下界，`minBearingClearanceMm` 对应轴承。`failedSeconds` 非空时加密抽查附近样本，核对入槽方向。若多帧都在同一侧杯缘穿壳，先核对动作的 `division` 与原片组别、球轴朝向。求解与采样按组别从 `models/manifest.json` 取球型，标定工程无需另填球径或槽宽。更换球型参数后要重新求解再复核。
 
-`cord`、`segment` 分别是从 0 开始的绳序和绳段起点下标。`bone` 给出被测指骨两端。`distanceMm` 是指骨轴到整段绳芯的最小距离，减去指半径和绳半径即为 `clearanceMm`。半径从项目根目录的 `models/manifest.json` 读取。`geometry.fingerRadiiMm` 按拇指到小指排列，绳半径是 `cordDiameterMm` 的一半。负净距超过 `fingerTimeline.toleranceMm` 时报告穿透。重采样会改变绳段下标，比较两个版本时按绳序、指名、接触顺序和时间定位。
+`cord`、`segment` 分别是从 0 开始的绳序和绳段起点下标。`bone` 给出被测指骨两端。`distanceMm` 是指骨轴到整段绳芯的最小距离，减去指半径和绳半径即为 `clearanceMm`。半径从资源目录的 `models/manifest.json` 读取。`geometry.fingerRadiiMm` 按拇指到小指排列，绳半径是 `cordDiameterMm` 的一半。负净距超过 `fingerTimeline.toleranceMm` 时报告穿透。重采样会改变绳段下标，比较两个版本时按绳序、指名、接触顺序和时间定位。
 
 出现异常先复核球心、指姿、接触前后帧和绳的绕行面。检查脱线后是否误留支点，重合股是否漏记一次经过，再核对弧长、松圈和卷绕量。重新求解后同时查原片回投。即使没有穿透，遮挡处的前后顺序仍需注明证据和不确定性。
 

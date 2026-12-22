@@ -4,15 +4,15 @@
 
 ## 启动
 
-在项目或解压目录准备 Node.js 22.12+ 和 uv。Windows、macOS 和 Linux 使用同一条命令。
+下载与当前系统和架构匹配的安装程序，选择空的个人可写目录。安装后双击目录中的 `yoyo` 可执行文件。它在本机选择空闲端口，启动服务并打开默认浏览器。重复启动会打开同一工作台。关闭浏览器标签页不影响后台服务，关闭服务窗口或在终端按 Ctrl+C 可停止服务。
 
-```text
-node yoyo.mjs start
-```
+安装版已包含模型、推理环境、播放器和 CLI。工作台数据在安装目录的 `data/`，Agent 工作区默认是 `workspace/`，本机状态在 `.yoyo/`。请选择仅自己可访问的目录。反馈时请勿打包整个安装目录或配置文件。
 
-首次运行由 uv 准备 Python 3.12 和依赖。源码启动时会按需用 npm 安装前端依赖并构建，解压包直接使用预构建页面。打开[练习台](http://127.0.0.1:8765/)，按 Ctrl+C 停止服务。
+首次启动会加载五组可修改的真实回放并显示 Agent 引导。复制提示发给本机 Agent，它会读取本机生成的 `agent/bootstrap.md`，校验版本和模型，配置工作区并安装匹配的 Skill。配置成功后显示「Agent 已就绪」。可随时在「使用指南」中重新打开。右上角 ZH / EN 切换语言，默认中文。用户自己的动作名称和步骤保留原文。
 
-视频解析需要把与[模型清单](models/manifest.json)匹配的 `end2end.onnx` 或 `rtmw.zip` 放入 `models/`，运行 `node yoyo.mjs models --check` 校验。Git 仓库和默认分发包不含权重。没有模型也可播放示范、导入、管理和导出动作。
+启动后在后台检查一次更新。若有适用版本，点击右上角下载图标，程序校验安装包后启动安装器并关闭服务。选中原目录更新即可保留数据，升级后重新运行 Agent 配置。
+
+从源码开发请看[开发与打包](docs/development.md)。源码启动命令为 `node yoyo.mjs start`。视频推理和打包需把与[模型清单](models/manifest.json)匹配的 `end2end.onnx` 或 `rtmw.zip` 放入 `models/`，运行 `node yoyo.mjs models --check` 校验。权重不随 Git 仓库提交。
 
 ## 练习和对照
 
@@ -20,7 +20,7 @@ node yoyo.mjs start
 2. 点击步骤跳转或循环练习。空格播放或暂停，左右键逐帧，拖动旋转，滚轮缩放。打开「原片」对照手势和绳路。
 3. 点击视角旁的「镜像」左右翻转三维模型、球、绳、配重和轨迹。接触提示跟随模型，步骤文字、原片和导出数据保持原方向。打开回放时默认关闭镜像。
 4. 在「我的招式」按组别筛选，点击招式切换回放。用行内「重命名」改名，回车保存，Esc 取消。导出当前动作 JSON 会保留新名称。通过「上传视频」中的「导入 Agent JSON」另存修订版。上传文件和回放保存在 `data/`。
-5. 点击「删除」后核对名称，再点「确认删除」。删除无法撤销。只有最后一条引用被删除时，工作台才清理本机保存的原片副本和预览。删除当前回放会切回内置示范。示范只读。
+5. 点击「删除」后核对名称，再点「确认删除」。删除无法撤销。只有最后一条引用被删除时，工作台才清理本机保存的原片副本和预览。删除当前回放会打开下一条可用记录。五组预装回放也可改名和删除，删除后不会自动恢复。
 
 在「显示设置」关闭「人物模型」，可以单独观察双手、球和绳。
 
@@ -48,9 +48,9 @@ node yoyo.mjs start
 
 红球与红色印花接近时，请核对起手、出画和重新入画的球位。分层标定用「按画面」求解时，会在符合约束的候选手位中优先选取绳线避开掌面的方案。仍需按[掌面诊断](skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)复核帧间回放。
 
-在项目中加载 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)，或让 Agent 直接读取该文件。可以这样发起任务。
+在首次引导或使用指南中完成配置，加载 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)。中间结果放在工作区的 `scratch/` 或 `replays/`。通过校验与复核后，Agent 用 `publish` 直接发布原片和最终动作，无需再次确认。工作台空闲时会切换到新回放。
 
-> 使用 $yoyo-analysis 分析 practice.mp4，1A。核对搭绳与脱绳，输出可导入的 motion.json，并标出看不清的时间段。
+> 使用 $yoyo-analysis 分析 practice.mp4，1A。核对搭绳与脱绳，通过校验和复核后发布到工作台，并标出看不清的时间段。
 
 ## 动作与标定格式
 
@@ -78,4 +78,8 @@ node yoyo.mjs start
 
 Python 实现在 [copycat/](copycat/)，按 [视频分析](copycat/analysis/)、[人体骨架](copycat/rig/)、[物理仿真](copycat/physics/) 和 [诊断复核](copycat/checks/) 分组。播放器在 [web/](web/)，回归测试在 [tests/](tests/)。
 
-[项目结构与打包](docs/development.md#项目结构) · [动作协议](skills/yoyo-analysis/references/PROTOCOL.md) · [本地 API](http://127.0.0.1:8765/docs)
+[项目结构与打包](docs/development.md#项目结构) · [动作协议](skills/yoyo-analysis/references/PROTOCOL.md) · 本地 API 请从「使用指南」打开。
+
+## 许可与反馈
+
+本项目使用 [PolyForm Noncommercial 1.0.0](LICENSE)。作者 Evan Zhong。可在 [GitHub](https://github.com/EvannZhongg/YoYo_CopyCat) 反馈问题，或将动作 JSON 和对应视频打包发送至 [freakthrow@gmail.com](mailto:freakthrow@gmail.com)。请先检查内容是否适合分享。

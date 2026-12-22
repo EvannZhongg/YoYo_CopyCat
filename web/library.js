@@ -1,3 +1,4 @@
+import {t,en,translate} from './i18n.js'
 // The list stays mounted during edits so filtering, scroll and playback survive a rename.
 export function mountLibrary(root, {divisions, rows, current, open, rename, remove, precise}) {
   const filters = root.querySelector('.division-filters')
@@ -16,19 +17,18 @@ export function mountLibrary(root, {divisions, rows, current, open, rename, remo
     button.onclick = () => {
       if (!saving) open(row).catch(error => { status.textContent = error.message })
     }
-    if (row.id !== 'demo') {
-      for (const [label, style, action] of [['重命名', 'rename', editName], ['删除', 'delete', confirmDelete]]) {
-        const control = document.createElement('button')
-        control.className = style
-        control.textContent = label
-        control.setAttribute('aria-label', label + ' ' + row.name)
-        control.onclick = () => {
-          if (saving) return
-          editing?.()
-          action(row, item)
-        }
-        item.append(control)
+    for (const [key, style, action] of [['重命名', 'rename', editName], ['删除', 'delete', confirmDelete]]) {
+      const label=t(key)
+      const control = document.createElement('button')
+      control.className = style
+      control.textContent = label
+      control.setAttribute('aria-label', label + ' ' + row.name)
+      control.onclick = () => {
+        if (saving) return
+        editing?.()
+        action(row, item)
       }
+      item.append(control)
     }
   }
 
@@ -38,11 +38,12 @@ export function mountLibrary(root, {divisions, rows, current, open, rename, remo
       <strong></strong><p></p>
       <div><button>取消</button><button class="delete">确认删除</button></div>
     </div>`
+    translate(item)
     const panel = item.firstElementChild
-    panel.querySelector('strong').textContent = '删除「' + row.name + '」？'
-    panel.querySelector('p').textContent = row.assetId
+    panel.querySelector('strong').textContent = en ? 'Delete “'+row.name+'”?' : '删除「' + row.name + '」？'
+    panel.querySelector('p').textContent = t(row.assetId
       ? '删除后无法恢复。若没有其他招式使用此视频，工作台保存的原片和预览也会删除。'
-      : '删除后无法恢复。'
+      : '删除后无法恢复。')
     const [cancel, confirm] = panel.querySelectorAll('button')
     editing = () => {
       editing = null
@@ -61,20 +62,20 @@ export function mountLibrary(root, {divisions, rows, current, open, rename, remo
       if (saving) return
       saving = cancel.disabled = confirm.disabled = true
       try {
-        await remove(row)
+        const next=await remove(row)
+        if (row.id === current) current=next
       } catch (error) {
         status.textContent = error.message
         return
       } finally {
         saving = cancel.disabled = confirm.disabled = false
       }
-      if (row.id === current) current = 'demo'
       rows.splice(rows.indexOf(row), 1)
       const scroll = list.scrollTop
       select(selected)
       list.scrollTop = scroll
       filters.querySelector('[aria-pressed=true]').focus({preventScroll:true})
-      status.textContent = '已删除。' + status.textContent
+      status.textContent = t('已删除。') + status.textContent
     }
     cancel.focus()
   }
@@ -86,6 +87,7 @@ export function mountLibrary(root, {divisions, rows, current, open, rename, remo
       <button class="link" type="submit">保存</button>
       <button type="button">取消</button>
     </form>`
+    translate(item)
     const form = item.querySelector('form')
     const [input, save, cancel] = form.elements
     input.value = row.name
@@ -109,7 +111,7 @@ export function mountLibrary(root, {divisions, rows, current, open, rename, remo
       if (saving) return
       const name = input.value.trim()
       if (!name || [...name].length > 120) {
-        input.setCustomValidity('请输入 1 至 120 个字符的招式名称')
+        input.setCustomValidity(t('请输入 1 至 120 个字符的招式名称'))
         input.reportValidity()
         return
       }
@@ -146,14 +148,14 @@ export function mountLibrary(root, {divisions, rows, current, open, rename, remo
       list.append(item)
     }
     list.scrollTop = 0
-    if (!list.children.length) status.textContent = key + ' 暂无招式，可上传视频或导入 JSON。'
+    if (!list.children.length) status.textContent = key + ' ' + t('暂无招式，可上传视频或导入 JSON。')
   }
 
   for (const key of ['', ...Object.keys(divisions)]) {
     const button = document.createElement('button')
     button.value = key
-    button.title = divisions[key]?.label || '全部组别'
-    button.textContent = key || '全部'
+    button.title = t(divisions[key]?.label || '全部组别')
+    button.textContent = key || t('全部')
     button.append(document.createElement('span'))
     button.onclick = () => select(key)
     filters.append(button)

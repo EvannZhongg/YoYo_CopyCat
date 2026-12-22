@@ -5,7 +5,12 @@ from tempfile import TemporaryDirectory
 from typing import get_args
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
+from io import BytesIO
+import hashlib
+from fastapi.testclient import TestClient
+
+import server
+from copycat import runtime, updates
 
 import package_release
 from copycat.motion import DIVISIONS, Division, ROOT
@@ -34,32 +39,96 @@ class Distribution(unittest.TestCase):
             self.assertEqual(json.loads(output.read_bytes())["division"], "1A")
             self.assertNotEqual(subprocess.run(cmd, cwd=folder, capture_output=True).returncode, 0)
 
-    def test_package_whitelist_and_exclusive_output(self):
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            with patch.object(package_release, "ROOT", root):
-                for name in ("copycat/__init__.py", "skills/yoyo-analysis/scripts/sample.mjs",
-                             "data/private/motion.json", "models/end2end.onnx", "scratch/note.py",
-                             "calibrations/sample/observations.json", "calibrations/sample/hypotheses.json",
-                             "calibrations/sample/constraints.json", "calibrations/sample/review.json",
-                             "calibrations/dual/paired.json",
-                             "dist/assets/player.js", "copycat/__pycache__/test.pyc"):
-                    path = root/name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.touch()
-                for path in package_release.runtime_files(False):
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.touch()
-                output = root/"test.zip"
-                package_release.package(output)
-                with self.assertRaises(FileExistsError):
-                    package_release.package(output)
-                with ZipFile(output) as archive:
-                    names = {name.removeprefix("YoYo-CopyCat/") for name in archive.namelist()}
-                    self.assertTrue({"dist/assets/player.js", "skills/yoyo-analysis/scripts/sample.mjs",
-                                     "web/groove.js", "yoyo.mjs", "copycat/__init__.py"} <= names)
-                    self.assertEqual({n for n in names if n.startswith("calibrations/")},
-                                     {f"calibrations/sample/{layer}.json" for layer in
-                                      ("observations","hypotheses","constraints")} | {"calibrations/dual/paired.json"})
-                    self.assertFalse(any(n.startswith(("data/", "scratch/", "models/end2end.",
-                                                       "copycat/__pycache__")) for n in names))
+    def test_offline_bundle_whitelist(self):
+        names = {file.relative_to(ROOT).as_posix() for file in package_release.runtime_files()}
+        self.assertTrue({"web/sample.mjs", "web/groove.js", "agent/template.md",
+                         "skills/yoyo-analysis/SKILL.md", "LICENSE"} <= names)
+        self.assertFalse(any(n.startswith(("data/", ".yoyo/", "scratch/", "replays/")) for n in names))
+        self.assertEqual({n for n in names if n.startswith("resources/")},
+                         {f"resources/examples/{d}.{ext}" for d in DIVISIONS for ext in ("json", "mp4")})
+
+
+class Desktop(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(runtime, "STATE", root/".yoyo"))
+        self.enterContext(patch.object(runtime, "HOME", root))
+        self.enterContext(patch.object(runtime, "BOOTSTRAP", root/"agent/bootstrap.md"))
+        self.enterContext(patch.object(runtime, "FROZEN", True))
+        self.enterContext(patch.object(runtime, "CLI", '"mock bin/yoyo"'))
+        self.enterContext(patch.object(server, "DATA", root/"data"))
+        self.enterContext(patch.object(server, "published", None))
+        server.DATA.mkdir()
+        self.client = TestClient(server.app)
+
+    def test_agent_and_preferences(self):
+        self.assertTrue(self.client.get("/api/status").json()["welcome"])
+        self.client.post("/api/preferences?language=en&welcomed=true")
+        self.assertFalse(runtime.ready())
+        cfg = runtime.configure("local")
+        self.assertTrue(cfg["ready"])
+        skill = Path(cfg["skill"])
+        self.assertIn(runtime.CLI + " publish", skill.read_text("utf8"))
+        self.assertIn(runtime.CLI + " configure", runtime.BOOTSTRAP.read_text("utf8"))
+        for file in skill.parent.rglob("*.md"):
+            self.assertNotIn("node yoyo.mjs", file.read_text("utf8"))
+        status = self.client.get("/api/status").json()
+        self.assertTrue(status["ready"])
+        self.assertFalse(status["welcome"])
+        self.assertEqual(status["language"], "en")
+        skill.unlink()
+        self.assertFalse(runtime.ready())
+
+    def test_examples_are_normal_and_seeded_once(self):
+        server.seed_examples()
+        self.assertEqual([r["division"] for r in server.clips()], list(DIVISIONS))
+        row = server.clips()[0]
+        self.assertTrue(row["video"])
+        server.delete_clip(row["id"])
+        server.seed_examples()
+        self.assertEqual(len(server.clips()), len(DIVISIONS)-1)
+
+    def test_publish_requires_auth_and_valid_pair(self):
+        url = "/api/publish"
+        self.assertEqual(self.client.post(url).status_code, 401)
+        headers = {"Authorization": "Bearer " + server.token}
+        self.assertEqual(self.client.post(url, headers={**headers, "Origin": "https://example.org"}).status_code, 403)
+        first, other, *_ = sorted(runtime.EXAMPLES.glob("*.json"))
+        files = {"video": first.with_suffix(".mp4").read_bytes(), "motion": b"{}"}
+        self.assertEqual(self.client.post(url, headers=headers, files=files).status_code, 422)
+        files["motion"] = other.read_bytes()
+        self.assertEqual(self.client.post(url, headers=headers, files=files).status_code, 422)
+        self.assertFalse(server.clips())
+        files["motion"] = first.read_bytes()
+        response = self.client.post(url, headers=headers, files=files)
+        self.assertEqual(response.status_code, 201, response.text)
+        row = response.json()
+        self.assertTrue(row["video"])
+        self.assertEqual(server.clips(), [row])
+        self.assertEqual(self.client.get("/api/status").json()["published"], row)
+        self.assertNotIn(server.token, self.client.get("/api/status").text)
+
+    def test_update_selection(self):
+        data = dict(version="99.10.0", platforms={"target": {"sha256": "a"*64}})
+        self.assertIsNone(updates.select(data, "other"))
+        with patch.object(runtime, "VERSION", "99.9.9"):
+            self.assertEqual(updates.select(data, "target")["version"], "99.10.0")
+        with patch.object(runtime, "VERSION", data["version"]):
+            self.assertIsNone(updates.select(data, "target"))
+        data["platforms"]["target"]["sha256"] = "invalid"
+        self.assertIsNone(updates.select(data, "target"))
+
+    def test_installer_download_is_checked_before_launch(self):
+        binary = b"installer"
+        item = dict(target="test", version="99.10.0", sha256="0"*64)
+        runtime.STATE.mkdir()
+        with patch.object(updates, "urlopen", side_effect=lambda *a, **kw: BytesIO(binary)), \
+                patch.object(updates.subprocess, "Popen") as launch:
+            with self.assertRaises(ValueError):
+                updates.install(item)
+            launch.assert_not_called()
+            self.assertFalse(list(runtime.STATE.iterdir()))
+            updates.install(dict(item, sha256=hashlib.sha256(binary).hexdigest()))
+            command, = launch.call_args.args
+            self.assertEqual(command[0].read_bytes(), binary)
+            self.assertEqual(command[1:], ["--suggest", runtime.HOME])

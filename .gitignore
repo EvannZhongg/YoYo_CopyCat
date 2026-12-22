@@ -21,3 +21,7 @@ projection*.mp4
 comparison*.jpg
 comparison*.png
 *.log
+
+/release/
+/.yoyo/
+/agent/bootstrap.md

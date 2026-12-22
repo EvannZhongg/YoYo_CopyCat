@@ -4,12 +4,12 @@
 
 ## 1. 命令与平台边界
 
-- 所有操作统一使用跨平台入口 `node yoyo.mjs ...` 形式，不在文档、Skill、脚本中直接调用系统命令；临时目录统一用 `node yoyo.mjs scratch`。
+- 源码操作统一使用跨平台入口 `node yoyo.mjs ...` 形式，不在文档、Skill、脚本中直接调用系统命令；临时目录统一用 `node yoyo.mjs scratch`。
 - 代码中定位文件用 `pathlib` / `path.join` / POSIX 相对路径，禁止硬编码盘符、绝对路径、反斜杠分隔符或平台可执行文件名。调用 `node`、`uv`、`npm` 时只允许在入口层做平台分支。
 - 平台差异集中在这几处，其他模块不得出现 `sys.platform`、`os.name`、`process.platform` 等判断：
   - `yoyo.mjs`：环境创建、`npm` 在 Windows 的 shell 差异、命令转发；
   - `requirements.txt`：用 PEP 508 环境标记（`sys_platform`、`platform_machine`）选择平台依赖；
-  - 打包脚本：只接受参数化输出路径和目标名称。
+  - 打包脚本只接受入口提供的目标、运行时路径、后缀和参数化输出目录。构建和验包分别使用 `node yoyo.mjs package` 和 `node yoyo.mjs verify-package <安装包>`。
 - 不把 `.venv/`、`node_modules/`、`dist/`、`data/`、`scratch/`、测试视频、打包产物提交或跨系统拷贝。跨平台协作时各系统分别执行 `node yoyo.mjs setup`。
 - 新增平台或分发形态时，优先增加适配层（入口参数、依赖标记、打包目标配置），不要复制核心求解、检查或前端逻辑。
 
@@ -23,6 +23,14 @@
   - 收放状态（normal/throw/return）与卷绕插值只在 `phase_schedule` 定义；不要在调用方重复实现。
   - 自由端/配重、接触变化、指面绕行、球槽表面绘制分别以 `counterweight`、`one_contact_change`/`contact_id`、`surface.py`、`groove.js` 为唯一实现；新组别优先复用这些能力。
 - Python 与 JS 共享的常量（绳径、指半径、球槽比例、头半径等）只从 `models/manifest.json` 读取，不在两侧各写一份魔数。两边都需要同一语义的算法时，以契约测试锁定一致性。
+
+## 3. 安装版与本机状态
+
+- 所有运行时子命令由 yoyo.py 统一解析。安装版使用随包的 yoyo 可执行文件和采样运行时，禁止依赖用户另装开发工具。
+- package.json 是应用版本的唯一来源。更新清单从最终产物生成，检查在服务就绪后异步执行，不阻塞离线使用。
+- 使用 copycat.runtime 区分只读资源、可写安装目录、配置和工作区。临时令牌只在本机服务与 CLI 间使用，不放进前端、提示、Skill 或日志。
+- 仅 resources/examples/ 中明确选定的组别原片、动作与对应标定可作为默认发行资源。只在首次启动导入，按普通记录管理。禁止从私人库自动收集素材。
+- 用户界面默认中文，中英文本及预装步骤同步维护，切换语言不改动作文件。
 
 ## 4. 协议与数据
 
@@ -41,6 +49,6 @@
 
 ## 6. Skill 与文档
 
-- `skills/yoyo-analysis/SKILL.md` 及 `references/` 只能给 Agent 跨平台可执行的流程：统一使用 `node yoyo.mjs ...`，输出进入 `node yoyo.mjs scratch` 创建的目录；不写交互式命令、环境激活或平台专用语法。
+- `skills/yoyo-analysis/SKILL.md` 及 `references/` 只能给 Agent 跨平台可执行的流程：源码模板使用 `node yoyo.mjs ...`，安装版由 configure 替换所有页面的命令前缀并写入绝对工作目录。中间产物进入该工作区的 scratch/ 或 replays/，最终结果通过校验和复核后用 publish 直接发布，无需确认；不写交互式命令、环境激活或平台专用语法。
 - 修改协议、命令、打包方式、组别能力或约束时，同步更新 `README.md`、`docs/development.md`、相关 `docs/*.md` 与 Skill 参考；不要描述尚未实现的功能。
 - 文档中的示例路径用相对项目根目录的写法，文件名和组别示例保持可替换；不写只适用于某一操作系统的路径或参数。

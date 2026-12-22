@@ -10,8 +10,8 @@ export function position(frame, key) {
 }
 
 // Label all contacts in cord order. Only the tied end colors a knuckle.
-export function fingerContacts(strings, mirrored=false) {
-  const digits=['拇指','食指','中指','无名指','小指']
+export function fingerContacts(strings, mirrored=false, english=false) {
+  const digits=english?['thumb','index','middle','ring','little']:['拇指','食指','中指','无名指','小指']
   const pins=new Set()
   const lines=strings.map(path=>{
     const labels=[]
@@ -20,8 +20,8 @@ export function fingerContacts(strings, mirrored=false) {
       if(typeof key!=='string'||!(/^[LR]([1-9]|1[0-9]|20)$/).test(key))return
       // Pins stay in source space. Only the display name follows the model.
       const left=(key[0]==='L')!==mirrored
-      const name=(left?'左':'右')+digits[Math.floor((Number(key.slice(1))-1)/4)]
-      labels.push(name+(node===0?'系绳':'托绳'))
+      const name=(english?(left?'L ':'R '):(left?'左':'右'))+digits[Math.floor((Number(key.slice(1))-1)/4)]
+      labels.push(name+(english?(node===0?' tie':' support'):(node===0?'系绳':'托绳')))
       if(node===0&&(entry==='R10'||entry==='L10'))pins.add(entry)
     })
     return labels.join(' · ')

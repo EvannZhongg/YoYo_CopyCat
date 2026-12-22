@@ -120,7 +120,7 @@ node yoyo.mjs timeline-schema
 
 ## 预览和另存
 
-用 `node yoyo.mjs patch-schema` 查结构。单份 `yoyo-patch/1` 只针对一个目标。换文件、改输入或换假设后重新取摘要。下例针对分层目录，观测表与动作文件按表替换参数。先预览 `changedKeys`，确认后将同一补丁写入未占用的路径。
+用 `node yoyo.mjs patch-schema` 查结构。单份 `yoyo-patch/1` 只针对一个目标。换文件、改输入或换假设后重新取摘要。下例针对分层目录，观测表与动作文件按表替换参数。先预览 `changedKeys`，核对无误后直接将同一补丁写入未占用的路径。
 
 ```text
 node yoyo.mjs apply-patch scratch/run-example/project scratch/run-example/patch.json --preview

@@ -7,13 +7,18 @@
     "start": "node yoyo.mjs start",
     "package": "node yoyo.mjs package"
   },
-  "license": "ISC",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "dependencies": {
     "lucide": "^1.94.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "vite": "^7.3.6"
-  }
+    "vite": "^7.3.8"
+  },
+  "author": {
+    "name": "Evan Zhong",
+    "email": "freakthrow@gmail.com"
+  },
+  "repository": "https://github.com/EvannZhongg/YoYo_CopyCat"
 }

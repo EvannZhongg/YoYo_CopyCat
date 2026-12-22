@@ -1,3 +1,4 @@
+import {t as localize,en} from './i18n.js'
 import * as T from 'three'
 import manifest from '../models/manifest.json' with {type:'json'}
 import {axleRadius,throatRatio,mountAngles,mountAt,cordRadius,surfacePath} from './groove.js'
@@ -228,7 +229,7 @@ function makeBody(root,lettering) {
       head.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(
         headX,headUp,headX.clone().cross(headUp)))
     }else{
-      // The teaching demo has no tracked facial landmarks.
+      // Some clips have no tracked facial landmarks.
       head.position.copy(chest.position).add(vec([0,.173,.025]).applyQuaternion(chest.quaternion))
       head.quaternion.copy(chest.quaternion)
       head.rotateX(.27)
@@ -471,13 +472,13 @@ export function studio(container,models){
         const points=f.strings[j]
         let length=0
         for(let i=1;i<points.length;i++)length+=points[i].distanceTo(points[i-1])
-        const name=division.count>1 ? cordsByIndex[j].name+' ' : ''
-        return name+tag+' '+Math.round(length*1000)/10+' cm'
+        const name=division.count>1 ? localize(cordsByIndex[j].name)+' ' : ''
+        return name+localize(tag)+' '+Math.round(length*1000)/10+' cm'
       }).join(' / ')||''
       if(label.textContent!==state)label.textContent=state
     }
     current=f
-    const active=settings.cord ? fingerContacts(clip.frames[idx].strings,model.scale.x<0) : null
+    const active=settings.cord ? fingerContacts(clip.frames[idx].strings,model.scale.x<0,en) : null
     if(fingers && fingers.textContent!==(active?.text||''))fingers.textContent=active?.text||''
     body.visible=settings.rig
     if(body.visible)poseBody(f.body)

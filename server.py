@@ -6,26 +6,29 @@ import subprocess
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
+import secrets
+import socket
+import webbrowser
+from threading import Thread
+from filelock import FileLock, Timeout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Annotated
 
-from copycat import assets
+from copycat import assets, runtime, updates
 import imageio_ffmpeg
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Request, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from copycat.demo import demonstration
 from copycat.motion import CATALOG, ROOT, Division, LengthMode, MotionFile, MotionName, Record, motion_json
 
-app = FastAPI(title="YoYo CopyCat",version="1.0")
+app = FastAPI(title="YoYo CopyCat",version=runtime.VERSION)
 app.add_middleware(GZipMiddleware,minimum_size=2048,compresslevel=3)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
-DATA = ROOT / "data"
+DATA = runtime.HOME / "data"
 DATA.mkdir(exist_ok=True)
 queue = ThreadPoolExecutor(1)
 jobs = {}
@@ -134,8 +137,6 @@ def clips(division: Division | None = None):
 
 @app.patch("/api/clips/{key}")
 def rename_clip(key: str, change: RenameClip):
-    if key == "demo":
-        raise HTTPException(403, "内置示范无法重命名")
     path = folder(key)
     meta, motion = path/"meta.json", path/"motion.json"
     with library_lock:
@@ -160,8 +161,7 @@ def rename_clip(key: str, change: RenameClip):
 
 @app.delete("/api/clips/{key}")
 def delete_clip(key: str):
-    if key == "demo":
-        raise HTTPException(403, "内置示范无法删除")
+    global published
     path = folder(key)
     with library_lock:
         if key in jobs:
@@ -186,6 +186,8 @@ def delete_clip(key: str):
                 if staged.exists():
                     staged.rename(path)
                 raise HTTPException(409, "文件被占用或无法移动，请稍后重试") from exc
+        if published and published["id"] == key:
+            published = None
     return {"id": key}
 
 
@@ -247,15 +249,6 @@ def job(key:str):
         raise HTTPException(404,"未找到任务")
     return dict(progress=100,clip=json.loads(info.read_text("utf8")))
 
-@lru_cache(maxsize=1)
-def demo_bytes():
-    return motion_json(demonstration()).encode("utf8")
-
-@app.get("/api/clips/demo")
-def demo():
-    # GZipMiddleware mutates response headers. Only the body may be shared.
-    return Response(demo_bytes(),media_type="application/json")
-
 @app.get("/api/clips/{key}")
 def motion(key:str):
     file = folder(key)/"motion.json"
@@ -273,6 +266,145 @@ def video(key:str):
     if not file.exists():
         raise HTTPException(404,"未找到视频")
     return FileResponse(file,media_type="video/mp4")
+
+token = secrets.token_urlsafe(32)
+latest = None
+published = None
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if origin and origin != f"http://{request.headers.get('host')}":
+        return JSONResponse({"detail": "Invalid origin"}, 403)
+    if request.url.path == "/api/publish" and not secrets.compare_digest(
+            request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
+        return JSONResponse({"detail": "Invalid session"}, 401)
+    return await call_next(request)
+
+
+@app.get("/api/status")
+def status():
+    prefs = runtime.read("preferences.json")
+    return dict(version=runtime.VERSION, bootstrap=str(runtime.BOOTSTRAP), ready=runtime.ready(),
+                welcome=not prefs.get("welcomed"), language=prefs.get("language", "zh"),
+                update=latest and latest["version"], published=published,
+                repository=runtime.PACKAGE["repository"], email=runtime.PACKAGE["author"]["email"])
+
+
+@app.post("/api/preferences")
+def preferences(language: str | None = None, welcomed: bool = False):
+    with library_lock:
+        prefs = runtime.read("preferences.json")
+        if language in ("zh", "en"):
+            prefs["language"] = language
+        if welcomed:
+            prefs["welcomed"] = True
+        runtime.store("preferences.json", prefs)
+    return prefs
+
+
+def save_pair(video_stream, raw, *, example=False):
+    from copycat.analysis.sampling import open_video
+    clip = MotionFile.model_validate_json(raw).expanded
+    key = uuid.uuid4().hex
+    with TemporaryDirectory(dir=DATA, prefix=".publish-") as tmp:
+        path = Path(tmp)
+        with (path / "input.video").open("wb") as stream:
+            shutil.copyfileobj(video_stream, stream)
+        with open_video(path / "input.video") as (plan, _):
+            if abs(clip.duration - plan.time(plan.count)) > 1e-5:
+                raise ValueError("Video and motion durations differ")
+        if example:
+            shutil.copyfile(path / "input.video", path / "preview.mp4")
+        else:
+            preview(path)
+            if not (path / "preview.mp4").is_file():
+                raise ValueError("Could not create video preview")
+        with library_lock:
+            asset_id = assets.register(path)
+            return save(key, clip, asset_id=asset_id)
+
+
+def seed_examples():
+    if runtime.read("examples.json").get("installed"):
+        return
+    existing = {row.get("assetId") for row in clips()}
+    for division in reversed(CATALOG["divisions"]):
+        video_path = runtime.EXAMPLES / f"{division}.mp4"
+        if assets.digest(video_path) not in existing:
+            with video_path.open("rb") as stream:
+                save_pair(stream, video_path.with_suffix(".json").read_bytes(), example=True)
+    runtime.store("examples.json", {"installed": True})
+
+
+@app.post("/api/publish", status_code=201)
+def publish(video: UploadFile = File(), motion: UploadFile = File()):
+    global published
+    if not video.size or video.size > 256 * 1024**2 or not motion.size or motion.size > 128 * 1024**2:
+        raise HTTPException(413, "Invalid upload size")
+    try:
+        row = save_pair(video.file, motion.file.read())
+    except (ValueError, subprocess.TimeoutExpired) as error:
+        raise HTTPException(422, str(error)[:500]) from error
+    published = row
+    return row
+
+
+@app.post("/api/update")
+def install_update(request: Request):
+    if not latest or request.headers.get("x-yoyo-action") != "install" or any("progress" in job for job in list(jobs.values())):
+        raise HTTPException(409, "Update unavailable or analysis in progress")
+    try:
+        updates.install(latest)
+    except (OSError, ValueError) as error:
+        raise HTTPException(502, "Update download failed") from error
+    app.state.server.should_exit = True
+    return {"started": True}
+
+
+def start(port, open_browser):
+    import uvicorn
+    runtime.STATE.mkdir(mode=0o700, exist_ok=True)
+    lock = FileLock(runtime.STATE / "service.lock")
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        active = runtime.read("service.json")
+        if not active:
+            raise ValueError("YoYo CopyCat is starting")
+        url = f"http://127.0.0.1:{int(active['port'])}"
+        print(url)
+        if open_browser:
+            webbrowser.open(url)
+        return
+    session = runtime.STATE / "service.json"
+    try:
+        session.unlink(missing_ok=True)
+        runtime.bootstrap()
+        seed_examples()
+        with socket.create_server(("127.0.0.1", port)) as sock:
+            port = sock.getsockname()[1]
+            url = f"http://127.0.0.1:{port}"
+            config = uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False)
+            server = app.state.server = uvicorn.Server(config)
+
+            def on_start():
+                global latest
+                while not server.started:
+                    time.sleep(.05)
+                runtime.store("service.json", dict(port=port, token=token))
+                print(url, flush=True)
+                if open_browser:
+                    webbrowser.open(url)
+                latest = updates.check()
+
+            Thread(target=on_start, daemon=True).start()
+            server.run(sockets=[sock])
+    finally:
+        session.unlink(missing_ok=True)
+        lock.release()
+
 
 if (ROOT/"dist").exists():
     app.mount("/",StaticFiles(directory=ROOT/"dist",html=True))

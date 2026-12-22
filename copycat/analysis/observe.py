@@ -1,17 +1,11 @@
 """Extract the analysis raster and optionally save separate unverified pixel tracks."""
-import argparse
-import sys
 import json
-from pathlib import Path
 
 import cv2
 
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from copycat.analysis.sampling import open_video
 from copycat.assets import digest as file_digest
 from copycat.analysis.cups import cup_pair
-from copycat.analysis.calibration_spec import CALIBRATED
 from copycat.motion import RIG
 
 
@@ -20,8 +14,10 @@ def prepare(video, output, *, division=None):
 
     def save(i, image):
         name = output/f"{i:05d}.png"
-        if not cv2.imwrite(str(name), image):
+        ok, png = cv2.imencode(".png", image)
+        if not ok:
             raise OSError(name)
+        name.write_bytes(png.tobytes())
         rows.append(dict(frame=i, status="pending", lines={}))
 
     digest = file_digest(video)
@@ -52,15 +48,3 @@ def prepare(video, output, *, division=None):
     spec = dict(sha256=digest, fps=plan.fps, observations=rows)
     (output/"observations.json").write_text(json.dumps(spec, indent=2), encoding="utf8")
     print(f"{len(rows)} frames, stride {plan.stride}, {plan.fps:g} fps")
-
-
-if __name__=="__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("video",type=Path)
-    parser.add_argument("output",type=Path,help="新建目录，保留之前的标注")
-    parser.add_argument("--candidates", action="store_true",help="额外生成未复核的球、双杯投影、握点和配重候选，需本地模型")
-    parser.add_argument("-d","--division",choices=CALIBRATED)
-    args = parser.parse_args()
-    if args.candidates != (args.division is not None):
-        parser.error("--candidates 和 -d 必须同时使用")
-    prepare(args.video,args.output,division=args.division)

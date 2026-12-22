@@ -30,14 +30,6 @@ class Protocol(unittest.TestCase):
                 Motion.model_validate(obj)
             obj["frames"][i]["phase"][0] = old
 
-    def test_demo_response_isolation(self):
-        from server import demo
-        first = demo()
-        first.headers["content-encoding"] = "gzip"
-        second = demo()
-        self.assertNotIn("content-encoding",second.headers)
-        self.assertEqual(first.body,second.body)
-
     def test_protocol(self):
         for division, spec in CATALOG["divisions"].items():
             obj = self.demo.model_dump()

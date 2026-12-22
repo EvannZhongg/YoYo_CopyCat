@@ -39,14 +39,14 @@ class Library(unittest.TestCase):
         self.assertIn(result, server.clips("1A"))
         self.assertEqual(json.loads(server.motion(self.key).path.read_bytes()), original | {"name": name})
 
-    def test_rename_input_and_readonly_demo(self):
+    def test_rename_input_and_invalid_ids(self):
         for value in ("", " \t ", "字" * 121, None, 123):
             with self.subTest(value=value), self.assertRaises(ValidationError):
                 server.RenameClip(name=value)
         with self.assertRaises(ValidationError):
             server.RenameClip(name="a", division="5A")
         change = server.RenameClip(name="字" * 120)
-        for key, status in (("demo", 403), ("../", 404), ("b" * 32, 404)):
+        for key, status in (("demo", 404), ("../", 404), ("b" * 32, 404)):
             with self.subTest(key=key), self.assertRaises(HTTPException) as exc:
                 server.rename_clip(key, change)
             self.assertEqual(exc.exception.status_code, status)
@@ -83,12 +83,12 @@ class Library(unittest.TestCase):
         self.assertFalse(media.exists())
         self.assertEqual(server.clips(), [])
 
-    def test_delete_import_and_protect_demo_and_pending_jobs(self):
+    def test_delete_import_and_protect_pending_jobs(self):
         key = "d" * 32
         server.save(key, self.clip)
         server.delete_clip(key)
         with patch.object(server, "jobs", {self.key: {"progress": 95}}):
-            for invalid, code in (("demo", 403), ("../", 404), (key, 404), (self.key, 409)):
+            for invalid, code in (("demo", 404), ("../", 404), (key, 404), (self.key, 409)):
                 with self.subTest(key=invalid), self.assertRaises(HTTPException) as error:
                     server.delete_clip(invalid)
                 self.assertEqual(error.exception.status_code, code)

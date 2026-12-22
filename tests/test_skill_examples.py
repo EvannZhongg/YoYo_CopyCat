@@ -55,10 +55,9 @@ class SkillExamples(unittest.TestCase):
                     continue
                 args = shlex.split(line)[2:]
                 with self.subTest(page=page.name, command=args[0]):
-                    if args[0] not in {"scratch", "observe", "diagnose", "review", "quality"}:
-                        cli.parse_args(args)
+                    cli.parse_args(args)
                     if args[0] in {"scratch", "models", "observe", "validate-calibration", "analyze",
-                                   "validate", "summarize", "inspect", "review", "diagnose"}:
+                                   "validate", "summarize", "inspect", "review", "diagnose", "publish"}:
                         self.assertEqual(page.name, "SKILL.md")
 
     def test_skill_reference_links(self):

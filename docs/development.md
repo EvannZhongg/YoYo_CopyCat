@@ -14,11 +14,11 @@ node yoyo.mjs start
 
 ## 项目结构
 
-[yoyo.mjs](../yoyo.mjs) 负责环境准备、构建和参数转发。CLI 分析和验证由 `yoyo.py` 执行，`review`、`quality`、`observe`、`diagnose` 分派给对应的 Python 脚本。用 `node yoyo.mjs --help` 查看命令，`node yoyo.mjs scratch` 创建独立输出目录。npm 的 start、build、test 和 package 共用该入口。
+[yoyo.mjs](../yoyo.mjs) 负责环境准备、构建和参数转发。所有运行时子命令统一由 `yoyo.py` 解析和执行，包括 `review`、`quality`、`observe` 和 `diagnose`。用 `node yoyo.mjs --help` 查看命令，`node yoyo.mjs scratch` 创建独立输出目录。npm 的 start、build、test 和 package 共用该入口。
 
 | 目录 | 职责 | 主要模块 |
 | --- | --- | --- |
-| [copycat/](../copycat/) | 动作协议、导入修订、视频资源、示范和播放器采样 | `motion`、`editing`、`assets`、`demo`、`playback` |
+| [copycat/](../copycat/) | 动作协议、导入修订、视频资源、配置、更新和播放器采样 | `motion`、`editing`、`assets`、`runtime`、`updates`、`playback` |
 | [copycat/analysis/](../copycat/analysis/) | 视频采样、姿态推理、候选、局部标注和标定重建 | `sampling`、`analyze`、`cups`、`draft`、`project`、`timeline`、`window`、`calibration_spec`、`calibration` |
 | [copycat/rig/](../copycat/rig/) | 身体骨架、手臂逆运动学和手部姿态拟合 | `skeleton`、`hand` |
 | [copycat/physics/](../copycat/physics/) | 球轴、绳路、动力学、可达性和碰撞约束 | `axle`、`cord`、`length`、`dynamics`、`reach`、`collision`、`armcord`、`torso`、`fingers`、`surface` |
@@ -28,7 +28,7 @@ node yoyo.mjs start
 | [calibrations/](../calibrations/) | 按原片摘要查找的标定目录 | 1A、4A、5A 分层工程或 2A、3A 的 `paired.json` |
 | `data/` | 本机回放和共享视频 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览 |
 
-项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。统一入口把工作目录设为项目根目录，外部文件可用绝对路径。
+项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。源码入口把工作目录设为项目根目录，发行版 CLI 按调用方工作目录解析参数，外部文件可用绝对路径。
 
 ## Agent 标注与验证
 
@@ -156,14 +156,42 @@ node yoyo.mjs quality before.json after.json
 
 ## 运行和分发
 
+### 本机运行
+
+`node yoyo.mjs start` 自动构建缺失或过期的页面。服务绑定回环地址，默认由系统分配端口。自动化可用 `node yoyo.mjs start --no-browser`，也可指定 `--port`。服务按安装目录加锁。仅同一安装目录下的 CLI 使用该目录的 `.yoyo/service.json` 获取端口和临时令牌。窗口中的提示仅提供引导文档路径。不要将该目录写入日志或反馈包。
+
+`resources/examples/` 按清单中的组别各存一对原片与动作。只在首次启动导入，创建普通记录并复用相同摘要的视频。删除全部后工作台显示空状态。更换资源时保留原片摘要对应的标定并同步 `web/lessons.json`。不要从用户的 `data/` 批量收集素材。
+
+### 配置与发布
+
+安装版的可执行文件不带参数时启动工作台，带参数时执行同一 CLI。首次启动生成 `agent/bootstrap.md`。按引导执行版本检查、`status` 和一条 `configure` 命令。默认 Codex 安装到用户目录下的 `.agents/skills/`，Claude Code 安装到 `.claude/skills/`，其他平台用 `local` 写入安装目录的 `agent/skills/` 并读取返回的 Skill 路径。可用 `--skills-dir` 指定 Skill 父目录，安装版用 `--workspace` 指定工作区。不会覆盖其他来源的同名 Skill。
+
+源码测试时可执行以下命令，最后一条会向当前工作台写入新记录，须替换为实际原片与已验收的最终动作。
+
 ```text
-node yoyo.mjs package
-node yoyo.mjs package --with-model -o YoYo-CopyCat-model.zip
+node yoyo.mjs status
+node yoyo.mjs configure --agent local
+node yoyo.mjs publish --video practice.mp4 --motion replays/practice/final.json
 ```
 
-第一条生成 `YoYo-CopyCat.zip`，第二条校验并附带一份 ONNX 权重，分发前请核对许可。输出文件已存在时会拒绝覆盖。ZIP 包含预构建页面、Python 服务与 CLI、播放器采样模块、Skill 和模型清单。自动匹配及打包使用 `calibrations/<原片 SHA-256>/`，收录单绳分层文件和双绳 `paired.json`。排除试算回放与报告、虚拟环境、Node 依赖、用户记录、临时目录和测试视频。
+安装时 CLI 将 Skill 及所有参考页中的源码前缀改为本机绝对调用路径，写入资源、数据和工作区位置。按 Skill 先在工作区内完成观察、求解、校验与复核。发布调用 `POST /api/publish`，服务在读取 multipart 前检查 Bearer 令牌，再验证动作协议、视频采样时长和预览生成。通过后新建记录，返回 ID 和本次会话链接。结构和时长校验不能证明实际绳路正确，几何与原片复核由 Skill 在发布前完成。工作台空闲时自动打开新结果。
 
-在目标系统解压到可写目录并运行 `node yoyo.mjs start`。首次安装需要网络或已缓存的依赖。该包仍需 Node 和 uv，开发、测试和重新打包使用源码。跨系统共用源码时请分别创建环境，勿拷贝 `.venv` 或 `node_modules`。更新依赖后可重新运行 `node yoyo.mjs setup`。
+### 原生安装包
+
+在各目标系统准备原生 Node.js、Python 3.12 的 Tk 支持、模型和前端依赖。按本机系统与架构分别构建。请使用独立发行的 Node 二进制，避免依赖只在构建机存在的动态库。
+
+```text
+node yoyo.mjs package
+node yoyo.mjs verify-package release/<安装程序文件名>
+```
+
+`package` 使用 PyInstaller 生成离线运行目录和图形安装器，可用 `-o` 指定输出目录。安装器只替换受管的 CLI 和 `_internal/`，保留数据、配置与工作区。模型、Skill、播放器采样运行时、五组资源及匹配标定随包分发。源码构建、测试和打包命令仅面向开发者。验包在独立临时目录中静默安装，运行真实视频分析、复核与发布，再次安装并检查数据保留。发布前在各目标平台验证安装界面、双击启动、系统签名与第三方组件、权重和视频的再分发授权。
+
+### 版本与更新
+
+只改 `package.json` 的 `version`，格式为三个十进制整数。输出为 `release/YoYo-CopyCat-<版本>-<系统>-<架构>-Setup`（后缀由入口选择）和独立的 `release/updates.json`。已存在的同名安装包不会覆盖。汇总多平台版本时保留同一版本并合并各清单的 `platforms` 项，每项记录对应文件的 SHA-256。发布到项目 GitHub Releases 的 `v<版本>` 标签，保留生成的文件名，将安装包和合并后的清单一起作为正式版附件。若签名修改了安装包，发布前需重新计算对应摘要。
+
+安装版启动后异步读取项目的 `releases/latest/download/updates.json`。只有较新版本包含本机目标时才显示更新按钮。断网、超时或清单不可用时可照常使用。点击后从同一仓库的版本附件下载，核对摘要，再打开安装程序。清单与附件同源，摘要用于检测文件不一致，不能替代平台代码签名。源码启动不发起更新请求。
 
 Windows x64 默认安装 DirectML 版 ONNX Runtime，其他系统安装标准版。推理优先使用可用的 CUDA 或 DirectML，回退到 CPU。环境变量 `YOYO_CPU=1` 可强制 CPU。服务串行处理视频并复用推理会话。预览优先用 NVENC，失败时尝试 libx264。
 

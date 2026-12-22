@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import json
 import sys
+import tempfile
+from copycat import runtime
 from typing import get_args
 from pathlib import Path
 from copycat.assets import digest as file_digest
@@ -22,7 +24,42 @@ def emit(value, output=None):
 
 def parser():
     p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/3")
+    p.add_argument("--version", action="version", version=runtime.VERSION)
     sub = p.add_subparsers(dest="command", required=True)
+    start = sub.add_parser("start")
+    start.add_argument("--no-browser", action="store_true")
+    start.add_argument("--port", type=int, default=0)
+    sub.add_parser("scratch")
+    sub.add_parser("status")
+    setup = sub.add_parser("configure")
+    setup.add_argument("--agent", choices=("codex", "claude", "local"), required=True)
+    setup.add_argument("--workspace", type=Path)
+    setup.add_argument("--skills-dir", type=Path)
+    publish = sub.add_parser("publish")
+    publish.add_argument("--video", type=Path, required=True)
+    publish.add_argument("--motion", type=Path, required=True)
+    observe = sub.add_parser("observe")
+    observe.add_argument("video", type=Path)
+    observe.add_argument("output", type=Path)
+    observe.add_argument("--candidates", action="store_true")
+    observe.add_argument("-d", "--division", choices=DIVISIONS)
+    diagnose = sub.add_parser("diagnose")
+    diagnose.add_argument("motion", type=Path)
+    diagnose.add_argument("--report", type=Path, required=True)
+    diagnose.add_argument("--substeps", type=int)
+    diagnose.add_argument("--at", type=float, nargs="+")
+    sub.add_parser("quality").add_argument("clips", type=Path, nargs="+")
+    review = sub.add_parser("review")
+    review.add_argument("video",type=Path)
+    review.add_argument("motion",type=Path)
+    review.add_argument("--calibration", type=Path, help="指定与原片匹配的标定目录")
+    review.add_argument("--hypothesis", help="选用的假设名")
+    review.add_argument("--report",type=Path,help="逐球轴向、几何和可用的线位检查 JSON")
+    review.add_argument("--substeps",type=int,default=8,help="每个帧间隔的等分数，默认 8，密集复核可用 32")
+    review.add_argument("--at",type=float,nargs="+",help="用播放器插值抽检指定秒数")
+    review.add_argument("--crop",type=int,nargs=4,metavar=("X","Y","W","H"))
+    review.add_argument("--zoom",type=int,choices=(1,2,3,4),default=1)
+    review.add_argument("-o","--output",type=Path)
     sub.add_parser("models").add_argument("--check", action="store_true", help="仅校验权重")
     for name in ("demo", "schema", "patch-schema", "timeline-schema"):
         sub.add_parser(name)
@@ -87,6 +124,45 @@ def parser():
 
 def run(args):
     command = args.command
+    if command == "start":
+        from server import start
+        return start(args.port, not args.no_browser)
+    if command == "scratch":
+        path = runtime.workspace() / "scratch"
+        path.mkdir(parents=True, exist_ok=True)
+        return print(Path(tempfile.mkdtemp(dir=path, prefix="run-")).as_posix())
+    if command == "configure":
+        return emit(runtime.configure(args.agent, args.workspace, args.skills_dir))
+    if command == "status":
+        return emit(runtime.status())
+    if command == "publish":
+        return emit(runtime.publish(args.video, args.motion))
+    if command == "observe":
+        from copycat.analysis.observe import prepare
+        if args.candidates != (args.division is not None):
+            raise ValueError("--candidates 和 -d 必须同时使用")
+        return prepare(args.video, args.output, division=args.division)
+    if command == "diagnose":
+        from copycat.checks.diagnostics import diagnose
+        if args.report.exists():
+            raise ValueError(f"报告路径已存在，请更换路径 {args.report}")
+        clip = MotionFile.model_validate_json(args.motion.read_bytes()).expanded
+        result = diagnose(clip, args.substeps, args.at)
+        emit(result, args.report)
+        print(f"{clip.division} {len(clip.frames)} 帧，已写入几何检查结果 {args.report}")
+        print(f"绳指穿透涉及 {len(result['penetrationReview'])} 个源帧")
+        if args.substeps:
+            print(f"插值绳路 {len(result['subframes']['penetrations'])} 条穿透记录，"
+                  f"含球槽的绘制路径 {len(result['ballSurface']['penetrations'])} 条（含源帧）")
+        return
+    if command == "quality":
+        from copycat.checks.quality import metrics
+        for file in args.clips:
+            emit(metrics(MotionFile.model_validate_json(file.read_bytes()).expanded))
+        return
+    if command == "review":
+        from copycat.checks.review import compare
+        return compare(**{k: v for k, v in vars(args).items() if k != "command"})
     if command == "schema":
         return emit(MotionFile.model_json_schema())
     if command == "models":
@@ -95,8 +171,7 @@ def run(args):
             emit(CATALOG)
         return
     if command == "demo":
-        from copycat.demo import demonstration
-        return emit(motion_json(demonstration()))
+        return emit(next(iter(sorted(runtime.EXAMPLES.glob("*.json")))).read_text("utf8"))
     if command == "calibration-schema":
         if args.layer == "paired":
             from copycat.analysis.calibration_spec import PairedSpec
@@ -205,11 +280,12 @@ def run(args):
 def main():
     p = parser()
     try:
-        run(p.parse_args())
+        run(p.parse_args(["start"] if runtime.FROZEN and len(sys.argv) == 1 else None))
     except (OSError, ValueError) as error:
         p.error(str(error))
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     main()

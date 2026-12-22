@@ -21,19 +21,20 @@ node yoyo.mjs demo
 
 ## 接口
 
-在练习台服务地址后附加下列路径。默认地址为 `http://127.0.0.1:8765`。只有两项 POST 会新建记录。
+使用主流程的 publish 发布最终结果。服务自动选择端口，CLI 自动读取当前本机服务配置和令牌，不手工读取或输出令牌。下表仅供理解工作台接口。
 
 | 方法与路径 | 请求与结果 |
 | --- | --- |
 | GET /api/models | 模型清单与组别 |
 | GET /api/schema | 由 Motion 类型生成 JSON Schema |
 | GET /api/calibration-schema | 标定工程的 JSON Schema，顶层属性分别对应 observations、hypotheses、constraints 和可选 candidates 文件，跨字段约束用 validate-calibration 检查 |
+| POST /api/publish | 由 CLI 携带认证信息和原片、动作文件，校验后生成新记录 |
 | POST /api/analyze | multipart 的 video、division，返回 id。各组均可加 length_mode（adaptive 或 fixed）和 cord_lengths（整绳米数，大于 0 且至多 5）。双绳可重复字段，依次给右、左手，也可共用一个数 |
 | GET /api/jobs/{id} | progress 为 0 到 100，完成时 clip 是记录元数据，失败时有 error |
 | GET /api/clips | 按创建时间倒序，可加 `?division=3A` 筛选 |
-| PATCH /api/clips/{id} | 仅在用户要求改名时发送 `{"name":"新名称"}`。去掉首尾空白后须为 1–120 字符，返回更新后的元数据。内置 demo 只读，导出名称同步改变，修改后重新获取摘要 |
-| DELETE /api/clips/{id} | 仅在用户明确要求删除指定记录时使用。返回已删除的 id。最后一条引用删除后同时清理工作台内的原片副本与预览，无法撤销。内置 demo 和解析中的任务不可删除 |
-| GET /api/clips/{id} | 完整协议数据，id 可用 demo |
+| PATCH /api/clips/{id} | 仅在用户要求改名时发送 `{"name":"新名称"}`。去掉首尾空白后须为 1–120 字符，返回更新后的元数据。导出名称同步改变，修改后重新获取摘要 |
+| DELETE /api/clips/{id} | 仅在用户明确要求删除指定记录时使用。返回已删除的 id。最后一条引用删除后同时清理工作台内的原片副本与预览，无法撤销。解析中的任务不可删除 |
+| GET /api/clips/{id} | 完整协议数据 |
 | GET /api/video/{id} | video 为 true 时可获取静音转码预览 |
 | POST /api/clips | 请求体为全量 Motion，新建记录。?original={已有记录ID} 共享同一视频资源，记录 parentId。调用前确认时间轴一致，服务检查总时长 |
 
@@ -46,7 +47,7 @@ node yoyo.mjs demo
 | 顶层字段 | 约定 |
 | --- | --- |
 | version | 固定 yoyo/3 |
-| source | agent 为外部制作或标定求解，estimate 为自动估计，demo 为示范 |
+| source | agent 为外部制作或标定求解，estimate 为自动估计，demo 为协议示例 |
 | name、division | 名称 1–120 字符，组别取清单 `divisions` 的键 |
 | fps、duration | 名义采样率和总时长，最多 240 fps、600 秒，视频分析限 1–240 fps、120 秒，上传最大 256 MB |
 | steps | 1 至 200 项，每项有 t、title（1–64 字符）、note（1–300 字符）。首项从 0 开始，下一项起点或总时长为当前步骤结束时间 |
