@@ -342,6 +342,7 @@ class RopePlan:
                 raise ValueError(f"behind 区间 {start}–{end} 越界或倒置")
             for row in self.behind[start:end+1]:
                 row.add(side)
+        axle = f"Y{index}"
         pins = FINGERS | {f"Y{k}" for k in range(len(roots))}
         known = pins | spec["guides"].keys() | spec.get("bodyWraps", {}).keys()
         if "armContact" in spec:
@@ -356,7 +357,7 @@ class RopePlan:
         self.support_ids = []
         previous = {}
         for (start, nodes, ids), (stop, _, _) in zip(keys, keys[1:]+[(count, None, None)]):
-            if nodes[0] != roots[index] or nodes[-1] != f"Y{index}":
+            if nodes[0] != roots[index] or nodes[-1] != axle:
                 raise ValueError(f"第 {start} 帧第 {index+1} 绳的端点错误")
             route, supports = split_route(nodes)
             for key in route[1:-1]:
@@ -422,7 +423,7 @@ class RopePlan:
                 if i in self.traced or i in self.returns or i in self.transfers:
                     raise ValueError("绕指回股不能覆盖实测绳路、绕臂或其他回股区间")
                 if ("arm" in route or len(route)<4 or route[-2] not in (joint, "~"+joint)
-                        or route[-3]!="Y0" or route[-1]!="Y0"):
+                        or route[-3]!=axle or route[-1]!=axle):
                     raise ValueError(f"第 {i} 帧的绳路与绕指回股标定不符")
                 self.returns[i] = joint, event["side"]
         self.straight = {}
@@ -563,6 +564,8 @@ class TiedTrack(Record):
     cordLength: Positive = Field(le=5)
     phases: list[PhaseKey] = Field(min_length=1)
     routes: list[PairedRoute] = Field(min_length=1)
+    fingerReturns: list[FingerReturn] = Field(
+        default_factory=list, description="本球轴经手指折返本球轴的双股区间，按本轨迹独立标记")
     guides: dict[VisitId, GuideTrack] = {}
     guideDepthMm: list[tuple[Index, dict[VisitId, Number]]] = Field(
         default_factory=list, description="每行给帧号和局部导向点相对本绳球心的深度差（毫米，正值朝镜头）。共享穿套点由两股共同求解")

@@ -93,7 +93,7 @@ node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 1A
 ## 先判断直股，再分配绳长
 
 1. 先核对球、手和配重的位置与置信度。高速段回看前后独立曝光，遮挡估计写 0。保持原片坐标，避免用绳长补偿错跟。
-2. 双绳按轨迹填写局部 `guides` 和共享穿套点。分层工程在 `observations[].lines` 分开画各条可见绳芯。沿材料顺序识别相邻支点。清楚的直股可用 [straightSpans](references/CALIBRATION.md#直股和配对) 指定。真实翻圈保留弧顶和两侧导向点，重合股保持各自的经过顺序。局部可见标为 partial。
+2. 双绳按轨迹填写局部 `guides` 和共享穿套点。本球经手指折返本球时，按[绕指双股](references/DUAL.md#绕指双股)填写各自的 `fingerReturns`。分层工程在 `observations[].lines` 分开画各条可见绳芯。沿材料顺序识别相邻支点。清楚的直股可用 [straightSpans](references/CALIBRATION.md#直股和配对) 指定。真实翻圈保留弧顶和两侧导向点，重合股保持各自的经过顺序。局部可见标为 partial。
 3. 1A、3A、5A 默认按画面求解，标定可指定模式。已知总长时用 `--cord-length 0.95`，3A 可按右、左给两个值。用 `summarize` 查看 `cordLengthsM`、`maxUnresolvedM`，再用 `inspect --fields balls,strings,wound,unresolved` 定位余量大的帧。逐股复核漏边、摄像尺度、支点和深度，不把未知余量填成卷绕量。
 4. 怀疑直线被拉弯时，保持原片、标定和整绳长度相同，分别加 `--length-mode adaptive` 与 `--length-mode fixed` 输出到不同文件。按[诊断说明](references/DIAGNOSTICS.md)比较同股线位、帧间、球槽和真实松圈。使用过的标线只能说明拟合程度。
 

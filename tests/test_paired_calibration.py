@@ -17,8 +17,10 @@ from copycat.checks.review import compare, compare_reports
 from copycat.demo import demonstration
 from copycat.physics.collision import ball_radius, check_depth_order, resolve_depth
 from copycat.physics.cord import constrain, interlock
+from copycat.physics.fingers import closest_pairs, sampled_penetrations
 from copycat.physics.length import path_length
-from copycat.motion import CORD_RADIUS, ROOT, Motion, motion_json
+from copycat.motion import CORD_RADIUS, GEOMETRY, ROOT, Motion, motion_json
+from copycat.playback import sample
 
 
 def marks():
@@ -164,9 +166,60 @@ class PairedCalibration(unittest.TestCase):
             dict(startFrame=227,endFrame=273,cords=[0,1]),
             dict(startFrame=274,endFrame=290,cords=[1]),
             dict(startFrame=291,endFrame=309,cords=[])])
-        for rope in plan.ropes:
+        for rope,joint in zip(plan.ropes, ("L7","R7"), strict=True):
             self.assertFalse(rope.supports[298])
             self.assertEqual([r[0]["side"] for r in rope.supports[299:302]], ["down"]*3)
+            self.assertNotIn(301, rope.returns)
+            self.assertEqual([rope.returns[i] for i in range(302,310)], [(joint,-1)]*8)
+        self.assertEqual(plan.ropes[0].returns[111], ("R7",-1))
+        self.assertNotIn(111, plan.ropes[1].returns)
+
+    def test_both_index_returns_stay_open_through_descent_and_final_hold(self):
+        src = marks()
+        for k,track in enumerate(src["tracks"]):
+            joint,axle = ("L7","R7")[k],f"Y{k}"
+            track["axle"]["axis"] = [0,0,1]
+            track["guides"] = {"lead": [[0,100,140]]}
+            track["routes"][0]["nodes"][1:] = ["lead",axle,joint,axle]
+            track["fingerReturns"] = [dict(start=0,end=2,joint=joint,side=-1,evidence="双股落槽")]
+        plan = PairedPlan(src)
+        def hand(x,y):
+            h = [[x,.3,0.]]*21
+            h[5:9] = [[x,y,z] for z in (.25,.28,.31,.33)]
+            h[9:13] = [[x,y-.035,z] for z in (.23,.26,.28,.3)]
+            return h
+        guides = [[0.,-.1,.32],[0.,-.13,.31]]
+        frames = []
+        for i,y in enumerate((0.,-.025,-.04)):
+            paths = [[guides[k] if n=="lead" else n for n in rope.routes[i]]
+                     for k,rope in enumerate(plan.ropes)]
+            frames.append(dict(t=i/30,body=[[0.,.7,0.]]*17,L=hand(.18,y),R=hand(-.18,y),
+                               balls=[[.15,-.16,.34],[-.15,-.16,.34]], axes=plan.axes[i],strings=paths))
+        lengths = [t["cordLength"] for t in plan["tracks"]]
+        constrain(frames,plan["division"],rope_plans=plan.ropes,cord_lengths=lengths)
+        queries = [(i,i+1,(i+u)/30) for i in range(2) for u in np.linspace(0,1,9)]
+        for k,total in enumerate(lengths):
+            for f in frames:
+                self.assertIn(guides[k],f["strings"][k])
+                self.assertAlmostEqual(path_length(f,f["strings"][k])+f["unresolved"][k]+f["wound"][k],
+                                       total,places=6)
+            results = sample(frames,queries,division=plan["division"],surface=True,cord=k)
+            for (i,j,t),item in zip(queries,results,strict=True):
+                curve = np.array(item["surface"])
+                self.assertFalse(sampled_penetrations(frames[i],frames[j],item["u"],curve,k))
+                # Split at the pad, excluding the shared turn and the incoming long strand.
+                center = frames[i]["balls"][k]
+                hub = GEOMETRY["axleRadiusMm"]/1000 + 2*CORD_RADIUS
+                near = np.flatnonzero(np.linalg.norm(curve-center,axis=1)<hub)
+                turn = near[0]+np.linalg.norm(curve[near[0]:]-center,axis=1).argmax()
+                left = curve[near[near<turn][-1]:turn]
+                right = curve[turn+1:]
+                p,q = closest_pairs(left[:-1],left[1:],right[:-1],right[1:])
+                self.assertGreater(np.linalg.norm(p-q,axis=1).min(),2*CORD_RADIUS,(k,t))
+
+        src["tracks"][1]["routes"][0]["nodes"][-3] = "Y0"
+        with self.assertRaisesRegex(ValueError,"绕指回股标定不符"):
+            PairedPlan(src)
 
     def test_observed_crossing_survives_independent_material_solves(self):
         src = marks()

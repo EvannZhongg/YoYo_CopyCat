@@ -14,6 +14,8 @@
 
 先独立标出两球间持续跨轴的区间，再填写每条绳的路线。顶层 `crossMounts` 每项含 `start`、`end` 和非空 `evidence`，从 0 编号，含两端。区间内至少有一根绳经过对方球轴。换股时先搭上再松开，确保每个帧间隔有一根绳持续跨轴。确认完全脱开时留出无跨轴的帧，再另起一段。区间外若有跨轴，校验也会报错。`validate-calibration` 和 `diagnose` 的 `crossMountRuns` 可对照两条绳的实际分工。各绳自己的搭指、离指和本球回股单独记录。
 
+若本球搭到横股后由食指托起两股，在对应的 `tracks[k].fingerReturns` 标出保持区间。该段路线末尾连续经过本球轴、手指、本球轴。首次搭指时若尚未搭轴，先单独标支点。见[绕指双股](../skills/yoyo-analysis/references/DUAL.md#绕指双股)。
+
 按画面模式下，双绳各自的 `guides` 像素折点在重采样和平滑时保持位置。在两条绳弯尚未拉紧时，按出入股的遮挡关系填写各自的 `guideDepthMm`。每行给出帧号和局部导向点相对本球球心的偏移量（毫米，正值朝镜头），未标注的点沿投影绳路插值。明确穿套时用顶层 `interlocks` 给出名称、像素时间线、上侧交叉的前股和证据。两条路线只在该时间线区间内各引用一次同名穿套点，不能再定义同名局部导向点。在绳股暂时重叠、局部离轴或脱指时，沿相邻帧跟踪同一处共享折返。持续相扣就保留同一名称并注明遮挡，确认脱出后才结束这段标记。核对 `validate-calibration` 列出的所有 `interlockGaps` 及前后帧。示例见[两绳穿套](../skills/yoyo-analysis/references/DUAL.md#区分普通交叉与两绳穿套)。
 
 先运行 `node yoyo.mjs scratch`。把下面的 `scratch/run-example` 换成返回目录，`practice.mp4` 换成原片。从抽帧目录的 `observations.json` 读取摘要和帧率。用候选时需本地模型，按下方示例分段查询。

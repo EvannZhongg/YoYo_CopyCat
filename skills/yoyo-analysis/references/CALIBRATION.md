@@ -93,7 +93,7 @@
 
 ## 特殊动作
 
-以下字段写在 hypotheses.json，其中 fingerReturns、guideDepthMm、fingerPoses 和 armContact、armTransfers、behind 仅用于 1A。
+分层工程的以下字段写在 hypotheses.json，其中 fingerReturns、guideDepthMm、fingerPoses 和 armContact、armTransfers、behind 仅用于 1A。
 
 - **收放与交接**。`phases` 从 0 起，每项如 `{"endFrame":0,"phase":"normal","woundM":0}`，后续状态描述截至这一帧的区间，卷绕量线性插值，末项后恢复常态。轴到指再回轴时可写 `fingerReturns`，每项含 `start,end,joint,side,evidence`，路线以 `Y0 R8 Y0` 等收尾，避开 traced 实测及绕臂转搭区间。`fingerReturns.side` 描述球槽出股方向，沿轴向与径向的叉积取 1，反向取 −1。手指绕行面另在 `support.side` 中填写。
 - **折点与松圈**。`guides` 按名称给出 `[[帧,x,y],…]`，在 `timeline.shape[].via` 中引用。共享三维折点才重用名称，投影相交则各自独立。`curves` 列出松圈控制点名称。可在 `guideDepthMm` 写 `[[帧,{"点名":相对球心Z毫米}]]`，只用于实测区间的自由点。

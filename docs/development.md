@@ -44,6 +44,8 @@ node yoyo.mjs start
 
 [双绳标定流程](annotation-flow.md#3a-双绳标定)使用 `node yoyo.mjs calibration-schema --layer paired` 输出的 `PairedSpec`。`validate-calibration` 和 `analyze --calibration` 读取目录中的 `paired.json`。`PairedPlan` 校验两条轨迹与各自的端点和接触变化，复用两份 `RopePlan`。标定中的 `crossMounts` 声明持续跨轴的起止和证据。`motion.cross_mount_runs` 从每帧两条材料路径提取对方球轴支点，供标定与回放诊断共用。`PairedPlan` 检查声明和实际覆盖相等，拒绝区间内的空帧和相邻帧无共同跨轴绳的换股。`validate-calibration` 与 `diagnose` 返回 `crossMountRuns`，含首尾无跨轴的区间。该字段只描述对方球轴的访问。动作文件仍按原有 `strings` 编码，播放器按材料顺序配对共同球轴支点。
 
+每条轨迹可用 `fingerReturns` 标记本球绕指回股。`RopePlan` 按绳序检查首尾两次访问的球轴，`fit_return` 先预留两条短股的长度，再对前段调用 `fit_slack`，保留双绳导向点和穿套点。指面求解仍由 `surface.py` 完成。测试见 [双绳标定](../tests/test_paired_calibration.py)，覆盖双侧同时下压时的实际绘制间距。
+
 播放器与离线采样共用 `groove.js`。`mountAt` 计算每绳各球的有向搭轴角及两绳共享球槽的程度。共享时两根绳分别使用球槽的轴向两侧，位移向杯缘逐渐减小，多圈的间隔在径向补偿。此分配是渲染估计，球心和协议绳长保持不变。`diagnose --substeps` 在 `ballSurface.pairs` 给出持续搭轴时的 `crossMountSamples`、`maxMountClearanceMm`、`worstMountAt`。用 `--at` 另查 `mountAnglesDeg` 和 `cordPair`。槽外的绳间碰撞仍需复核。
 
 `reconstruct_pair` 用同一副骨架拟合两手，`resolve_depth` 将 `depthOrder` 的 Y0 相对 Y1 前后约束与球体扫过区域的避让距离合并。无投影重叠时仍保留指定的球心间距。连续重叠区间内排序一致，显式顺序优先于初始深度。逐绳的 `guideDepthMm` 在本球最终深度上定位开放回股，未标注的折点按投影弧长插值。按 `interlocks` 生成两束正交的折返绳段，逐绳求解长度和指面后再检查球心顺序。回放仍为 `yoyo/3` 的三维折线。浏览器和离线播放器都从成对绳弯的接近方向及距离识别折返段，在插值及球槽补偿时保护这些点。相扣刚形成或正在解除时，保留折点在插值绳路上的位置。按画面重采样从中指引出的绳股时，先对齐两帧中离开系绳点的第一条自由边，再合并后续采样点。双绳 `validate-calibration` 从 `PairedPlan.interlocks` 汇总 `interlockGaps`，列出两段相扣之间所有穿套约束均为空的连续区间（零基帧号，含首尾）。这是复查提示，允许真实脱出后再次入套。用 `diagnose --substeps` 和 `--at` 覆盖这些区间及其边界，核对[双绳几何](finger-contact.md#如何复核)。

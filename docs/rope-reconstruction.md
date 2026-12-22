@@ -30,7 +30,7 @@
 
 按画面模式使用 `整绳长度 = 轴上卷绕量 + 三维中心线弧长 + 未解释余量`。未解释余量 `unresolved` 是标量，不能确定实际材料所在位置。它可能来自遗漏的绕行、深度或尺度误差、遮挡等。第 201 帧整绳有约 227 mm 未解释。大余量应优先回看视频，不宜直接改卷绕量或当作松圈证据。
 
-[3A 双绳标定](annotation-flow.md#3a-双绳标定)逐绳计算上式。以 `R10 → Y1 → Y0` 为例，搭上 Y1 的两股都计入第 0 根绳，卷绕量仍取自 Y0。第 1 根绳的余量不能补给第 0 根绳。即使两根绳都满足长度预算，删去跨轴支点也可能只表现为余量增加。用 `crossMounts` 约束持续跨轴区间，另查 `crossMountRuns` 是否与原片的换股时序一致。按画面模式下，查看 `diagnose` 的 `ropes[].unresolvedMm` 定位各绳的最大余量帧。用 `--at` 抽检时，按 `player[].cord` 对照中心线长度 `length` 和放出长度 `exposed`。加 `--substeps` 后，`ballSurface` 的 `worstDeltaCord` 和 `worstDeltaAt` 标出最大绘制偏差所属的绳和时刻。
+[3A 双绳标定](annotation-flow.md#3a-双绳标定)逐绳计算上式。以 `R10 → Y1 → Y0` 为例，搭上 Y1 的两股都计入第 0 根绳，卷绕量仍取自 Y0。第 1 根绳的余量不能补给第 0 根绳。标记 `fingerReturns` 后，本球轴到指面再回到本球轴的两股分别沿槽口两侧引出，往返都占用本绳的放出长度。即使两根绳都满足长度预算，删去跨轴支点也可能只表现为余量增加。用 `crossMounts` 约束持续跨轴区间，另查 `crossMountRuns` 是否与原片的换股时序一致。按画面模式下，查看 `diagnose` 的 `ropes[].unresolvedMm` 定位各绳的最大余量帧。用 `--at` 抽检时，按 `player[].cord` 对照中心线长度 `length` 和放出长度 `exposed`。加 `--substeps` 后，`ballSurface` 的 `worstDeltaCord` 和 `worstDeltaAt` 标出最大绘制偏差所属的绳和时刻。
 
 ## 五份本机样片
 

@@ -36,6 +36,7 @@ node yoyo.mjs calibration-schema --layer paired
 | axle | 分球写 axis、evidence、turns。每段转向写 start、end、axis、evidence，注明哪些帧被遮挡、哪些分量为推断 |
 | cordLength、phases | 各自的整绳米数和从第 0 帧起的卷绕关键点。每项写 endFrame、phase、woundM。按[收放约束](PROTOCOL.md)记录 normal、throw、return，允许两手不同步。末尾仍悬球时不补收球 |
 | routes | 每项写 startFrame、nodes、evidence，首项从 0 起。沿同一根材料从中指到本球依次列出支点和导向点，每根绳相邻帧至多增减一个接触，保持其余接触顺序 |
+| fingerReturns | 可选。标出本球绕指回股的起止、关节、出槽方向及依据，见下方[绕指双股](#绕指双股) |
 | guides | 可选。导向点名称映射到 [帧号, 横坐标, 纵坐标] 行，按同名节点插入绳路。只在有折返或松圈依据时使用 |
 | guideDepthMm | 可选。逐帧指定本轨迹局部导向点相对本球球心的深度差，例如 `[[24, {"inbound": -30, "returning": 12}]]`。正值靠近镜头。只填本帧路线引用的局部点，未填的点按相邻支点插值。不可单独指定共享穿套点 |
 | behind | 可选。每行 [首帧, 末帧, 遮挡物] 包含两端。head、R、L 描述本球位于头或相应手臂后方，绳线绕臂需另行核查 |
@@ -45,6 +46,16 @@ node yoyo.mjs calibration-schema --layer paired
 ~~~json
 ["L10", {"type":"support","joint":"R7","along":0.5,"side":"auto","evidence":"第 75 帧食指处有折角，手套遮挡绕行侧"}, "Y0", "Y1"]
 ~~~
+
+## 绕指双股
+
+同一条绳从本球槽到食指再返回本球槽时，在该轨迹的 `routes` 末尾依次写本球、手指支点、本球。先从下方搭指、随后才落轴时，保留落轴前的单次搭指阶段。把双股实际存在的帧区间写入这条轨迹的 `fingerReturns`。例如第 1 号球在第 42–50 帧经过 R7，路线末尾为 Y1 → R7 → Y1。
+
+~~~json
+{"fingerReturns":[{"start":42,"end":50,"joint":"R7","side":-1,"evidence":"落轴后可见两条短股，出槽顺序由相邻清晰帧估计。"}]}
+~~~
+
+起止都包含在内。`side` 为 1 时，去股位于球轴向量与指向支点的径向向量叉积一侧，−1 表示反向。`support.side` 单独指定绕行指面。区间内同绳不能叠加其他回股标记。若中间还有实测折点，保留各自的导向点。投影落在杯缘内时先复核指位、球轴和遮挡。两手同时托起双股时分别填写两条轨迹，沿出槽、绕指、回槽检查源帧和帧间。`cordPair` 检查不同绳之间的距离，同绳两股仍需单独对照。
 
 ## 沿球间短股检查整段跨轴
 

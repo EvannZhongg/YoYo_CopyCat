@@ -275,7 +275,7 @@ def finger_return(frame, index, side, groove: Groove):
     return [axle, *leg(1), tip, *reversed(leg(-1)), end]
 
 
-def fit_return(frame, index, budget, side, *, groove: Groove, adaptive=False):
+def fit_return(frame, index, budget, side, *, groove: Groove, adaptive=False, pin_guides=False):
     """Reserve the full return length before distributing the remaining slack."""
     tail = finger_return(frame, index, side, groove)
     used = arc(np.array([anchor(frame, k) for k in tail]))[-1]
@@ -285,7 +285,8 @@ def fit_return(frame, index, budget, side, *, groove: Groove, adaptive=False):
     # Fit only the prefix, but keep the complete chain for the subsequent
     # dynamics pass so it can match the preceding frame by material length.
     head = dict(frame, strings=[prefix])
-    locked = fit_slack(head, 0, budget-used, reserve=len(tail)-1, adaptive=adaptive)
+    locked = fit_slack(head, 0, budget-used, reserve=len(tail)-1, adaptive=adaptive,
+                       pin_guides=pin_guides)
     start = len(head["strings"][0])-1
     frame["strings"][index] = head["strings"][0] + tail[1:]
     locked.update(range(start, start+len(tail)))
@@ -505,7 +506,7 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
     from copycat.physics.length import candidate_limit, path_length, track_freehand
     groove = Groove.for_division(division)
     freehand = DIVISIONS[division]["counterweight"]
-    plan = calibration.rope if calibration else None
+    plans = [calibration.rope] if calibration else rope_plans
     totals = []
     for f in frames:
         f["phase"],f["wound"] = [],[]
@@ -514,11 +515,8 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
         else:
             f.pop("unresolved",None)
     for index in range(len(frames[0]["strings"])):
-        if rope_plans:
-            budget = cord_lengths[index]
-            tags, wound = rope_plans[index].tags, rope_plans[index].wound
-            traced, returns = {}, {}
-        elif calibration is None:
+        plan = plans[index] if plans else None
+        if plan is None:
             budget = (cord_lengths[index % len(cord_lengths)] if cord_lengths
                       else candidate_limit(frames,index))
             if freehand:
@@ -533,11 +531,9 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
                 tags, wound = ["normal"]*len(frames), np.zeros(len(frames))
             else:
                 tags, wound = phase_schedule(frames,index,budget,None)
-            traced, returns = {}, {}
         else:
-            budget = float(calibration["cordLength"])
+            budget = cord_lengths[index] if rope_plans else float(calibration["cordLength"])
             tags, wound = plan.tags, plan.wound
-            traced, returns = plan.traced, plan.returns
         totals.append(budget)
         fixed = {}
         crossings = {}
@@ -545,33 +541,31 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
         for i,f in enumerate(frames):
             f["phase"].append(tags[i])
             f["wound"].append(round(float(wound[i]),6))
-            route = plan.routes[i] if calibration else []
-            if i in traced:
-                crossings = fit_trace(f,index,route,budget-wound[i],traced[i],plan.offsets.get(i),
+            if plan and i in plan.traced:
+                crossings = fit_trace(f,index,plan.routes[i],budget-wound[i],plan.traced[i],plan.offsets.get(i),
                                       crossings,groove=groove,adaptive=adaptive)
                 fixed[i] = range(len(f["strings"][index]))
                 continue
             crossings = {}
             transfer = calibration and i in plan.transfers
-            if i in returns:
-                _, side = returns[i]
-                locked = fit_return(f,index,budget-wound[i],side,groove=groove,adaptive=adaptive)
-                # The arm pass must retain the same throat and finger guides.
-                fixed[i] = locked
-            else:
-                straight = set(plan.straight.get(i, ())) if calibration else set()
-                if adaptive and calibration and not transfer:
-                    from copycat.checks.straight import match_straight
-                    straight.update(match_straight(f,calibration,i))
-                try:
+            try:
+                if plan and i in plan.returns:
+                    _, side = plan.returns[i]
+                    locked = fit_return(f,index,budget-wound[i],side,groove=groove,adaptive=adaptive,
+                                        pin_guides=rope_plans is not None)
+                else:
+                    straight = set(plan.straight.get(i, ())) if calibration else set()
+                    if adaptive and calibration and not transfer:
+                        from copycat.checks.straight import match_straight
+                        straight.update(match_straight(f,calibration,i))
                     locked = fit_slack(f,index,budget-wound[i],transfer,
-                                       free_swing=calibration is None and not rope_plans,
+                                       free_swing=plan is None,
                                        adaptive=adaptive,straight=straight,
                                        pin_guides=rope_plans is not None)
-                except ValueError as exc:
-                    raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}") from exc
-                if calibration and i in plan.straight:
-                    fixed[i] = locked
+            except ValueError as exc:
+                raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}") from exc
+            if calibration and (i in plan.returns or i in plan.straight):
+                fixed[i] = locked
             locked_by_frame[i] = locked
         from copycat.physics.dynamics import settle
         from copycat.physics.fingers import deflect_strands
