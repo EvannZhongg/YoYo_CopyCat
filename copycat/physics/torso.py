@@ -1,4 +1,4 @@
-"""Conservative clearance of cord segments from the turned chest shell."""
+"""Separating planes for cords and articulated arms around the chest shell."""
 import numpy as np
 from copycat.motion import CORD_RADIUS, RIG
 
@@ -17,28 +17,75 @@ def chest_planes():
     normals /= np.linalg.norm(normals,axis=1)[:,None]
     radial = np.hypot(normals[:,0],normals[:,2]*RIG["chestScaleZ"])
     offsets = (np.c_[radial,normals[:,1]]@profile.T).max(1)
-    return normals,offsets+CORD_RADIUS
+    return normals,offsets
 
 
 NORMALS,OFFSETS = chest_planes()
 
 
 def chest_frame(body):
-    center = body[5:7].mean(0)
-    up = center-body[11:13].mean(0)
-    front = np.cross(body[5]-body[6],up)
-    if np.linalg.norm(front)<1e-8:
+    center = body[...,5:7,:].mean(-2)
+    up = center-body[...,11:13,:].mean(-2)
+    front = np.cross(body[...,5,:]-body[...,6,:],up)
+    length = np.linalg.norm(front,axis=-1,keepdims=True)
+    if body.ndim==2 and length.item()<1e-8:
         return None
-    up /= np.linalg.norm(up)
-    front /= np.linalg.norm(front)
-    return center,np.array([np.cross(up,front),up,front])
+    up /= np.maximum(1e-8,np.linalg.norm(up,axis=-1,keepdims=True))
+    front /= np.maximum(1e-8,length)
+    return center,np.stack((np.cross(up,front),up,front),axis=-2)
+
+
+def arm_torso_gap(body, side, elbow=None, wrist=None):
+    """Signed conservative gap in metres. Batch candidates have shape (N,K,3).
+
+    Require one separating plane per link, so the test covers the span
+    between joints. The shoulder ball joins the chest: start at its rim,
+    then grow the upper-arm guard to its full taper beyond the socket.
+    """
+    sh = 5 if side=="L" else 6
+    basis = chest_frame(body)
+    if basis is None:
+        return np.inf
+    center,axes = basis
+    shoulder = body[...,sh,:]
+    if elbow is None:
+        elbow,wrist = body[...,sh+2,:],body[...,sh+4,:]
+    if elbow.ndim>shoulder.ndim:
+        center,shoulder = center[:,None],shoulder[:,None]
+        axes = axes[:,None]
+    def margin(p):
+        local = (axes @ (p-center)[...,None])[...,0]
+        return local @ NORMALS.T - OFFSETS
+    upper,lower = RIG["armGuardRadii"]
+    root = margin(shoulder)
+    end = margin(elbow)
+    tip = margin(wrist)
+    rim = RIG["shoulderRadius"]/RIG["upperArm"]
+    start = root*(1-rim)+end*rim
+    mid = (root+2*end)/3 - (upper[0]+2*upper[1])/3
+    arm = np.minimum(np.minimum(start,mid),end-upper[1]).max(-1)
+    forearm = np.minimum(end-lower[0],tip-lower[1]).max(-1)
+    valid = np.linalg.norm(axes[...,2,:],axis=-1)>.99
+    return np.where(valid,np.minimum(arm,forearm),np.inf)
+
+
+def forearm_tangent(body, elbow, wrist, clearance):
+    """Choose the least restrictive wrist plane already clear at the elbow."""
+    center,axes = chest_frame(body)
+    radius,tip = RIG["armGuardRadii"][1]
+    normals = NORMALS @ axes
+    root = (elbow-center[:,None]) @ normals.transpose(0,2,1) - OFFSETS
+    end = (wrist-center[:,None]) @ normals.transpose(0,2,1) - OFFSETS
+    plane = np.where(root>=radius+clearance,end,-np.inf).argmax(-1)
+    i,j = np.indices(plane.shape)
+    return normals[i,plane], (tip+clearance-root[i,j,plane])[...,None]
 
 
 def chest_gaps(basis,points):
     center,axes = basis
     # A single separating plane must clear both endpoints, hence every
     # interior point too. Its tighter endpoint receives the reaction.
-    margin = ((points-center)@axes.T)@NORMALS.T-OFFSETS
+    margin = ((points-center)@axes.T)@NORMALS.T-(OFFSETS+CORD_RADIUS)
     gaps = np.minimum(margin[:-1],margin[1:])
     j = np.arange(len(gaps))
     k = gaps.argmax(1)

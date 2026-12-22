@@ -1,6 +1,6 @@
 {
   "name": "yoyo_copycat",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "scripts": {
     "test": "node yoyo.mjs test",
     "build": "node yoyo.mjs build",

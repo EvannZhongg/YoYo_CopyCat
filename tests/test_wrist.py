@@ -5,9 +5,13 @@ import numpy as np
 
 from copycat.analysis.calibration import reconstruct_pair
 from copycat.analysis.calibration_spec import CalibrationPlan, PairedPlan
-from copycat.motion import RIG
-from copycat.physics.armcord import WRIST_SEGMENTS, arm_gaps, wrist_arc
+from copycat.demo import hand
+from copycat.motion import MotionFile, RIG, ROOT
+from copycat.physics.armcord import WRIST_SEGMENTS, arm_gaps, hand_pair_gap, wrist_arc
+from copycat.physics.fingers import audit
 from copycat.physics.length import path_length
+from copycat.physics.torso import arm_torso_gap
+from copycat.rig.hand import separate_wrapped_hands
 
 
 def project(division="2A"):
@@ -85,6 +89,46 @@ class WristArc(unittest.TestCase):
 
 
 class WristCalibration(unittest.TestCase):
+    def test_fast_pass_between_clear_frames_preserves_wrist_and_tie(self):
+        left = np.repeat(hand(np.zeros(3),-1,.4)[None],2,axis=0)
+        right = np.stack([hand(np.array([-.19,y,.04]),1,.4) for y in (-.14,.14)])
+        self.assertTrue(all(hand_pair_gap(a,b)>0 for a,b in zip(left,right)))
+        self.assertLess(hand_pair_gap(left.mean(0),right.mean(0)),0)
+        original = left.copy(),right.copy()
+        separate_wrapped_hands(left,right,10,np.ones(2,bool))
+        for before,after in zip(original,(left,right)):
+            np.testing.assert_allclose(before[:,0],after[:,0],atol=1e-12)
+            np.testing.assert_allclose(np.linalg.norm(np.diff(before,axis=1),axis=2),
+                                       np.linalg.norm(np.diff(after,axis=1),axis=2))
+        np.testing.assert_allclose(original[1][:,10],right[:,10],atol=1e-12)
+        for u in np.linspace(0,1,33):
+            self.assertGreater(hand_pair_gap(*((1-u)*h[0]+u*h[1] for h in (left,right))),0)
+
+    def test_paired_demo_clears_chest_and_sliding_wrist(self):
+        path = ROOT / "resources" / "examples" / "2A.json"
+        clip = MotionFile.model_validate_json(path.read_bytes()).expanded
+        poses = np.array([frame.body for frame in clip.frames])
+        for side in "LR":
+            gap = arm_torso_gap(poses,side)
+            self.assertTrue(np.isfinite(gap).all())
+            self.assertGreater(gap.min(),0,(side,gap.argmin()))
+        # The left wrist changes direction near frame 69. Check both
+        # strands through the turn, including the two adjacent intervals.
+        report = audit(clip.model_dump()["frames"][68:71],clip.division,16)
+        self.assertFalse(report["handShellPenetrations"])
+        self.assertFalse(report["penetrations"])
+        self.assertFalse(report["armTorsoReviewSeconds"])
+        self.assertGreater(report["minArmClearanceMm"],0)
+        self.assertLess(report["maxLengthErrorMm"],.01)
+        # 3.18 s is 40% of the way from frame 95 to 96.
+        a,b = clip.frames[95:97]
+        self.assertGreater(hand_pair_gap(*(.6*np.array(getattr(a,k))+.4*np.array(getattr(b,k))
+                                          for k in "LR")),0)
+        crossing = audit(clip.model_dump()["frames"][93:100],clip.division,16)
+        self.assertGreater(crossing["minHandPairClearanceMm"],0)
+        self.assertFalse(crossing["handPairReviewSeconds"])
+        self.assertLess(crossing["maxLengthErrorMm"],.01)
+
     def test_arm_pose_tracks_share_the_observation_clock(self):
         for division,model in (("1A",CalibrationPlan),("2A",PairedPlan),("3A",PairedPlan)):
             src = project(division)

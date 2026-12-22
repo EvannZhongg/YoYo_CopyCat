@@ -98,6 +98,12 @@
 
 ### 身体绕行
 
+双手交错时看 `handPairReview`、`subframes.handPairReviewSeconds` 和 `subframes.minHandPairClearanceMm`。源帧和指定时刻的 `handPairClearanceMm` 是两手腕部、掌壳、拇指根和指节间的保守净距。负值需要复核。双绳绕腕会尝试调整双手掌向，仍需对照原片遮挡顺序，独立检查绳与手的接触。
+
+检查手臂自身是否穿进躯干时，先看 `armTorsoReview` 中的源帧号和 `subframes.armTorsoReviewSeconds` 中的插值秒数。`sourceFrames[]` 与 `player[]` 的 `armTorsoClearanceMm` 按 L、R 给出上臂和前臂到胸壳的较小净距，`subframes.minArmTorsoClearanceMm` 是各侧帧间最小值。负值表示手臂保护范围与躯干可能相交，缺少肩髋朝向时为 null。另查 `armClearanceMm` 判断绳子与手臂的距离。
+
+在转身、抬膝和背后交绳时核对两侧肩肘和手腕。求解器会在握点不可达时调整肘腕，遮挡段仍要对照前后曝光确认握点所在侧。用 `--at` 加查两帧之间的实际问题时刻。采样通过不能排除其余时刻的碰撞。
+
 源帧的 `sourceFrames[].armClearanceMm` 是整绳中心线到手臂包络的最小净距，已计绳半径。`subframes.minArmClearanceMm` 汇总帧间内点。`player[].armClearanceMm` 分列左右上臂和前臂。
 
 分层工程有腿下绕行时，用 `inspect-calibration --fields tracks,guides` 对照 `legLifts` 和 `bodyWraps`，从正面、侧面核对大腿下方的弧形与进出线。检查抬腿、穿绳、抽出与落脚的顺序。腰臀、双腿和鞋共用一项最小净距，单位为毫米，独立于胸肩。下半身没有可测几何时净距为 null，不能据此判定无穿插。

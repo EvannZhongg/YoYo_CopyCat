@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from copycat.motion import DIVISIONS, ROOT
-from copycat.rig.hand import hand_pose
+from copycat.rig.hand import hand_pose, separate_wrapped_hands
 from copycat.rig.skeleton import arm_scale, filtered, lift_leg, normalize, reconstruct_body, solve_arm
 from copycat.analysis.project import resolve, sources
 from copycat.analysis.calibration_spec import PairedPlan
@@ -285,6 +285,13 @@ def reconstructed(points, scores, times, spec):
             elbow_marks = project(marks[:,:2]),marks[:,2:]
         hands[key] = solve_arm(body,hand,index,target,key,elbow_marks,scale=reach)
     if paired:
+        for rope,track in zip(spec.ropes,spec.tracks,strict=True):
+            lead = rope.routes[0][0][0]
+            other = "L" if lead=="R" else "R"
+            wraps = {key for key,row in track["bodyWraps"].items() if row["side"]==other}
+            if wraps:
+                active = np.array([any(node in wraps for node in route) for route in rope.routes])
+                separate_wrapped_hands(hands[other],hands[lead],spec.grip_indices[lead],active)
         return reconstruct_pair(body, hands, times, spec, project, positions), steps
     expanded_routes = []
     guides = {}

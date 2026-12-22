@@ -1,4 +1,4 @@
-"""Fit a single articulated palm to each RTMW track, in metres."""
+"""Fit articulated palms and coordinate their motion at wrist wraps, in metres."""
 import numpy as np
 
 from copycat.motion import RIG
@@ -14,6 +14,61 @@ LENGTHS = np.asarray(RIG["fingers"])
 REST = np.deg2rad([[43,22,20],[7,8,16],[0,12,21],[-4,17,30],[-10,21,35]])
 LOW = np.deg2rad([[16,-12,0],[-3,-15,0],[-5,-12,0],[-12,-10,0],[-25,-10,0]])
 HIGH = np.deg2rad([[78,68,60],[25,82,100],[6,85,105],[4,85,105],[0,85,105]])
+
+
+def separate_wrapped_hands(wrapped,leading,tie,active):
+    """Resolve a crossing before fitting either cord, keeping both wrists fixed.
+
+    The wrapping strand pins the leading finger and the other wrist. Roll
+    about the wrist-to-tie axis and turn the wrapped palm about its wrist.
+    A single correction per pass avoids switching sides during playback.
+    """
+    from copycat.physics.armcord import hand_pair_gap
+
+    def sample(hand,t):
+        i = int(t)
+        return hand[i]+(t-i)*(hand[min(i+1,len(hand)-1)]-hand[i])
+
+    def gap(a,b,t):
+        return hand_pair_gap(sample(a,t),sample(b,t))
+
+    # Include both endpoints: a fast pass may only intersect between frames.
+    times = np.arange(8*(len(wrapped)-1)+1)/8
+    hits = [t for t in times if gap(wrapped,leading,t)<0]
+    if not hits:
+        return
+    # Prefer small rotations. Roll preserves both screen-space grip targets.
+    angles = sorted((x*x+y*y+.5*z*z,x,y,z)
+                    for x in range(-30,31,10) for y in range(-30,31,10)
+                    if x*x+y*y<=30**2 for z in range(-45,46,15))
+    for run in np.split(hits,np.flatnonzero(np.diff(hits)>1)+1):
+        start = max(0,int(np.floor(run[0]+.25)))
+        end = min(len(wrapped)-1,int(np.ceil(run[-1]-.25)))
+        if not active[start:end+1].any():
+            continue
+        sl = slice(max(0,start-3),min(len(wrapped),end+4))
+        i = np.arange(sl.start,sl.stop)
+        weight = np.clip(np.minimum(i-start+3,end+3-i)/3,0,1)
+        a,b = wrapped[sl],leading[sl]
+        local = a-a[:,:1]
+        axis = normalize(b[:,tie]-b[:,0])[:,None]
+        tangent = np.cross(axis,b-b[:,:1])
+        radial = np.cross(axis,tangent)
+        # Reject candidates at the crossing first, then check the eased
+        # approach and departure at twice the detection rate.
+        checks = np.arange(16*(len(i)-1)+1)/16
+        checks = checks[np.argsort(abs(checks+sl.start-run.mean()))]
+        for _,pitch,yaw,roll in angles:
+            x,y,z = np.radians(np.array([pitch,yaw,roll])[:,None]*weight)
+            px,py,pz = local.transpose(2,1,0)
+            depth = py*np.sin(x)+pz*np.cos(x)
+            turned = np.stack((px*np.cos(y)+depth*np.sin(y),
+                               py*np.cos(x)-pz*np.sin(x),
+                               depth*np.cos(y)-px*np.sin(y)),axis=0).T+a[:,:1]
+            rolled = b+np.sin(z)[:,None,None]*tangent+(1-np.cos(z))[:,None,None]*radial
+            if all(gap(turned,rolled,t)>=.002 for t in checks):
+                wrapped[sl],leading[sl] = turned,rolled
+                break
 
 
 def basis(across, forward, side):

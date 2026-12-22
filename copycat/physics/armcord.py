@@ -457,6 +457,45 @@ def _hand_shell(hand):
 
 
 _PALM_RADIUS,_PALM_HEIGHT = np.asarray(RIG["handShell"]["palmProfile"]).T
+_FINGER_RADII = np.outer(np.array(GEOMETRY["fingerRadiiMm"])/1000,
+                         [1.,1.,RIG["handShell"]["tipScale"]]).ravel()
+
+
+def _phalanges(hand):
+    fingers = hand[1:].reshape(5,4,3)
+    return np.stack((fingers[:,:-1],fingers[:,1:]),axis=2).reshape(-1,2,3)
+
+
+# Sample opposing separating planes including the exact camera axes.
+# A missed direction underestimates clearance, never overestimates it.
+_PLANES = np.indices((7,7,7)).reshape(3,-1).T-3
+_PLANES = _PLANES[np.max(abs(_PLANES),axis=1)==3]
+_PLANES = _PLANES / np.linalg.norm(_PLANES,axis=1,keepdims=True)
+
+
+def _hand_support(hand,n):
+    """Furthest projection of each solid. Keep gaps between fingers open."""
+    shell = RIG["handShell"]
+    axes,width,thumb = _hand_shell(hand)
+    lateral,forward,normal = axes
+    base = n@hand[0]
+    wrist = base+np.linalg.norm(n*shell["wristRadii"],axis=1)
+    along = n@thumb
+    radial = np.linalg.norm(np.cross(n,thumb/max(np.linalg.norm(thumb),1e-12)),axis=1)
+    saddle = base+.5*along+np.hypot(shell["thumbRadius"]*radial,shell["thumbScale"]*along)
+    extent = np.hypot(width*(n@lateral),shell["depthScale"]*(n@normal))
+    palm = base+(_PALM_RADIUS[:,None]*extent+_PALM_HEIGHT[:,None]*(n@forward)).max(0)
+    fingers = (_phalanges(hand)@n.T).max(1)+_FINGER_RADII[:,None]
+    return np.vstack((wrist,saddle,palm,fingers))
+
+
+def hand_pair_gap(left,right):
+    """Signed metres between hands, testing each pair of solids separately."""
+    a = _hand_support(np.asarray(left),_PLANES)
+    b = _hand_support(np.asarray(right),-_PLANES)
+    return (-a[:,None,:]-b[None,:,:]).max(-1).min()
+
+
 # The radius is concave along the forward axis. Each consecutive pair of
 # rings supplies one supporting line in the circular lathe's meridian.
 _PALM_LINES = np.stack((np.diff(_PALM_HEIGHT),-np.diff(_PALM_RADIUS)),axis=1)
@@ -543,8 +582,7 @@ def hand_lower_gaps(body,hand,*,side=None):
     """
     shell = RIG["handShell"]
     wrist = hand[0]
-    fingers = hand[1:].reshape(5,4,3)
-    bones = np.stack((fingers[:,:-1],fingers[:,1:]),axis=2).reshape(-1,2,3)
+    bones = _phalanges(hand)
     axes,width,thumb = _hand_shell(hand)
     lateral,forward,normal = axes
     center = wrist+.5*thumb
@@ -563,8 +601,7 @@ def hand_lower_gaps(body,hand,*,side=None):
     gaps,u,n = lower_body_gaps(body,points,chest_frame(body),radius=0.)
     keep = np.r_[np.arange(0,2*len(bones)+8,2),np.arange(2*len(bones)+8,len(points)-1)]
     gaps,u,n = (values[:,keep] for values in (gaps,u,n))
-    r = np.array(GEOMETRY["fingerRadiiMm"])/1000
-    gaps[:,:15] -= np.outer(r,[1.,1.,shell["tipScale"]]).ravel()
+    gaps[:,:15] -= _FINGER_RADII
     gaps[:,15] -= np.linalg.norm(n[:,15]*shell["wristRadii"],axis=1)
     axis = thumb/max(np.linalg.norm(thumb),1e-12)
     radial = np.linalg.norm(np.cross(n[:,16],axis),axis=1)

@@ -3,7 +3,9 @@ import unittest
 import numpy as np
 
 from copycat.analysis.analyze import filter_points
+from copycat.demo import hand as demo_hand
 from copycat.physics.collision import finger_midpoints
+from copycat.physics.torso import arm_torso_gap
 from copycat.motion import RIG
 from copycat.rig.skeleton import (ANKLE_Y, HIPS, SHIN, THIGH, TORSO, normalize,
                                   arm_scale, lift_leg, palm_axis, reconstruct_body, solve_arm)
@@ -141,8 +143,9 @@ class Skeleton(unittest.TestCase):
             def distances(points):
                 return np.linalg.norm(points[:,None]-points[:,:,None],axis=3)
             np.testing.assert_allclose(distances(solved),distances(hand),atol=1e-9)
-            gap = (body[:,wr,0]/.249)**2+(body[:,wr,2]/.173)**2
-            self.assertGreater(gap.min(),1.)
+            gap = arm_torso_gap(body,side)
+            self.assertTrue(np.isfinite(gap).all())
+            self.assertGreater(gap.min(),0.)
         self.check_lengths(body)
 
     def test_behind_back_grip_crosses_spine_without_wrist_flip(self):
@@ -164,6 +167,26 @@ class Skeleton(unittest.TestCase):
         result = solve_arm(body,hand,1,goal,"L")
         np.testing.assert_allclose(result[:,1],goal,atol=1e-10)
         self.check_lengths(body)
+
+    def test_turn_reopens_unreachable_wrist_instead_of_cutting_through_chest(self):
+        # A monocular depth estimate puts the grip across the far shoulder.
+        # Mirror the same turn and exercise both wrist and finger targets.
+        for side,sign,wr in (("R",1,10),("L",-1,9)):
+            yaw = sign*np.deg2rad(np.linspace(210,260,len(self.xy)))
+            for index in (0,10):
+                body = reconstruct_body(self.xy,self.scores,yaw=yaw)
+                hand = np.repeat(demo_hand(np.zeros(3),sign,.4)[None],len(body),axis=0)
+                goal = np.tile([-.24*sign,-.56,.27],(len(body),1))
+                solved = solve_arm(body,hand,index,goal,side)
+                np.testing.assert_allclose(solved[:,0],body[:,wr])
+                for j,length in ((wr-2,"upperArm"),(wr,"forearm")):
+                    np.testing.assert_allclose(np.linalg.norm(body[:,j]-body[:,j-2],axis=1),
+                                               RIG[length],atol=1e-9)
+                np.testing.assert_allclose(np.linalg.norm(np.diff(solved,axis=1),axis=-1),
+                                           np.linalg.norm(np.diff(hand,axis=1),axis=-1))
+                for u in np.linspace(0,1,17):
+                    poses = (1-u)*body[:-1]+u*body[1:]
+                    self.assertGreater(arm_torso_gap(poses,side).min(),0)
 
     def test_collision_samples_never_bridge_digits(self):
         hand = np.zeros((21,3))

@@ -5,7 +5,7 @@ from itertools import zip_longest
 import numpy as np
 
 from copycat.physics.armcord import (LIMBS, LOWER_BODY, TORSO, body_gaps, forearm_lower_gaps,
-                                     hand_lower_gaps, neck_frame)
+                                     hand_lower_gaps, hand_pair_gap, neck_frame)
 from copycat.physics.collision import ball_radius
 from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, RIG, ball_profile, contact_id, cross_mount_runs
 from copycat.checks.ballcheck import audit_ball, inspect_surface
@@ -14,6 +14,7 @@ from copycat.physics.length import path_length
 from copycat.physics.fingers import (audit, clearance_mm, contact_timeline, finger_report,
                                      hand_shell_penetrations, sampled_penetrations, segment_pairs)
 from copycat.physics.surface import section, transport_normal, unit
+from copycat.physics.torso import arm_torso_gap
 from copycat.playback import sample
 from copycat.checks.quality import metrics
 
@@ -75,14 +76,16 @@ def nape_crossings(body,points):
     return (1000*(hits[valid]@rear)).round(3).tolist()
 
 
-def lower_body_proximity(body,hands):
+def pose_proximity(body,hands):
     """Per-side pose observations, independent of cord clearance and acceptance."""
     palms,forearms = {},{}
     for side in "LR":
         hand = np.asarray(hands[side])
         palms[side] = clearance_mm(hand_lower_gaps(body,hand,side=side).min())
         forearms[side] = clearance_mm(forearm_lower_gaps(body,side).min())
-    return dict(handLowerBodyClearanceMm=palms,forearmLowerBodyClearanceMm=forearms)
+    return dict(handLowerBodyClearanceMm=palms,forearmLowerBodyClearanceMm=forearms,
+                handPairClearanceMm=clearance_mm(hand_pair_gap(hands["L"],hands["R"])),
+                armTorsoClearanceMm={s:clearance_mm(arm_torso_gap(body,s)) for s in "LR"})
 
 
 def source_frame(i, frame, radius):
@@ -100,7 +103,7 @@ def source_frame(i, frame, radius):
                 neckCrossingsMm=[nape_crossings(body,p) for p in paths],
                 cordHeadClearanceMm=round(float(gaps[-1])*1000,3),
                 ballHeadClearanceMm=ball_head_mm(body,np.asarray(frame["balls"]),radius),
-                fingers=finger_report(frame),**lower_body_proximity(body,frame))
+                fingers=finger_report(frame),**pose_proximity(body,frame))
 
 
 def support_pairs(first, second):
@@ -268,7 +271,7 @@ def player_checks(frames, times, *, division, annotate=None):
         body = (1-u)*np.asarray(a["body"]) + u*np.asarray(b["body"])
         balls = (1-u)*np.asarray(a["balls"])+u*np.asarray(b["balls"])
         hands = {side:(1-u)*np.asarray(a[side])+u*np.asarray(b[side]) for side in "LR"}
-        proximity = lower_body_proximity(body,hands)
+        proximity = pose_proximity(body,hands)
         if len(items)==2:
             pair = cord_pair(items[0]["surface"],items[1]["surface"])
             if pair is not None:
@@ -336,6 +339,9 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
                   supportTurns=support_turns(frames),
                   penetrationReview=[r["frame"] for r in rows if r["fingers"]["penetrations"]],
                   handShellReview=[r["frame"] for r in rows if r["handShellPenetrations"]],
+                  handPairReview=[r["frame"] for r in rows if r["handPairClearanceMm"]<0],
+                  armTorsoReview=[r["frame"] for r in rows
+                                  if any(v is not None and v<0 for v in r["armTorsoClearanceMm"].values())],
                   fingerReview=[r["frame"] for r in rows if r["fingers"]["nearMm"]],
                   otherStrandReview=[r["frame"] for r in rows if r["fingers"]["otherStrandNear"]],
                   minArmClearanceMm=min(r["armClearanceMm"] for r in rows),

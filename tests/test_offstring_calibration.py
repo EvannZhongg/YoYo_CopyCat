@@ -4,10 +4,24 @@ import numpy as np
 
 from copycat.analysis.project import compile_calibration
 from copycat.physics.armcord import thigh_arc
-from copycat.motion import CORD_RADIUS, RIG
+from copycat.physics.torso import arm_torso_gap
+from copycat.motion import CORD_RADIUS, MotionFile, RIG, ROOT
 
 
 class OffstringCalibration(unittest.TestCase):
+    def test_ryan_arm_clearance_including_turns(self):
+        path = ROOT / "resources" / "examples" / "4A.json"
+        clip = MotionFile.model_validate_json(path.read_bytes())
+        poses = np.array([frame.body for frame in clip.frames])
+        # Include the right arm at 4.56 s (136.8) and left arm at 13.44 s
+        # (403.2), as well as every source frame and both ends of the clip.
+        for t in np.linspace(0,1,11):
+            body = (1-t)*poses[:-1]+t*poses[1:]
+            for side in "LR":
+                gap = arm_torso_gap(body,side)
+                self.assertTrue(np.isfinite(gap).all())
+                self.assertGreater(gap.min(),0,(side,gap.argmin()+t))
+
     def plan(self, paths, **options):
         ledger = dict(sha256="a"*64, fps=30, observations=[
             dict(frame=i, status="uncertain", lines={}, ball=[120,140,.8])

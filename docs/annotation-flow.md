@@ -69,6 +69,10 @@
 
 ## 如何读失败
 
+转身时如有手臂穿入躯干，先查 `armTorsoReview` 和 `subframes.armTorsoReviewSeconds`，再用 `--at` 核对对应一侧的 `armTorsoClearanceMm`。对照原片的肩部朝向、肘部轮廓、握点在膝前或膝后的遮挡关系。若握点超出可达范围，复核肩转角和深度后重算，并检查绕腕、绕腿的绳长预算。
+
+双手交错时核对 `handPairReview` 和 `subframes.handPairReviewSeconds`。在 `--at` 指定的时刻查看 `handPairClearanceMm`，结合原片判断哪只手在前。调整掌向后需复验两根绳及绕腕段。
+
 遇到绕头、绕肘或腿下穿绳，先在原片找入线和出线，再在对应股上标注 [bodyWraps](../skills/yoyo-analysis/references/CALIBRATION.md#身体绕行)。碰撞检查只能排除穿模，颈前和颈后都可能有足够净距。绕颈时逐帧查看中面交点的方向。穿腿时结合抬腿和落脚时序核对大腿下方的进出线。按[身体绕行诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)同时检查源帧、帧间和实际绘制路径的净距。仅有局部描线时，保留遮挡假设的证据和不确定性。
 
 | 现象 | 优先检查 |

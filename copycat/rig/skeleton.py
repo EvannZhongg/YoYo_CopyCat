@@ -2,11 +2,14 @@
 import numpy as np
 
 from copycat.motion import RIG
+from copycat.physics.torso import arm_torso_gap, chest_frame, forearm_tangent
 
 # Dimensions of the mannequin in web/scene.js, in metres.
 TORSO, HIPS = .493, .212
 THIGH, SHIN = .45, .44
 ANKLE_Y = -1.405 + .053
+ARM_SAMPLES = (.25,.5,.75)
+FLANK_ANGLES = np.linspace(-1.1,1.1,11)
 
 
 def filtered(a, passes=1):
@@ -271,7 +274,7 @@ def _fit_palm(hand, index, target, shoulder, across, forward, near, far, down):
     z = (wrist*forward).sum(1,keepdims=True)
     # A grip behind the back must use the rear tangent of the torso.
     # Clamping its depth to the front flips the wrist as x crosses zero.
-    rear = (target*forward).sum(1,keepdims=True) < -.12
+    rear = (target*forward).sum(1,keepdims=True) < 0
     depth = np.where(rear,np.minimum(-.01,z),np.maximum(.01,z))
     normal = normalize(across*x/.264**2+forward*depth/.19**2)
     support = np.hypot(.264*(normal*across).sum(1,keepdims=True),
@@ -338,8 +341,7 @@ def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
         center = shoulder+h*u
         radius = np.sqrt(np.maximum(0,a*a-h*h))
         palm = palm_axis(hand) if hand.shape[1]==21 else None
-        elbow = _elbow_path(body[:,el,:2],elbow_marks,wrist,palm,center,u,radius,
-                            across,forward,down)
+        elbow = _elbow_path(body,side,elbow_marks,wrist,palm,center,u,radius,forward)
         if palm is None or attempt:
             break
         # Near extension there may be no suitable elbow on the circle.
@@ -351,12 +353,16 @@ def solve_arm(body, hand, index, target, side, elbow_marks=None, *, scale=1.):
         hand = _rotate_hand(hand,palm,fitted)
         if not index:  # Rotation about the wrist leaves the arm unchanged.
             break
-    body[:,el] = elbow
-    body[:,wr] = wrist
+    body[:,el],body[:,wr] = elbow,wrist
+    # A fixed wrist can leave every point of the elbow circle inside the
+    # torso. Reopen both joints only where that solve or its playback fails.
+    hand = _clear_arm(body,side,hand,index,target,a,b)
+    wrist = body[:,wr]
     return hand+wrist[:,None]
 
 
-def _elbow_path(observed,elbow_marks,wrist,palm,center,u,radius,across,forward,down):
+def _elbow_path(body,side,elbow_marks,wrist,palm,center,u,radius,forward):
+    observed = body[:,7 if side=="L" else 8,:2]
     reference = np.where(abs(u[:,1:2])<.98,[0.,1.,0.],[1.,0.,0.])
     v = normalize(np.cross(u,reference))
     w = np.cross(u,v)
@@ -374,34 +380,196 @@ def _elbow_path(observed,elbow_marks,wrist,palm,center,u,radius,across,forward,d
     if elbow_marks is not None:
         xy,weight = elbow_marks
         cost += weight*((circle[:,:,:2]-xy[:,None])**2).sum(2)
-    # Test both the shoulder girdle and the taper down to the pelvis.
-    # A shrug tilts the shoulder axis independently of the waist.
-    lateral = np.cross(forward,down)
-    for alpha in (0,.25,.5,.75):
-        p = circle*(1-alpha)+wrist[:,None]*alpha
-        x = (p*across[:,None]).sum(2)
-        z = (p*forward[:,None]).sum(2)
-        height = (p*down[:,None]).sum(2)
-        torso = np.clip((height+.15)/.08,0,1)
-        cost += torso*4*np.maximum(0,1-(x/.264)**2-(z/.19)**2)**2
-        cost += torso*2*np.minimum(0,z+.015)**2
-        waist = np.interp(height,[.085,.154,.22,.29,.35,.405,.493],
-                          [.193,.181,.158,.146,.143,.138,.164])
-        padding = .065-.024*alpha
-        x = (p*lateral[:,None]).sum(2)
-        cost += torso*4*np.maximum(0,1-(x/(waist+padding))**2-(z/(waist*.595+padding))**2)**2
+    # Bound temporary plane arrays irrespective of the recording length.
+    gaps = np.empty_like(cost)
+    for start in range(0,len(body),32):
+        sl = slice(start,start+32)
+        gaps[sl] = arm_torso_gap(body[sl],side,circle[sl],wrist[sl,None])
+    cost += 25*np.minimum(0,gaps-.012)**2
+    cost[(gaps<.002) & (gaps.max(1,keepdims=True)>=.002)] = np.inf
+    selected = _joint_path(cost,circle)
+    preferred = filtered(selected,2)-center
+    radial = preferred-u*(u*preferred).sum(1,keepdims=True)
+    direction = np.where(np.linalg.norm(radial,axis=1,keepdims=True)>1e-8,
+                         normalize(radial),v)
+    smooth = center+direction*radius
+    safe = arm_torso_gap(body,side,smooth,wrist)>=.002
+    return np.where(safe[:,None],smooth,selected)
+
+
+def _joint_path(cost,poses,penalties=None):
+    """Least-cost sequence of elbow positions or paired elbow/wrist positions."""
     parents = []
     merit = cost[0]
-    for i in range(1,len(circle)):
-        distance = circle[i,:,None]-circle[i-1,None,:]
+    for i in range(1,len(poses)):
+        distance = poses[i,:,None]-poses[i-1,None,:]
         transitions = merit[None,:]+4*(distance**2).sum(2)
+        if penalties and i-1 in penalties:
+            transitions += penalties[i-1]
         parents.append(transitions.argmin(1))
         merit = cost[i]+transitions.min(1)
     best = [merit.argmin()]
     for row in reversed(parents):
         best.append(row[best[-1]])
-    preferred = filtered(circle[np.arange(len(circle)),best[::-1]],2)-center
-    radial = preferred-u*(u*preferred).sum(1,keepdims=True)
-    direction = np.where(np.linalg.norm(radial,axis=1,keepdims=True)>1e-8,
-                         normalize(radial),v)
-    return center+direction*radius
+    return poses[np.arange(len(poses)),best[::-1]]
+
+
+def _arm_options(body,side,wrist,goal,reach,a,b):
+    """Reverse the IK chain: place the elbow, then meet the fingertip.
+
+    The wrist lies at the intersection of two spheres about the elbow and
+    the grip. When disjoint, extend towards the grip without stretching.
+    """
+    sh = 5 if side=="L" else 6
+    root = body[:,None,sh]
+    # Equal-area directions in the moving chest frame.
+    i = np.arange(256)
+    y = (2*i+1)/len(i)-1
+    angle = i*(np.pi*(3-np.sqrt(5)))
+    r = np.sqrt(1-y*y)
+    directions = np.c_[r*np.cos(angle),y,r*np.sin(angle)]
+    _,basis = chest_frame(body)
+    elbow = root+a*(directions@basis)
+    elbow = np.concatenate((body[:,None,sh+2],elbow),axis=1)
+    delta = goal[:,None]-elbow
+    # Monocular depth is weaker evidence than the image. Offer a second
+    # set with relaxed depth when the calibrated grip is out of reach.
+    relaxed = delta.copy()
+    relaxed[:,:,2] *= .25
+    delta = np.concatenate((delta,relaxed),axis=1)
+    elbow = np.tile(elbow,(1,2,1))
+    d = np.linalg.norm(delta,axis=-1,keepdims=True)
+    axis = normalize(delta)
+    axis = np.where(d<1e-8,normalize(elbow-root),axis)
+    h = np.clip((d*d+b*b-reach[:,None]**2)/np.maximum(2*d,1e-8),-b,b)
+    radial = wrist[:,None]-elbow
+    radial -= axis*(axis*radial).sum(-1,keepdims=True)
+    singular = np.linalg.norm(radial,axis=-1)<1e-8
+    v = axis[singular]
+    radial[singular] = np.cross(v,np.eye(3)[np.argmin(abs(v),axis=1)])
+    tips = elbow+h*axis+np.sqrt(np.maximum(0,b*b-h*h))*normalize(radial)
+    normal,bound = forearm_tangent(body,elbow,tips,.006)
+    adjusted = _limit_cosine(((tips-elbow)/b).reshape(-1,3),normal.reshape(-1,3),
+                             (bound/b).reshape(-1,1),1.)
+    tips = elbow+b*adjusted.reshape(elbow.shape)
+    # Retain the original joint positions as one candidate.
+    tips[:,0] = wrist
+    # Retain a continuous route around the flank when targets switch
+    # between the front and back of the body in consecutive frames.
+    angle = FLANK_ANGLES
+    out = .25 if side=="L" else -.25
+    flank = root+a*normalize(np.c_[np.full_like(angle,out),-np.cos(angle),np.sin(angle)]@basis)
+    low = flank+b*(np.c_[np.zeros_like(angle),-np.cos(angle),np.sin(angle)]@basis)
+    return np.concatenate((elbow,flank),axis=1),np.concatenate((tips,low),axis=1)
+
+
+def _clear_arm(body,side,hand,index,target,a,b):
+    from copycat.physics.armcord import hand_lower_gaps, lower_body_gaps
+    sh = 5 if side=="L" else 6
+    elbow,wrist = body[:,sh+2],body[:,sh+4]
+    bad = arm_torso_gap(body,side)<.001
+    for u in ARM_SAMPLES:
+        hit = arm_torso_gap((1-u)*body[:-1]+u*body[1:],side)<.001
+        bad[:-1] |= hit
+        bad[1:] |= hit
+    if not bad.any():
+        return hand
+    # Keep the adjacent safe samples as fixed endpoints of each repair.
+    active = np.flatnonzero(bad | np.r_[bad[1:],False] | np.r_[False,bad[:-1]])
+    grip = hand[:,index]
+    length = np.linalg.norm(grip,axis=1,keepdims=True)
+    costs,poses = [],[]
+    for first in range(0,len(active),8):
+        ids = active[first:first+8]
+        e,w = _arm_options(body[ids],side,wrist[ids],target[ids],length[ids],a,b)
+        gap = arm_torso_gap(body[ids],side,e,w)
+        pin = target[ids,None]-w
+        axis = _grip_direction(pin,length[ids,None])
+        error = pin-axis*length[ids,None]
+        cost = ((error**2*[12,12,1.5]).sum(-1)+.6*((e-elbow[ids,None])**2).sum(-1)
+                +.6*((w-wrist[ids,None])**2).sum(-1)+20*np.minimum(0,gap-.012)**2)
+        # A lifted knee can occupy the entire route below the shoulder.
+        # Test both the new forearm and the wrist-to-grip span.
+        near = np.zeros_like(cost,dtype=bool)
+        for j,i in enumerate(ids):
+            points = np.stack((e[j],w[j],target[i]-error[j]),axis=1).reshape(-1,3)
+            lower = lower_body_gaps(body[i],points,chest_frame(body[i]),radius=0.)[0].min(0)
+            near[j] = lower[1::3]<.12
+            cost[j] += 160*(np.minimum(0,lower[::3]-RIG["forearmRadii"][0])**2
+                            +np.minimum(0,lower[1::3]-RIG["handShell"]["wristRadii"][0])**2)
+        cost[gap<np.minimum(.003,gap.max(1,keepdims=True))] = np.inf
+        # Keep alternatives around the shoulder, not just the closest
+        # cluster on one side of the chest.
+        best = np.argsort(cost,axis=1)[:,:20]
+        extra = np.broadcast_to(np.arange(-len(FLANK_ANGLES),0),(len(ids),len(FLANK_ANGLES)))
+        best = np.concatenate((best,extra),axis=1)
+        rows = np.arange(len(ids))[:,None]
+        # Resolve the spread of the actual fingers for shortlisted poses
+        # near a knee or hip. A clear grip point alone can hide a palm hit.
+        if hand.shape[1]==21:
+            for j,i in enumerate(ids):
+                pose = body[i].copy()
+                for k in np.unique(best[j]):
+                    if not near[j,k] or not np.isfinite(cost[j,k]):
+                        continue
+                    pose[sh+2],pose[sh+4] = e[j,k],w[j,k]
+                    local = hand[i]
+                    if index:
+                        local = _rotate_hand(local[None],normalize(grip[i:i+1]),axis[j,k][None])[0]
+                    space = hand_lower_gaps(pose,local+w[j,k],side=side).min()
+                    cost[j,k] += 500*min(0,space-.006)**2
+        costs.append(cost[rows,best])
+        poses.append(np.concatenate((e[rows,best],w[rows,best]),axis=2))
+    cost,options = np.concatenate(costs),np.concatenate(poses)
+    fixed = np.c_[elbow,wrist]
+    for run in np.split(np.arange(len(active)),np.flatnonzero(np.diff(active)>1)+1):
+        start,stop = active[run[0]],active[run[-1]]+1
+        lo,hi = max(0,start-1),min(len(body),stop+1)
+        candidates = np.repeat(fixed[lo:hi,None],options.shape[1],axis=1)
+        score = np.zeros(candidates.shape[:2])
+        span = slice(start-lo,stop-lo)
+        candidates[span],score[span] = options[run],cost[run]
+        chosen = _safe_path(body[lo:hi],side,candidates,score)[span]
+        elbow[start:stop],wrist[start:stop] = chosen[:,:3],chosen[:,3:]
+    if index:
+        hand[active] = _rotate_hand(hand[active],normalize(grip[active]),
+                                    _grip_direction(target[active]-wrist[active],length[active]))
+    return hand
+
+
+def _grip_direction(delta,length):
+    # Let depth absorb most of the residual when the target is out of reach.
+    direction = normalize(delta)
+    shifted = delta.copy()
+    shifted[...,2] *= .25
+    return np.where(np.linalg.norm(delta,axis=-1,keepdims=True)>length+.005,
+                    normalize(shifted),direction)
+
+
+def _safe_path(body,side,options,cost):
+    """Check actual linear playback, including both fixed boundaries."""
+    # Check all candidate pairs only for intervals where the best path
+    # cuts through the torso. Each retry resolves at least one new interval.
+    penalties = {}
+    tested = np.zeros(len(body)-1,bool)
+    def clearance(i,start,end):
+        def at(u):
+            pose = (1-u)*body[i]+u*body[i+1]
+            arms = (1-u)*start+u*end
+            return arm_torso_gap(pose,side,arms[...,:3],arms[...,3:])
+        return np.minimum.reduce([at(u) for u in ARM_SAMPLES])
+
+    while True:
+        path = _joint_path(cost,options,penalties)
+        check = np.flatnonzero(~tested)
+        if not len(check):
+            return path
+        blocked = check[clearance(check,path[check],path[check+1])<.001]
+        if not len(blocked):
+            return path
+        for i in blocked:
+            before,after = np.broadcast_arrays(options[i,None,:,:],options[i+1,:,None,:])
+            gaps = clearance(np.array([i]),before.reshape(1,-1,6),
+                             after.reshape(1,-1,6)).reshape(before.shape[:2])
+            penalties[i] = np.where(gaps<.001,100+1000*np.maximum(0,-gaps),0)
+            tested[i] = True

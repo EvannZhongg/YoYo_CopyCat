@@ -35,6 +35,34 @@ def knee_crossing(depths, *, division="4A"):
 
 
 class LowerBodyDiagnostics(unittest.TestCase):
+    def test_hands_overlap_only_between_frames(self):
+        clip = knee_crossing([.2,.2])
+        for frame,x in zip(clip.frames,(-.3,.3),strict=True):
+            wrist = np.array(frame.R[0])+[x,0.,0.]
+            frame.body[9] = tuple(wrist)
+            frame.L = list(map(tuple,hand(wrist,-1,.4)))
+        report = diagnose(clip,substeps=2,at=[0.,.02])
+        self.assertEqual(report["handPairReview"],[])
+        first,mid = report["player"]
+        self.assertGreater(first["handPairClearanceMm"],0)
+        self.assertLess(mid["handPairClearanceMm"],0)
+        self.assertEqual(report["subframes"]["handPairReviewSeconds"],[.02])
+        self.assertEqual(report["subframes"]["minHandPairClearanceMm"],mid["handPairClearanceMm"])
+
+    def test_arm_crosses_chest_only_between_frames(self):
+        clip = knee_crossing([0,0])
+        for frame,z in zip(clip.frames,(-.26,.26)):
+            frame.body[7] = (.14,-.15,z)
+            frame.body[9] = (.11,-.34,z)
+            frame.L = list(map(tuple,hand(np.array(frame.body[9]),-1,.4)))
+        report = diagnose(clip,substeps=2,at=[0.,.02])
+        self.assertEqual(report["armTorsoReview"],[])
+        first,mid = report["player"]
+        self.assertEqual(first["armTorsoClearanceMm"],report["sourceFrames"][0]["armTorsoClearanceMm"])
+        self.assertLess(mid["armTorsoClearanceMm"]["L"],0)
+        self.assertEqual(report["subframes"]["armTorsoReviewSeconds"],[.02])
+        self.assertEqual(report["subframes"]["minArmTorsoClearanceMm"],mid["armTorsoClearanceMm"])
+
     def test_frame_and_summary_include_lower_body_for_both_playback_modes(self):
         for division in ("2A","4A"):
             with self.subTest(division=division):
@@ -91,6 +119,7 @@ class LowerBodyDiagnostics(unittest.TestCase):
         self.assertIsNone(report["ballSurface"]["minSurfaceLowerBodyClearanceMm"])
         self.assertIsNone(report["player"][0]["cordLowerBodyClearanceMm"])
         self.assertIsNone(report["player"][0]["surfaceLowerBodyClearanceMm"])
+        self.assertEqual(report["player"][0]["armTorsoClearanceMm"],{"L":None,"R":None})
         for field in ("handLowerBodyClearanceMm","forearmLowerBodyClearanceMm"):
             self.assertEqual(report["sourceFrames"][0][field],{"L":None,"R":None})
             self.assertEqual(report["player"][0][field],{"L":None,"R":None})

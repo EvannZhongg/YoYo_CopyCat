@@ -11,6 +11,7 @@ from copycat.checks.linecheck import check_frames, compare_lines, enforce, valid
 from copycat.physics.fingers import audit, closest_pairs, contacts, finger_report
 from copycat.physics.dynamics import closest, length_gradient, predict
 from copycat.physics.armcord import arm_gaps
+from copycat.physics.torso import arm_torso_gap
 from copycat.checks.ballcheck import audit_ball, clearance, inspect_surface
 from copycat.playback import sample
 from copycat.checks.review import player_checks
@@ -376,12 +377,9 @@ class RecordedMotion(unittest.TestCase):
                 lo,hi = depth_bounds(pose,visibility[i+int(u>=.5 and i+1<len(visibility))],.03574)
                 z = pose["balls"][0,2]
                 self.assertTrue(lo-.0001<=z<=hi+.0001,(i,u,z,lo,hi))
-                body = pose["body"]
-                across = calibration.normalize(body[5]-body[6])
-                forward = calibration.normalize(np.cross(body[11]+body[12],across))
-                arms = np.linspace(body[7:9],body[9:11],32)
-                gap = (arms@across/.249)**2+(arms@forward/.173)**2
-                self.assertGreater(gap.min(),1,(i,u))
+                for side in "LR":
+                    gap = arm_torso_gap(pose["body"],side)
+                    self.assertTrue(np.isfinite(gap) and gap>0,(i,u,side,gap))
 
     def test_one_cord(self):
         for f in self.clip.frames:

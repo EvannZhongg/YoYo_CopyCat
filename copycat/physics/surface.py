@@ -13,6 +13,7 @@ from copycat.motion import CORD_RADIUS, contact_id, reference
 from copycat.physics.cord import anchor, arc
 from copycat.physics.dynamics import digits
 from copycat.physics.fingers import DISPLAY, closest_pairs, incident_edges, segment_pairs, visits
+from copycat.physics.torso import arm_torso_gap
 
 DIRECTIONS = dict(front=(0,0,1), back=(0,0,-1), right=(1,0,0),
                   left=(-1,0,0), up=(0,1,0), down=(0,-1,0))
@@ -519,7 +520,13 @@ def shift_hand(frame,hand,delta):
     direction = unit(elbow-root-axis*((elbow-root)@axis))
     if np.linalg.norm(direction)<.5:
         return
-    body[sh+2] = (root+axis*h+direction*np.sqrt(max(0.,a*a-h*h))).tolist()
+    candidate = root+axis*h+direction*np.sqrt(max(0.,a*a-h*h))
+    # A cord adjustment must not push the arm back through the chest.
+    pose = np.asarray(body)
+    gap = arm_torso_gap(pose,hand,candidate,target)
+    if gap<.001 and gap<arm_torso_gap(pose,hand):
+        return
+    body[sh+2] = candidate.tolist()
     frame[hand] = (np.asarray(frame[hand])+(target-wrist)).tolist()
     body[sh+4] = frame[hand][0]
 

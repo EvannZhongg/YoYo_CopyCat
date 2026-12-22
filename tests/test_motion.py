@@ -8,6 +8,7 @@ from copycat.motion import Motion, ROOT, CATALOG, weights
 from copycat.analysis.analyze import analyze, lift, chapters, tracks
 from copycat.physics.collision import clearance
 from copycat.physics.surface import solve_surfaces
+from copycat.physics.torso import arm_torso_gap
 
 class Protocol(unittest.TestCase):
     @classmethod
@@ -93,11 +94,9 @@ class Protocol(unittest.TestCase):
                 u = (t-f["t"])/(g["t"]-f["t"])
                 pose = {k:np.array(f[k])*(1-u)+np.array(g[k])*u for k in ("body","L","R","balls")}
                 self.assertAlmostEqual(clearance(pose,.03574,0),pose["balls"][0,2],delta=.002)
-                for e,w in [(7,9),(8,10)]:
-                    forearm = np.linspace(pose["body"][e],pose["body"][w],40)
-                    # Conservative elliptic torso expanded by forearm radius.
-                    gap = (forearm[:,0]/.249)**2+(forearm[:,2]/.173)**2
-                    self.assertGreater(gap.min(),1,(t,e,forearm[gap.argmin()]))
+                for side in "LR":
+                    gap = arm_torso_gap(pose["body"],side)
+                    self.assertTrue(np.isfinite(gap) and gap>0,(t,side,gap))
         self.assertEqual(clip.frames[0].t,0)
         self.assertGreater(clip.frames[0].body[10][2],.21)
 

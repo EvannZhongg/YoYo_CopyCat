@@ -54,6 +54,8 @@ def summary(clip, *, geometry=False):
         issues.update(penetrationFrames=report["penetrationReview"],
                       fingerWarnings=report["fingerReview"], otherStrandWarnings=report["otherStrandReview"],
                       handShellCollisions=report["handShellReview"],
+                        armTorsoCollisions=report["armTorsoReview"],
+                        handPairCollisions=report["handPairReview"],
                       lowerBodyCollisions=report["lowerBodyReview"],
                       armCollisions=[r["frame"] for r in report["sourceFrames"] if r["armClearanceMm"] < 0])
         result["validation"]["geometry"] = "sourceFramesOnly"
