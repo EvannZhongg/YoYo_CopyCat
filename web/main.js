@@ -14,7 +14,7 @@ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 const time=t=>[Math.floor(t/60),Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')
 const precise=t=>time(t)+'.'+String(Math.floor(t*100+.0001)%100).padStart(2,'0')
 const modal=$('#modal'),content=$('#content'),video=$('#original'),seek=$('#seek')
-let clip,id,models,viewer,now=0,active=-1,playing=false,loop='none',last=0,request,notice,slowFrames=0
+let clip,id,models,viewer,now=0,active=-1,playing=false,loop='none',last=0,request,notice
 paint()
 
 function toast(msg){
@@ -64,8 +64,6 @@ function render(t){
 }
 function animate(stamp){
   if(!playing)return
-  slowFrames=stamp-last>60 ? slowFrames+1 : 0
-  if(slowFrames===3)viewer.reduceLoad(true)
   // The preview owns the playback clock. Repeatedly seeking it towards a
   // capped animation delta can leave the two panels many frames apart.
   const comparing=!video.hidden&&!video.error&&(!video.paused||video.ended)
@@ -92,8 +90,6 @@ function toggle(){
 function pause(){
   if(!playing)return
   playing=false;cancelAnimationFrame(request)
-  slowFrames=0
-  viewer.reduceLoad(false)
   sync(true)
   $('#play').innerHTML='<i data-lucide="play"></i>';paint()
 }
@@ -327,7 +323,7 @@ click('reset',()=>{selectView('home');viewer.view()})
 $('#stage').addEventListener('pointermove',e=>{if(e.buttons&&e.target.tagName==='CANVAS')selectView('home')})
 window.addEventListener('keydown',e=>{
   if(!clip||modal.open||e.target.tagName==='SELECT'||e.altKey||e.ctrlKey)return
-  if(e.code==='Space'&&e.target.id==='mirror')return
+  if(e.code==='Space'&&(e.target.id==='mirror'||e.target.matches('[data-layer]')))return
   if(['Space','ArrowRight','ArrowLeft'].includes(e.code)){
     e.preventDefault()
     if(e.code==='Space')toggle()

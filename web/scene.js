@@ -137,9 +137,9 @@ function makeCord(group) {
   }
 }
 
-function figure(scene) {
-  const root=new T.Group(), chest=new T.Group(), head=new T.Group()
-  root.add(chest,head); scene.add(root)
+function makeBody(root) {
+  const chest=new T.Group(), head=new T.Group()
+  root.add(chest,head)
   const rig=manifest.rig
   const shell=mesh(chest,turn(rig.chestProfile),white)
   shell.scale.z=rig.chestScaleZ
@@ -175,7 +175,6 @@ function figure(scene) {
       between(g,body[from],body[to],1)
     })
   }
-  const hands=[]
   for(let i=0;i<2;i++) {
     const sign=i?-1:1
     const shoulder=new T.Group()
@@ -201,9 +200,8 @@ function figure(scene) {
       shoe.rotateY(sign*.12)
       shoe.position.set(0,0,.054).applyQuaternion(shoe.quaternion).add(body[15+i])
     })
-    hands.push(makeHand(root,i))
   }
-  return {root,pose({body,L,R},pins){
+  return body=>{
     chest.position.lerpVectors(body[5],body[6],.5)
     const across=body[5].clone().sub(body[6]).normalize()
     pelvis.position.lerpVectors(body[11],body[12],.5)
@@ -235,8 +233,7 @@ function figure(scene) {
     neck.scale.y*=.64
     neck.scale.z*=.9
     segments.forEach(update=>update(body,across))
-    hands[0](L,body,pins);hands[1](R,body,pins)
-  }}
+  }
 }
 
 function yoyo(spec,index) {
@@ -312,8 +309,7 @@ export function studio(container,models){
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(32,1,.01,32)
   const renderer=new T.WebGLRenderer({antialias:true,alpha:true})
   container.prepend(renderer.domElement)
-  const pixelRatio=Math.min(window.devicePixelRatio,2)
-  renderer.setPixelRatio(pixelRatio)
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2))
   renderer.shadowMap.enabled=true
   renderer.shadowMap.type=T.PCFShadowMap
   const env=new RoomEnvironment(), gen=new T.PMREMGenerator(renderer)
@@ -336,9 +332,11 @@ export function studio(container,models){
   scene.add(grid)
   const model=new T.Group()
   scene.add(model)
-  const rig=figure(model)
+  const body=new T.Group(), hands=new T.Group()
+  model.add(body,hands)
+  const poseBody=makeBody(body), poseLeftHand=makeHand(hands,0), poseRightHand=makeHand(hands,1)
   // Geometry starts at the origin. Keep it hidden until all joints have poses.
-  rig.root.visible=false
+  body.visible=hands.visible=false
   const balls=new T.Group(), cords=new T.Group(), trails=new T.Group()
   model.add(balls,cords,trails)
   const drawCord=makeCord(cords)
@@ -462,7 +460,11 @@ export function studio(container,models){
     current=f
     const active=settings.cord ? fingerContacts(clip.frames[idx].strings,model.scale.x<0) : null
     if(fingers && fingers.textContent!==(active?.text||''))fingers.textContent=active?.text||''
-    rig.root.visible=settings.rig;rig.pose(f,active?.pins)
+    body.visible=settings.rig
+    if(body.visible)poseBody(f.body)
+    poseLeftHand(f.L,f.body,active?.pins)
+    poseRightHand(f.R,f.body,active?.pins)
+    hands.visible=true
     grid.visible=settings.grid
     weight.visible=division.counterweight
     if(weight.visible)poseCounterweight(weight,f.strings[0])
@@ -505,15 +507,6 @@ export function studio(container,models){
   }
   return {settings,show,view,
     mirror(enabled){mirrorModel(model,camera,controls,enabled)},
-    reduceLoad(active){
-      // If frame delivery falls behind, trade shadow resolution for
-      // motion. Restore the detailed frame immediately when paused.
-      const ratio=active?Math.min(pixelRatio,.8):pixelRatio
-      if(renderer.getPixelRatio()===ratio && key.castShadow===!active)return
-      key.castShadow=!active
-      renderer.setPixelRatio(ratio)
-      if(!active)draw()
-    },
     zoom(n){
       camera.position.sub(controls.target).multiplyScalar(n).add(controls.target)
       controls.update()

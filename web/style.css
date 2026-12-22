@@ -13,6 +13,7 @@ header{background:#fff;border-bottom:1px solid var(--border)}
 .inner,nav,.actions,.brand,.panelTitle,.heading>div,h2,.controls,.transport,.options,.hint,.repeatStep,.layers label,.speed{display:flex;align-items:center}
 .inner{height:72px}
 .brand{font:italic 850 25px/1 "Segoe UI",sans-serif;letter-spacing:-1px;gap:6px;white-space:nowrap;color:#141f37}
+.brand img{clip-path:inset(4% 0 0)}
 nav{align-self:stretch;margin-left:clamp(44px,6vw,120px);gap:38px;color:#5c6981}
 nav button{height:100%;position:relative;font-weight:600}
 nav .active{color:var(--blue)}
@@ -175,7 +176,7 @@ progress{width:100%;accent-color:var(--blue)}
  .steps{max-height:560px}nav{gap:18px;margin-left:30px}#help span{display:none}
 }
 @media(max-width:670px){
- :root{--pad:10px}.inner{height:60px}.brand{font-size:19px;gap:2px}.brand svg{width:31px}
+ :root{--pad:10px}.inner{height:60px}.brand{font-size:19px;gap:2px}.brand img{width:34px;height:34px}
  nav{margin-left:auto}#desk,#help{display:none}.actions{margin-left:14px}
  #library,#upload{font-size:13px;gap:5px}#upload{padding:0 10px;height:34px}
  main{margin-top:10px}.player{min-height:465px;height:73dvh}
