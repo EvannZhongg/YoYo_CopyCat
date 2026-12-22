@@ -24,6 +24,7 @@ comparison*.png
 
 /release/
 /.yoyo/
+/.nosis/
 /agent/bootstrap.md
 # Only explicitly tracked example and regression projects belong in the repository.
 /calibrations/*/

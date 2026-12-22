@@ -17,17 +17,31 @@
 
 ## 启动
 
-从 [GitHub Releases](https://github.com/EvannZhongg/YoYo_CopyCat/releases/latest) 下载 Windows x64 安装程序，选择空的个人可写目录。安装向导会创建开始菜单入口，也可以勾选桌面快捷方式。启动 YoYo CopyCat 或双击安装目录中的 `yoyo` 即可打开默认浏览器。程序自动选择本机端口，重复启动会打开同一工作台。
+从 [GitHub Releases](https://github.com/EvannZhongg/YoYo_CopyCat/releases/latest) 下载 Windows x64 安装程序，安装到个人可写目录后启动。程序在系统托盘运行本地服务，并在浏览器打开工作台。工作台数据在安装目录的 `data/`，Agent 工作区默认是 `workspace/`，本机状态在 `.yoyo/`；请选择仅自己可访问的目录。
 
-关闭网页后程序留在系统托盘。点击托盘图标重新打开工作台，右键菜单可以检查更新或退出。网页右上角的电源按钮也能停止服务。正在解析的任务会完成后再退出。Windows 可在「设置 → 应用 → 已安装的应用」卸载，工作台数据、配置与工作区会保留。
+首次启动会加载五组可修改的真实回放并显示 Agent 引导。把提示复制给本机 Agent，由它校验版本和模型、配置工作区并安装 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)。界面默认中文，右上角 ZH / EN 切换语言，可随时在「使用指南」中重新打开引导。更新可在托盘菜单或右上角下载图标中检查。
 
-安装版已包含模型、推理环境、播放器和 CLI。工作台数据在安装目录的 `data/`，Agent 工作区默认是 `workspace/`，本机状态在 `.yoyo/`。请选择仅自己可访问的目录。反馈时请勿打包整个安装目录或配置文件。
+## 本地开发
 
-首次启动会加载五组可修改的真实回放并显示 Agent 引导。复制提示发给本机 Agent，它会读取本机生成的 `agent/bootstrap.md`，校验版本和模型，配置工作区并安装匹配的 Skill。配置成功后显示「Agent 已就绪」。可随时在「使用指南」中重新打开。右上角 ZH / EN 切换界面语言，默认中文。用户自己的动作名称和步骤保留原文。
+Windows、macOS 和 Linux 都支持从源码运行。准备 Node.js 22.12+、npm 和 uv。首次 setup 会自动创建 Python 3.12 虚拟环境并安装依赖，播放器页面用 Vite 构建。
 
-启动后在后台检查一次更新。若有适用版本，点击右上角下载图标，程序校验安装包后启动安装器并关闭服务。选中原目录更新即可保留数据，升级后重新运行 Agent 配置。
+```text
+node yoyo.mjs setup
+node yoyo.mjs build
+node yoyo.mjs models --check
+node yoyo.mjs test
+node yoyo.mjs start
+```
 
-从源码开发请看[开发与打包](docs/development.md)。源码启动命令为 `node yoyo.mjs start`。视频推理和打包需把与[模型清单](models/manifest.json)匹配的 `end2end.onnx` 或 `rtmw.zip` 放入 `models/`，运行 `node yoyo.mjs models --check` 校验。权重不随 Git 仓库提交。
+视频推理和打包需要与[模型清单](models/manifest.json)匹配的 RTMW WholeBody 133（256×192）ONNX 模型，权重不随 Git 仓库提交。下载 OpenMMLab 的 ONNX SDK 包并保存为 `models/rtmw.zip`：
+
+```text
+curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtmw/onnx_sdk/rtmw-dw-l-m_simcc-cocktail14_270e-256x192_20231122.zip
+```
+
+也可以从 [Hugging Face 镜像](https://huggingface.co/CristianLazoQuispe/wholebodypose-weights/resolve/main/rtmpose/rtmw-dw-l-m_simcc-cocktail14_270e-256x192_20231122.onnx) 下载解出的 `end2end.onnx`，保存为 `models/end2end.onnx`。运行 `node yoyo.mjs models --check` 会解压 `rtmw.zip` 并核对 SHA-256。
+
+`node yoyo.mjs start` 会自动重新构建缺失或过期的页面，并支持 `--no-browser` 和 `--port`。更多细节见[开发与打包](docs/development.md)。
 
 ## 练习和对照
 

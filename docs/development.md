@@ -1,6 +1,6 @@
 # 开发与打包
 
-在项目根目录准备 Node.js 22.12+、npm 和 uv。所有平台共用以下命令，首次运行自动创建 Python 3.12 环境。完整实拍测试另需[模型权重](../README.md#getting-started)。
+在项目根目录准备 Node.js 22.12+、npm 和 uv。所有平台共用以下命令，首次运行自动创建 Python 3.12 环境。完整实拍测试另需模型权重，见[本地开发](../README.md#local-development)。
 
 ```text
 node yoyo.mjs setup
@@ -8,6 +8,12 @@ node yoyo.mjs build
 node yoyo.mjs models --check
 node yoyo.mjs test
 node yoyo.mjs start
+```
+
+模型权重不随仓库提交。下载 OpenMMLab 的 RTMW WholeBody 133（256×192）ONNX SDK 包保存为 `models/rtmw.zip`，或从 [Hugging Face 镜像](https://huggingface.co/CristianLazoQuispe/wholebodypose-weights/resolve/main/rtmpose/rtmw-dw-l-m_simcc-cocktail14_270e-256x192_20231122.onnx) 取 `end2end.onnx` 保存为 `models/end2end.onnx`；`node yoyo.mjs models --check` 会解压并核对 SHA-256。
+
+```text
+curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtmw/onnx_sdk/rtmw-dw-l-m_simcc-cocktail14_270e-256x192_20231122.zip
 ```
 
 源码默认在终端运行。用 `node yoyo.mjs start --tray` 测试托盘，`--no-browser` 可禁止自动打开浏览器。安装版默认启用托盘，无桌面环境用 `--no-tray`。用 `node yoyo.mjs status` 查看运行状态、托盘和地址，用 `node yoyo.mjs stop` 停止当前安装的服务。关闭网页不结束进程。

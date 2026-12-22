@@ -17,17 +17,31 @@ Turn a yo-yo practice video into a 3D replay you can rotate, slow down and compa
 
 ## Getting started
 
-Download the Windows x64 installer from [GitHub Releases](https://github.com/EvannZhongg/YoYo_CopyCat/releases/latest). Choose a writable folder and optionally create a desktop shortcut. Launch YoYo CopyCat from the Start menu or double-click `yoyo` in the installation folder. It picks a free local port and opens the workbench in your default browser. Launching it again opens the same workbench.
+Download the Windows x64 installer from [GitHub Releases](https://github.com/EvannZhongg/YoYo_CopyCat/releases/latest), install it in a writable folder and launch YoYo CopyCat. It runs the local service in the system tray and opens the workbench in your browser. Data lives in `data/`, the Agent workspace defaults to `workspace/` and local state is in `.yoyo/` inside the install folder; choose a folder only you can access.
 
-Closing the tab leaves the service running. Click the tray icon to reopen the workbench. Right-click to check for updates or quit. You can also quit with the power button in the workbench. Pending analysis finishes before exit. Uninstalling from Windows Settings preserves your data, configuration and workspace.
+The first launch loads five editable real replays and shows the Agent guide. Copy the prompt to your local Agent to check the version and models, configure the workspace and install the [yoyo-analysis](skills/yoyo-analysis/SKILL.md) Skill. The interface defaults to Chinese; switch languages with ZH / EN in the top-right and reopen the guide any time from "Guide". Check for updates from the tray menu or the download icon in the top-right.
 
-The installed app includes the models, inference runtime, player and CLI. Workbench data lives in `data/` inside the install directory, the Agent workspace defaults to `workspace/`, and local state is in `.yoyo/`. Choose a directory only you can access. Do not package the whole install directory or configuration files when reporting issues.
+## Local development
 
-The first launch loads five editable real replays and shows the Agent guide. Copy the prompt to your local Agent; it reads the generated `agent/bootstrap.md`, checks the version and models, configures the workspace and installs the matching Skill. Once configured, the workbench shows "Agent ready". Reopen the guide any time from "Guide". Use the ZH / EN buttons in the top-right to switch the interface language (Chinese by default). User trick names and steps keep their original text.
+Source development works on Windows, macOS and Linux. Prepare Node.js 22.12+, npm and uv. The first setup creates a Python 3.12 virtual environment and installs the dependencies; the player pages are built with Vite.
 
-After startup the app checks for updates once in the background. When a newer version applies, click the download icon in the top-right; the installer is verified before it starts and the service closes. Update in place to keep your data, then re-run Agent setup after upgrading.
+```text
+node yoyo.mjs setup
+node yoyo.mjs build
+node yoyo.mjs models --check
+node yoyo.mjs test
+node yoyo.mjs start
+```
 
-To work from source, see [Development and packaging](docs/development.md). Start from source with `node yoyo.mjs start`. Video inference and packaging need `end2end.onnx` or `rtmw.zip` matching [models/manifest.json](models/manifest.json) placed in `models/`; run `node yoyo.mjs models --check` to verify. Weights are not committed to Git.
+Video inference and packaging need the RTMW WholeBody 133 (256×192) ONNX model matching [models/manifest.json](models/manifest.json); weights are not committed to Git. Download the OpenMMLab ONNX SDK archive and save it as `models/rtmw.zip`:
+
+```text
+curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtmw/onnx_sdk/rtmw-dw-l-m_simcc-cocktail14_270e-256x192_20231122.zip
+```
+
+Alternatively download the extracted `end2end.onnx` from the [Hugging Face mirror](https://huggingface.co/CristianLazoQuispe/wholebodypose-weights/resolve/main/rtmpose/rtmw-dw-l-m_simcc-cocktail14_270e-256x192_20231122.onnx) and save it as `models/end2end.onnx`. `node yoyo.mjs models --check` extracts `rtmw.zip` and verifies the SHA-256.
+
+`node yoyo.mjs start` rebuilds missing or outdated pages and supports `--no-browser` and `--port`. See [Development and packaging](docs/development.md) for the project structure, solver internals, packaging and updates.
 
 ## Using the workbench
 
