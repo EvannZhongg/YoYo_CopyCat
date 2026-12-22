@@ -1,6 +1,6 @@
 # 开发与打包
 
-在项目根目录准备 Node.js 22.12+、npm 和 uv。所有平台共用以下命令，首次运行自动创建 Python 3.12 环境。完整实拍测试另需[模型权重](../README.md#启动)。
+在项目根目录准备 Node.js 22.12+、npm 和 uv。所有平台共用以下命令，首次运行自动创建 Python 3.12 环境。完整实拍测试另需[模型权重](../README.md#getting-started)。
 
 ```text
 node yoyo.mjs setup
@@ -9,6 +9,8 @@ node yoyo.mjs models --check
 node yoyo.mjs test
 node yoyo.mjs start
 ```
+
+源码默认在终端运行。用 `node yoyo.mjs start --tray` 测试托盘，`--no-browser` 可禁止自动打开浏览器。安装版默认启用托盘，无桌面环境用 `--no-tray`。用 `node yoyo.mjs status` 查看运行状态、托盘和地址，用 `node yoyo.mjs stop` 停止当前安装的服务。关闭网页不结束进程。
 
 修改 `web/` 后重新构建并刷新页面。修改 Python 后重启本地服务。已保存的动作保留生成时的骨架和绳路，需要用原视频重新求解才会更新。测试会在缺少对应实拍素材时跳过相关回归用例。
 
@@ -67,7 +69,7 @@ node yoyo.mjs start
 1. [候选轨迹](../skills/yoyo-analysis/references/CANDIDATES.md)与自动分析共用 extract_pixels。observe 加 `--candidates -d 1A` 时独立存放逐帧估计和待标观测。inspect-calibration 对观测表按原始字节、对标定目录按各层摘要和所选假设生成 baseSha256，支持查询观测表和标定目录。setObservations 允许逐段填表。compile-calibration 校验所选假设并将输入原样保存为新目录。仅采纳显式选中的候选轨迹，优先保留原片实测值，拒绝未审阅的 pending。
 2. [时间线](../skills/yoyo-analysis/references/EDITING.md#修改分层工程)将 visits、events 和 shape 编译为有序路线。显式 ids 区分同指和同轴的多次经过，指面求解在连续命名的帧间沿用同一次经过的绕行先验。未命名的分段窗口给出局部编号。绳形以实际经过之间的自由点表示。arm 在松圈展开时保留袖面锚点，不参与直股编号。apply-patch 使用完整基准摘要并校验整批修改，`--preview` 返回变化的存储键。补丁中 setTimeline 全区间替换，setSupport 和 setShape 只改指定经过或股，setTracks 覆盖轨迹行。关键帧之间会重新插值。
 3. depthOrder 将球与握点或配重的有据前后关系转成允许的深度范围，手部拟合完成后再次核实。编译器把 constraints.lines 和所选假设的 assignments 按帧号、线名合成内部 lineHints。只供复核的线不进入拟合。回放仍为 yoyo/3，不向播放器输出标注 id、证据或候选。
-4. [验收对照](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)将报告绑定到原片、采样轴、标定、观测和回放。compare-reviews 支持相同参考下的局部线位与整片几何比较。相邻帧的显示网格仍按原播放器的接触匹配规则生成，指定股的源帧误差与播放器整绳误差分开报告。
+4. [验收对照](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)将报告绑定到原片、采样轴、标定、观测和回放。compare-reviews 支持相同参考下的局部线位与整片几何比较。相邻帧的显示网格仍按播放器的接触匹配规则生成，指定股的源帧误差与播放器整绳误差分开报告。
 
 [4A 离绳](../skills/yoyo-analysis/references/CALIBRATION.md#自由端)按 `freeEnd` 区分绳尾和球轴。自动路径用 `offstring_contacts` 从连续独立曝光估计托绳及搭轴，沿用常态和零卷绕。标定的 `RopePlan` 把末端手指计入接触变化，`FREE` 仅指向松开的绳尾。重建时绳尾深度先沿用最后一个支点。标定和自动路径共用整绳预算与指面求解。绘制时根据中间 Y0 访问处理球槽，离绳后保留独立的球心轨迹。
 
@@ -88,12 +90,6 @@ node yoyo.mjs test -p test_arm_anchor.py
 node yoyo.mjs test -p test_skill_diagnose.py
 ```
 
-### 时间线与直接编辑的对照
-
-在「绕臂、铁塔与三角」的 180 帧样片上，给两位 Agent 相同的缺口和搭线指示。要求在 70–83 帧恢复 R7 和三段 toss，在 75–80 帧独立描线。直接编辑组写入 4 个路线键和 6 行观测。时间线组首次提交 setTimeline、setObservations 两项操作，复核后另补一行观测。操作数与数据行数口径不同，不能据此估算耗时。
-
-两组使用同一个求解器。固定观测后，仅改变路线的表达方式，输出回放逐字节一致。两组各自描线时，用同一份原始标定运行 review，再用 compare-reviews 的 `--frames 75:80` 比较。六帧平均每帧最大线位误差分别为 4.03 像素和 6.04 像素。时间线组复核第 75 帧的拖影后降到 5.43 像素。两组均无支点不符。六帧都只部分可见，整片可完整双向验收的 34 帧均在区间外。这个案例验证了局部修改能表达给定约束，未证明自主识别接触或描线精度有提升。
-
 ## 分析与回放
 
 播放器在按画面插值时对各组共用 `web/contact.js` 的腕部、掌面和拇指根部避让。源帧保留导入坐标，帧间修正受接触点和材料长度限制。绕腕段额外保护前臂弧线。
@@ -106,7 +102,7 @@ node yoyo.mjs test -p test_skill_diagnose.py
 
 - 人体用固定骨长、双臂逆运动学和躯干避让。双耳、双眼与鼻尖共同确定头部朝向。默认是站姿，脚踝出画时依据膝盖估计站距，无法据此复原真实步法。
 - 手部在同一个掌部坐标系内拟合 21 个点。食指到小指的指根保持固定间距，拇指单独对掌。求解器同时考虑关键点置信度、标定握点、指关节活动范围和邻帧姿态。未挂指近距优先移动自由绳段，再调整指关节。
-- `surface.wrap` 对持续折返的指面接触保留入线与出线次序。在 `adaptive` 模式中，只要一侧的相邻接触保持不变，另一侧搭轴或脱轴时仍保留原来的切线次序。严格等长模式在相邻接触变化时保留两种候选绕向，以同时满足绳长与身体避让。详见[指面接触](finger-contact.md)。
+- `surface.wrap` 对持续折返的指面接触保留入线与出线次序。在 `adaptive` 模式中，只要一侧的相邻接触保持不变，另一侧搭轴或脱轴时仍保留上一帧的切线次序。严格等长模式在相邻接触变化时保留两种候选绕向，以同时满足绳长与身体避让。详见[指面接触](finger-contact.md)。
 - `armcord.hand_shell_gaps` 根据 `rig.handShell` 检查整段绳线与腕部、掌面和拇指根部的净距。`fingers.hand_shell_penetrations` 只豁免本绳系绳关节内的连续出线，按手侧和绳序报告最深穿透。各组的 `fitSurfaceLength` 按两端相邻边到掌面、腕部和拇指根部的净距限制球槽长度补偿，不依赖绕腕标记。各组共用 `ballcheck.hand_sweep_review`，按相对弧长对齐相邻两次绘制的折点，在两条绳路与手姿的中间位置复用掌面和指骨检查。结果分别写入 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，按绳序、源帧区间和手侧或手指保留最深记录。穿入超过一个绳径时记录为换侧复核项，滑绳或快速绕行可能使中间位置偏离真实路径。用[掌面与手腕诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)区分源帧、帧间中心线与球槽补偿后的实际绘制绳。
 - `armcord.hand_lower_gaps(body, hand, side=side)` 和 `forearm_lower_gaps(body, side)` 分别检查手、前臂与下半身的净距。每行对应一个下半身碰撞体，每列对应一段手部或前臂几何，单位为米。指段按整段胶囊检查，掌壳和前臂按相邻截面的支撑面检查。尺寸与播放器共用 `rig.handShell`、`geometry.fingerRadiiMm`、`rig.forearmRadii` 和 `rig.limbShell`。后者的轮廓行依次为近端半径系数、远端半径系数、相对骨段中点的轴向位置（以骨长为单位）。诊断按左右侧输出源帧和指定时刻的毫米值，只供复核姿态。
 - 求解器在时间上按从绳头量起的弧长配对粒子，前后扫过整段，联合处理重力、惯性、弯曲、局部伸缩和绳长。按画面模式把放出长度用作上限，严格守恒模式要求等长。[直股诊断](rope-reconstruction.md)区分标注误差、求解形状和播放器插值。跳转或反向拖动不依赖上一张渲染画面。
@@ -180,14 +176,14 @@ node yoyo.mjs publish --video practice.mp4 --motion replays/practice/final.json
 
 ### 原生安装包
 
-在各目标系统准备原生 Node.js、Python 3.12 的 Tk 支持、模型和前端依赖。按本机系统与架构分别构建。请使用独立发行的 Node 二进制，避免依赖只在构建机存在的动态库。
+在各目标系统准备原生 Node.js、模型和前端依赖。Windows 构建使用 [Inno Setup 7](https://jrsoftware.org/isdl.php)，需要可从 PATH 找到编译器 ISCC，或用环境变量 `ISCC` 指向其完整路径。其他系统使用 Python 3.12 的 Tk 支持。按本机系统与架构分别构建。请使用独立发行的 Node 二进制，避免依赖只在构建机存在的动态库。
 
 ```text
 node yoyo.mjs package
 node yoyo.mjs verify-package release/<安装程序文件名>
 ```
 
-`package` 使用 PyInstaller 生成离线运行目录和图形安装器，可用 `-o` 指定输出目录。安装器只替换受管的 CLI 和 `_internal/`，保留数据、配置与工作区。模型、Skill、播放器采样运行时、五组资源及匹配标定随包分发。源码构建、测试和打包命令仅面向开发者。验包在独立临时目录中静默安装，运行真实视频分析、复核与发布，再次安装并检查数据保留。发布前在各目标平台验证安装界面、双击启动、系统签名与第三方组件、权重和视频的再分发授权。
+`package` 使用 PyInstaller 生成离线运行目录，可用 `-o` 指定输出目录。Windows 通过 `installer.iss` 构建当前用户安装向导，安装器、CLI 和托盘共用 `web/logo.png`。模型、Skill、播放器采样运行时、五组资源及匹配标定随包分发。验包在独立临时目录中静默安装，检查单实例、真实视频分析、复核、发布、退出和覆盖安装。Windows 验包跳过快捷方式与系统注册，并检查托盘状态和卸载后的数据保留。发布前在各目标平台验证安装界面、双击启动、系统签名与第三方组件、权重和视频的再分发授权。随安装器和更新清单一起发布自动生成的 `SHA256SUMS.txt`。
 
 ### 版本与更新
 

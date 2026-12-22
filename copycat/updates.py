@@ -24,7 +24,7 @@ def select(manifest, target):
         return dict(version=version, sha256=asset["sha256"], target=target)
 
 
-def check():
+def check(*, manual=False):
     if not runtime.FROZEN:
         return
     try:
@@ -32,6 +32,8 @@ def check():
         with urlopen(RELEASES + "/latest/download/updates.json", timeout=6) as response:
             return select(json.loads(response.read(65536)), target)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        if manual:
+            raise ValueError("Update check failed") from None
         logging.info("No update information available")
 
 
@@ -51,7 +53,7 @@ def install(item):
             if digest.hexdigest() != item["sha256"]:
                 raise ValueError("Incorrect installer checksum")
             installer.chmod(0o700)
-            subprocess.Popen([installer, "--suggest", runtime.HOME], cwd=folder)
+            subprocess.Popen([installer, f"/DIR={runtime.HOME}"], cwd=folder)
         except Exception:
             installer.unlink(missing_ok=True)
             folder.rmdir()

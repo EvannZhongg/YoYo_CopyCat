@@ -82,9 +82,9 @@
 
 visible 要求完整描线、遮挡圆列表与正容差。partial 和 uncertain 的误差只作提示。review 用途的线不参与拟合，只有事先留出且没有据此调整其他输入时，才可用作独立检查。详见[逐线证据](../skills/yoyo-analysis/references/LINE_EVIDENCE.md)。
 
-## 一次受控试算
+## 假设对照示例
 
-对「绕臂、铁塔与三角」的 180 帧样片，[假设文件](../calibrations/2438113e5d5fa0fcd999b0e7a113d00692dcbefd883e05670dc11e0e89c72674/hypotheses.json)保留默认解释 main，另有对照解释 late。只将第 70–73 帧改成 R10 经 L7 到 Y0，L7 到 Y0 之间保留 toss，第 74 帧恢复原路线。该试验相当于推迟 R7 搭线。两版都用 1.16 米、338 像素/米、adaptive，按每个帧间隔八等分复核。
+对「绕臂、铁塔与三角」的 180 帧样片，[假设文件](../calibrations/2438113e5d5fa0fcd999b0e7a113d00692dcbefd883e05670dc11e0e89c72674/hypotheses.json)保留默认解释 main，另有对照解释 late。只将第 70–73 帧改成 R10 经 L7 到 Y0，L7 到 Y0 之间保留 toss，第 74 帧恢复原路线。该对照相当于推迟 R7 搭线。两种解释都用 1.16 米、338 像素/米、adaptive，按每个帧间隔八等分复核。
 
 | 指标 | main | late |
 | --- | ---: | ---: |
@@ -93,8 +93,8 @@ visible 要求完整描线、遮挡圆列表与正容差。partial 和 uncertain
 | 全片可做双向线位检查的帧数 | 34 / 180 | 34 / 180 |
 | 双向检查超限帧数 | 0 | 0 |
 
-原解释的局部拟合较好。争议区间有一帧 partial、三帧 uncertain，没有可直接比较的共同直股，且描线参与了拟合。两版均通过全片可做双向检查的 34 帧，这个结果无法验证第 70 帧是否真的搭上右食指。
+默认解释的局部拟合较好。争议区间有一帧 partial、三帧 uncertain，没有可直接比较的共同直股，且描线参与了拟合。两种解释均通过全片可做双向检查的 34 帧，这个结果无法验证第 70 帧是否真的搭上右食指。
 
-### 复现对照
+### 复现步骤
 
 按[标准流程](../skills/yoyo-analysis/SKILL.md#标准流程)使用对应实拍样片和样片标定目录，分别选 `--hypothesis main` 与 `--hypothesis late`。保持相同的采样参数，分别输出动作和原片报告，再按[报告对照](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)选择 `--frames 70:73`。

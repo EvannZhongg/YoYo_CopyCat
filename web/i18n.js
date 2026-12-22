@@ -2,6 +2,9 @@ import lessons from './lessons.json' with {type:'json'}
 
 // Chinese is the source language. Translate UI text before inserting user data.
 const english = {
+  '退出 YoYo CopyCat':'Quit YoYo CopyCat', '退出':'Quit', '正在退出':'Quitting',
+  '退出会停止本地服务，正在解析的任务会先完成。只关闭网页可让服务继续运行。':'Quitting stops the local service after pending analysis finishes. Close just this tab to keep it running.',
+  '可以关闭此标签页。下次使用时请重新启动 YoYo CopyCat。':'You can close this tab. Launch YoYo CopyCat again to reopen the workbench.',
   'YoYo CopyCat · 悠悠球招式研习室':'YoYo CopyCat · Yo-yo studio',
   '练习台':'Practice', '我的招式':'My tricks', '使用指南':'Guide', '上传视频':'Upload video',
   '下载并安装更新':'Download and install update', '下载中…':'Downloading…',

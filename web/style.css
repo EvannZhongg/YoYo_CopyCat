@@ -121,7 +121,9 @@ dialog a,.link{color:var(--blue);text-decoration:none;font-size:14px}
 .fields input::placeholder{color:var(--muted);font-size:13px}
 dialog .primary{width:100%}
 dialog footer{display:flex;justify-content:space-between;margin-top:18px}
-dialog:has(.clip-list){width:min(570px,94vw)}
+dialog:has(.clip-list){width:min(600px,94vw)}
+#quit:hover{color:#b93226}
+#confirmQuit{width:auto}
 .division-filters{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin-bottom:12px}
 .division-filters button{height:38px;border-radius:7px;font-size:14px;gap:6px}
 .division-filters button:hover,.entry:hover,.rename:hover{background:#f5f8ff}
@@ -129,11 +131,18 @@ dialog:has(.clip-list){width:min(570px,94vw)}
 .division-filters span{font-size:12px;font-variant-numeric:tabular-nums;color:#63728a}
 .clip-list{list-style:none;margin:0;padding:0;max-height:50dvh;overflow-y:auto}
 .clip-list li,.rename-form{display:flex;align-items:center;min-height:57px;gap:10px}
-.clip-list li{border-bottom:1px solid var(--border)}
+.clip-list li{border-radius:9px;padding-inline:4px;gap:4px}
+.clip-list li:has([aria-current]){background:#edf3ff}
+.clip-list li:hover{background:#f5f8ff}
+.clip-list li>button:not(.entry){width:36px;height:36px}
+.clip-list svg{width:17px;height:17px}
+.clip-list .rename:hover{background:#e2ebff;color:var(--blue)}
+dialog:has(.clip-list) footer{border-top:1px solid var(--border);padding-top:16px;margin-top:12px}
 .clip-list button:focus-visible,.rename-form input:focus-visible{outline-offset:-3px}
 .entry{flex:1;min-width:0;text-align:left;padding:13px 8px;gap:12px;border-radius:7px}
-.entry b{color:var(--blue);font-size:14px}
-.entry span{overflow:hidden;text-overflow:ellipsis;flex:1}
+.entry b{color:#50617b;font-size:13px;background:#edf1f8;min-width:32px;text-align:center;border-radius:6px;padding:3px}
+.entry[aria-current] b{background:var(--blue);color:white}
+.entry span{overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
 .entry[aria-current] span{color:var(--blue);font-weight:650}
 .entry time{font-size:13px;font-variant-numeric:tabular-nums;color:#63728a}
 .clip-list button:not(.entry){font-size:14px;padding:8px 6px;border-radius:6px}
@@ -230,7 +239,7 @@ main:has(#empty:not([hidden])){grid-template-columns:1fr}
   .languages button{padding-inline:5px;line-height:24px}
   .brand{font-size:17px}
 }
-@media(max-width:550px){
+@media(max-width:600px){
   .inner{height:auto;min-height:60px;flex-wrap:wrap;padding-block:10px;row-gap:10px}
   nav{margin-left:auto}
   .actions{width:100%;margin:0;gap:16px}

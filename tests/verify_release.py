@@ -9,7 +9,7 @@ import time
 from urllib.request import build_opener, ProxyHandler
 
 
-def verify(installer, scratch):
+def verify(installer, scratch, inno=False):
     manifest = json.loads((installer.parent / "updates.json").read_bytes())
     version = manifest["version"]
     target = installer.name.removeprefix(f"YoYo-CopyCat-{version}-").split("-Setup")[0]
@@ -18,7 +18,9 @@ def verify(installer, scratch):
             raise ValueError("Installer checksum mismatch")
     with TemporaryDirectory(dir=scratch, prefix="verify-") as tmp:
         home = Path(tmp) / "YoYo 安装"
-        subprocess.run([installer, "--directory", home], check=True)
+        silent = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/VERIFY=1"]
+        install = [installer, *(silent + [f"/DIR={home}"] if inno else ["--directory", home])]
+        subprocess.run(install, check=True)
         cli = home / ("yoyo" + installer.name.split("-Setup")[-1])
 
         def run(*args):
@@ -41,6 +43,11 @@ def verify(installer, scratch):
                     break
                 time.sleep(.2)
             port = json.loads(session.read_bytes())["port"]
+            status = json.loads(run("status"))
+            if not status["running"] or (inno and not status["tray"]) or "token" in status:
+                raise ValueError(status)
+            if run("start", "--no-browser") != status["url"]:
+                raise ValueError("Duplicate launch failed")
             opener = build_opener(ProxyHandler({}))
 
             def get(path):
@@ -64,22 +71,34 @@ def verify(installer, scratch):
             result = json.loads(run("publish", "--video", video, "--motion", motion))
             if not result["video"] or result != dict(get("clips")[0], url=result["url"]):
                 raise ValueError(result)
-            print("Installation, model, Agent, analysis, review and publication passed")
+            print("Installation, single instance, model, Agent, analysis, review and publication passed")
+            if json.loads(run("stop"))["running"] or service.wait(timeout=30) or session.exists():
+                raise ValueError("Shutdown failed")
+            if json.loads(run("stop"))["running"]:
+                raise ValueError("Repeated shutdown failed")
         finally:
-            service.terminate()
-            service.wait(timeout=30)
+            if service.poll() is None:
+                service.terminate()
+                service.wait(timeout=30)
         sentinel = work / "preserve.txt"
         sentinel.touch()
-        subprocess.run([installer, "--directory", home], check=True)
+        subprocess.run(install, check=True)
         if not sentinel.exists() or not motion.exists() or not json.loads(run("status"))["ready"]:
             raise ValueError("Upgrade did not preserve state")
         print("Reinstall preserved data, workspace and configuration")
+        if inno:
+            uninstaller, = home.glob("unins*" + cli.suffix)
+            subprocess.run([uninstaller, *silent], check=True)
+            if cli.exists() or not sentinel.exists() or not motion.exists() or not Path(cfg["skill"]).exists():
+                raise ValueError("Uninstall failed to preserve user files")
+            print("Uninstall removed program files and preserved user files")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("installer", type=Path)
+    parser.add_argument("--inno", action="store_true")
     args = parser.parse_args()
     scratch = Path("scratch").resolve()
     scratch.mkdir(exist_ok=True)
-    verify(args.installer.resolve(), scratch)
+    verify(args.installer.resolve(), scratch, args.inno)

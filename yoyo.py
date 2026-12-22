@@ -28,9 +28,11 @@ def parser():
     sub = p.add_subparsers(dest="command", required=True)
     start = sub.add_parser("start")
     start.add_argument("--no-browser", action="store_true")
+    start.add_argument("--tray", action=argparse.BooleanOptionalAction, default=runtime.FROZEN)
     start.add_argument("--port", type=int, default=0)
     sub.add_parser("scratch")
     sub.add_parser("status")
+    sub.add_parser("stop")
     setup = sub.add_parser("configure")
     setup.add_argument("--agent", choices=("codex", "claude", "local"), required=True)
     setup.add_argument("--workspace", type=Path)
@@ -126,7 +128,9 @@ def run(args):
     command = args.command
     if command == "start":
         from server import start
-        return start(args.port, not args.no_browser)
+        return start(args.port, not args.no_browser, args.tray)
+    if command == "stop":
+        return emit(runtime.stop())
     if command == "scratch":
         path = runtime.workspace() / "scratch"
         path.mkdir(parents=True, exist_ok=True)

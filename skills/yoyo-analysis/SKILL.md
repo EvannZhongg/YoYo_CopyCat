@@ -1,6 +1,6 @@
 ---
 name: yoyo-analysis
-description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/3 回放。从原片、记录 ID 或动作文件追踪球位、双杯、分段球轴与绳路，复核搭脱、滑移、身体绕行和穿插。支持双绳交叉与回旋、离绳抛接、自由绳尾及配重交接。
+description: 分析、修订或校验 1A–5A 悠悠球视频与回放时使用。适用于从原片、工作台记录 ID 或 yoyo/3 动作文件生成、修订或检查 YoYo CopyCat 三维回放，标定球轴、追踪绳路，复核搭脱、滑移、身体绕行和穿插，处理双绳交叉与回旋、离绳抛接、自由绳尾及配重交接，以及发布回放。用户提到 $yoyo-analysis 或要求处理悠悠球招式时触发。
 ---
 
 # 悠悠球招式分析
@@ -29,6 +29,8 @@ description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Copy
 | 改已有动作的步骤、导入导出 | 全部。读[步骤文字](references/EDITING.md#修改动作步骤)和[动作协议与接口](references/PROTOCOL.md) |
 
 ## 标准流程
+
+用 `node yoyo.mjs status` 检查模型、工作目录和服务状态。发布前确认 `running` 为真。关闭浏览器后服务仍可在系统托盘运行。发布完成后保留服务，只有用户明确要求退出时才执行 `node yoyo.mjs stop`。
 
 先创建独立的工作目录。始终在指定工作区运行命令，中间产物只放在 scratch/ 或 replays/ 下。
 

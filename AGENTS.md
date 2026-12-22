@@ -9,7 +9,7 @@
 - 平台差异集中在这几处，其他模块不得出现 `sys.platform`、`os.name`、`process.platform` 等判断：
   - `yoyo.mjs`：环境创建、`npm` 在 Windows 的 shell 差异、命令转发；
   - `requirements.txt`：用 PEP 508 环境标记（`sys_platform`、`platform_machine`）选择平台依赖；
-  - 打包脚本只接受入口提供的目标、运行时路径、后缀和参数化输出目录。构建和验包分别使用 `node yoyo.mjs package` 和 `node yoyo.mjs verify-package <安装包>`。
+  - 打包脚本只接受入口提供的目标、运行时路径、后缀、安装器参数和参数化输出目录。Windows 安装向导和系统集成集中在 `installer.iss`，禁止卸载用户数据或工作区。构建和验包分别使用 `node yoyo.mjs package` 和 `node yoyo.mjs verify-package <安装包>`。
 - 不把 `.venv/`、`node_modules/`、`dist/`、`data/`、`scratch/`、测试视频、打包产物提交或跨系统拷贝。跨平台协作时各系统分别执行 `node yoyo.mjs setup`。
 - 新增平台或分发形态时，优先增加适配层（入口参数、依赖标记、打包目标配置），不要复制核心求解、检查或前端逻辑。
 

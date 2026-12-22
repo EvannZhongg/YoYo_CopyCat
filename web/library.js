@@ -1,4 +1,5 @@
 import {t,en,translate} from './i18n.js'
+import {createElement, Pencil, Trash2} from 'lucide'
 // The list stays mounted during edits so filtering, scroll and playback survive a rename.
 export function mountLibrary(root, {divisions, rows, current, open, rename, remove, precise}) {
   const filters = root.querySelector('.division-filters')
@@ -21,7 +22,8 @@ export function mountLibrary(root, {divisions, rows, current, open, rename, remo
       const label=t(key)
       const control = document.createElement('button')
       control.className = style
-      control.textContent = label
+      control.title = label
+      control.append(createElement(style === 'rename' ? Pencil : Trash2))
       control.setAttribute('aria-label', label + ' ' + row.name)
       control.onclick = () => {
         if (saving) return

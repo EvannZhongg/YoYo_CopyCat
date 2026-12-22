@@ -41,7 +41,7 @@ class Distribution(unittest.TestCase):
 
     def test_offline_bundle_whitelist(self):
         names = {file.relative_to(ROOT).as_posix() for file in package_release.runtime_files()}
-        self.assertTrue({"web/sample.mjs", "web/groove.js", "agent/template.md",
+        self.assertTrue({"web/logo.png", "web/sample.mjs", "web/groove.js", "agent/template.md",
                          "skills/yoyo-analysis/SKILL.md", "LICENSE"} <= names)
         self.assertFalse(any(n.startswith(("data/", ".yoyo/", "scratch/", "replays/")) for n in names))
         self.assertEqual({n for n in names if n.startswith("resources/")},
@@ -108,6 +108,29 @@ class Desktop(unittest.TestCase):
         self.assertEqual(self.client.get("/api/status").json()["published"], row)
         self.assertNotIn(server.token, self.client.get("/api/status").text)
 
+    def test_stale_session_cannot_be_used(self):
+        runtime.store("service.json", dict(port=1, token="invalid", tray=True))
+        self.assertFalse(runtime.status()["running"])
+        self.assertEqual(runtime.stop(), {"running": False})
+        with runtime.FileLock(runtime.STATE / "service.lock"):
+            info = runtime.status()
+            self.assertTrue(info["running"] and info["tray"])
+            self.assertNotIn("token", info)
+
+    def test_stop_requires_same_origin_action_or_cli_authorization(self):
+        url = "/api/stop"
+        with patch.object(server.app.state, "server", create=True) as service:
+            service.should_exit = False
+            action = {"X-YoYo-Action": "stop"}
+            self.assertEqual(self.client.post(url).status_code, 401)
+            self.assertEqual(self.client.post(url, headers=action).status_code, 401)
+            self.assertEqual(self.client.post(url, headers={**action, "Origin": "https://example.org"}).status_code, 403)
+            self.assertFalse(service.should_exit)
+            for headers in ({**action, "Origin": "http://testserver"}, {"Authorization": "Bearer " + server.token}):
+                service.should_exit = False
+                self.assertEqual(self.client.post(url, headers=headers).status_code, 200)
+                self.assertTrue(service.should_exit)
+
     def test_update_selection(self):
         data = dict(version="99.10.0", platforms={"target": {"sha256": "a"*64}})
         self.assertIsNone(updates.select(data, "other"))
@@ -131,4 +154,4 @@ class Desktop(unittest.TestCase):
             updates.install(dict(item, sha256=hashlib.sha256(binary).hexdigest()))
             command, = launch.call_args.args
             self.assertEqual(command[0].read_bytes(), binary)
-            self.assertEqual(command[1:], ["--suggest", runtime.HOME])
+            self.assertEqual(command[1:], [f"/DIR={runtime.HOME}"])

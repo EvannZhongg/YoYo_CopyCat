@@ -2,10 +2,10 @@ import {t,en,translate,setLanguage} from './i18n.js'
 import {expandMotion} from './motion.js'
 import {mountLibrary} from './library.js'
 import {studio} from './scene.js'
-import {createIcons,Box,FolderOpen,CircleHelp,Upload,Mouse,Scan,Plus,Minus,RotateCcw,
+import {createIcons,Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,
   StepBack,Play,Pause,StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,
   Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy} from 'lucide'
-const icons={Box,FolderOpen,CircleHelp,Upload,Mouse,Scan,Plus,Minus,RotateCcw,StepBack,Play,Pause,
+const icons={Box,FolderOpen,CircleHelp,Upload,Power,Mouse,Scan,Plus,Minus,RotateCcw,StepBack,Play,Pause,
   StepForward,PictureInPicture2,ChevronDown,Repeat,Maximize,ListVideo,Repeat1,Layers,PersonStanding,Spline,Orbit,Grid3x3,X,FileVideo,FlipHorizontal,Download,Copy}
 const paint=()=>createIcons({icons})
 const $=s=>document.querySelector(s)
@@ -160,6 +160,17 @@ function dialog(title,html){
   content.innerHTML=html;translate(content);paint()
   if(!modal.open)modal.showModal()
 }
+function outsideLibrary(event){
+  if(event.target!==modal||!content.querySelector('.clip-list'))return false
+  const {left,right,top,bottom}=modal.getBoundingClientRect()
+  return event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom
+}
+let pressedOutside=false
+modal.addEventListener('pointerdown',event=>{pressedOutside=outsideLibrary(event)})
+modal.addEventListener('click',event=>{
+  if(pressedOutside&&outsideLibrary(event))modal.close()
+  pressedOutside=false
+})
 function showError(err){
   
   dialog('无法完成操作','<p class="error">'+esc(err.message)+'</p><button class="primary" id="retry">重新选择文件</button>')
@@ -361,12 +372,29 @@ document.addEventListener('click',async event=>{
     location.replace(url)
   }catch(error){toast(error.message)}
 })
+let stopping=false
+click('quit',()=>{
+  dialog('退出 YoYo CopyCat',`
+    <p>退出会停止本地服务，正在解析的任务会先完成。只关闭网页可让服务继续运行。</p>
+    <footer><button id="cancelQuit">取消</button><button id="confirmQuit" class="primary">退出</button></footer>`)
+  click('cancelQuit',()=>modal.close())
+  click('confirmQuit',async()=>{
+    try{
+      await api('stop',{method:'POST',headers:{'X-YoYo-Action':'stop'}})
+      stopping=true
+      dialog('正在退出','<p>可以关闭此标签页。下次使用时请重新启动 YoYo CopyCat。</p>')
+      $('#close').hidden=true
+      modal.oncancel=event=>event.preventDefault()
+    }catch{toast(t('本地服务暂时不可用'))}
+  })
+})
 click('update',async()=>{
   const button=$('#update')
   button.disabled=true
   toast(t('下载中…'))
   try{
     await api('update',{method:'POST',headers:{'X-YoYo-Action':'install'}})
+    stopping=true
     dialog('下载并安装更新','<p>安装程序已启动，请在安装完成后重新打开应用。</p>')
   }catch{
     button.disabled=false
@@ -456,6 +484,7 @@ async function init(){
   if(state.welcome)agentSetup()
   let pending
   async function refresh(){
+    if(stopping)return
     try{
       const next=await api('status')
       if(next.published?.id!==state.published?.id)pending=next.published

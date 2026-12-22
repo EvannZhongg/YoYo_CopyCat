@@ -19,10 +19,12 @@ opencv-python-headless==5.1.0.95 ; sys_platform != "darwin"
 opencv-python-headless==4.12.0.88 ; sys_platform == "darwin"
 opentelemetry-api==1.46.2
 packaging==26.4
+pillow==13.0.0
 protobuf==7.37.1
 pydantic==2.14.4
 pydantic-core==2.50.5
 python-multipart==0.0.37
+pystray==0.19.5
 starlette==1.11.2
 sympy==1.14.0
 typing-extensions==4.16.0

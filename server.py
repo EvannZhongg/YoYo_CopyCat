@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Annotated
 
-from copycat import assets, runtime, updates
+from copycat import assets, runtime, tray, updates
 import imageio_ffmpeg
 from fastapi import Request, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
@@ -277,7 +277,9 @@ async def local_only(request: Request, call_next):
     origin = request.headers.get("origin")
     if origin and origin != f"http://{request.headers.get('host')}":
         return JSONResponse({"detail": "Invalid origin"}, 403)
-    if request.url.path == "/api/publish" and not secrets.compare_digest(
+    browser_stop = (request.url.path == "/api/stop" and origin and
+                    request.headers.get("x-yoyo-action") == "stop")
+    if request.url.path in ("/api/publish", "/api/stop") and not browser_stop and not secrets.compare_digest(
             request.headers.get("authorization", "").encode(), f"Bearer {token}".encode()):
         return JSONResponse({"detail": "Invalid session"}, 401)
     return await call_next(request)
@@ -301,6 +303,9 @@ def preferences(language: str | None = None, welcomed: bool = False):
         if welcomed:
             prefs["welcomed"] = True
         runtime.store("preferences.json", prefs)
+    icon = getattr(app.state, "icon", None)
+    if icon and language:
+        icon.update_menu()
     return prefs
 
 
@@ -363,17 +368,27 @@ def install_update(request: Request):
     return {"started": True}
 
 
-def start(port, open_browser):
+@app.post("/api/stop")
+def stop():
+    app.state.server.should_exit = True
+    return {"stopping": True}
+
+
+def start(port, open_browser, use_tray=False):
     import uvicorn
     runtime.STATE.mkdir(mode=0o700, exist_ok=True)
     lock = FileLock(runtime.STATE / "service.lock")
     try:
         lock.acquire(timeout=0)
     except Timeout:
-        active = runtime.read("service.json")
+        for _ in range(100):
+            active = runtime.active_session()
+            if active:
+                break
+            time.sleep(.1)
         if not active:
             raise ValueError("YoYo CopyCat is starting")
-        url = f"http://127.0.0.1:{int(active['port'])}"
+        url = active["url"]
         print(url)
         if open_browser:
             webbrowser.open(url)
@@ -389,18 +404,36 @@ def start(port, open_browser):
             config = uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False)
             server = app.state.server = uvicorn.Server(config)
 
+            def check_updates():
+                global latest
+                latest = updates.check(manual=True)
+                return latest
+
+            icon = app.state.icon = tray.create(url, stop, check_updates) if use_tray else None
+
             def on_start():
                 global latest
                 while not server.started:
+                    if server.should_exit:
+                        return
                     time.sleep(.05)
-                runtime.store("service.json", dict(port=port, token=token))
+                if server.should_exit:
+                    return
+                runtime.store("service.json", dict(port=port, token=token, tray=bool(icon and icon.visible)))
                 print(url, flush=True)
                 if open_browser:
                     webbrowser.open(url)
-                latest = updates.check()
+                if not latest:
+                    latest = updates.check()
 
-            Thread(target=on_start, daemon=True).start()
-            server.run(sockets=[sock])
+            def serve():
+                Thread(target=on_start, daemon=True).start()
+                try:
+                    server.run(sockets=[sock])
+                finally:
+                    queue.shutdown(wait=True)
+
+            tray.run(icon, serve, stop)
     finally:
         session.unlink(missing_ok=True)
         lock.release()

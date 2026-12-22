@@ -88,7 +88,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--suggest", type=Path, default=Path.home() / "YoYo CopyCat")
     parser.add_argument("--directory", type=Path)
-    args = parser.parse_args()
+    import sys
+    args = parser.parse_args(["--suggest=" + a[5:] if a.startswith("/DIR=") else a for a in sys.argv[1:]])
     if args.directory:
         install(args.directory)
     else:

@@ -71,13 +71,14 @@ function main() {
       run(process.execPath, ['--test', ...readdirSync('tests').filter(f => f.endsWith('.test.js')).map(f => join('tests', f))])
       break
     case 'verify-package':
-      py('tests/verify_release.py', ...args)
+      py('tests/verify_release.py', ...(windows ? ['--inno'] : []), ...args)
       break
     case 'package':
       build()
       run('uv', ['pip', 'install', '--python', python, '-r', 'requirements-build.txt'])
       py('package_release.py', '--target', process.platform + '-' + process.arch,
-         '--node', process.execPath, '--suffix', windows ? '.exe' : '', ...args)
+         '--node', process.execPath, '--suffix', windows ? '.exe' : '',
+         ...(windows ? ['--iscc', process.env.ISCC || 'ISCC', '--architecture', process.arch] : []), ...args)
       break
     default:
       if (!command || command === '--help') {
