@@ -162,6 +162,8 @@ node yoyo.mjs quality before.json after.json
 
 `resources/examples/` 按清单中的组别各存一对原片与动作。只在首次启动导入，创建普通记录并复用相同摘要的视频。删除全部后工作台显示空状态。更换资源时保留原片摘要对应的标定并同步 `web/lessons.json`。不要从用户的 `data/` 批量收集素材。
 
+仓库只跟踪与发行样例和仓库回归视频匹配的标定工程。其他 `calibrations/<原片 SHA-256>/` 目录默认只保存在本机，仍可按摘要自动匹配。更换发行样例时同步纳入对应标定，并检查旧标定是否仍被测试或文档使用。
+
 ### 配置与发布
 
 安装版的可执行文件不带参数时启动工作台，带参数时执行同一 CLI。首次启动生成 `agent/bootstrap.md`。按引导执行版本检查、`status` 和一条 `configure` 命令。默认 Codex 安装到用户目录下的 `.agents/skills/`，Claude Code 安装到 `.claude/skills/`，其他平台用 `local` 写入安装目录的 `agent/skills/` 并读取返回的 Skill 路径。可用 `--skills-dir` 指定 Skill 父目录，安装版用 `--workspace` 指定工作区。不会覆盖其他来源的同名 Skill。
