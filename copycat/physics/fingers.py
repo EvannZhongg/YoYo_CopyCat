@@ -230,6 +230,41 @@ def sampled_penetrations(a,b,u,xyz,cord=0):
     return penetrations(pose,np.asarray(xyz),a["strings"][cord],cord)
 
 
+def palm_contacts(frame,xyz,path):
+    """Each hand's closest shell contact, excluding only the initial tie exit."""
+    from copycat.physics.armcord import hand_shell_gaps
+    if len(xyz)<2:
+        return
+    xyz = np.asarray(xyz,float)
+    for side in "LR":
+        points = xyz
+        first,start = 0,0.
+        if path[0]==side+"10":
+            # Exempt just the contiguous piece inside the tie joint. A long
+            # first edge can cross the palm after it leaves that joint.
+            radius = DISPLAY[2]
+            first = incident_edges(xyz,0,radius).stop-1
+            if np.linalg.norm(xyz[first+1]-xyz[0])<radius:
+                continue
+            edge = xyz[first+1]-xyz[first]
+            v = xyz[first]-xyz[0]
+            along = v@edge
+            start = (np.sqrt(along**2+(edge@edge)*(radius**2-v@v))-along)/(edge@edge)
+            points = xyz[first:].copy()
+            points[0] += start*edge
+        gaps,u,normal = hand_shell_gaps(side,frame[side],points)
+        j = int(gaps.argmin())
+        along = u[j] if j else start+(1-start)*u[j]
+        yield side,first+j,along,gaps[j],normal[j]
+
+
+def hand_shell_penetrations(frame,xyz,path,cord=0):
+    """Worst wrist, palm or thumb-saddle intersection per hand and cord."""
+    return [dict(side=side,cord=cord,segment=j,along=round(float(u),6),
+                 clearanceMm=clearance_mm(gap))
+            for side,j,u,gap,_ in palm_contacts(frame,xyz,path) if gap < -TOLERANCE]
+
+
 def finger_report(frame):
     bound = [NAMES[k] for k in sorted(set().union(*(contacts(path) for path in frame["strings"])))]
     ordered,hits = [],[]
@@ -730,14 +765,14 @@ def audit(frames,division,steps=8):
     hand_min,forearm_min = (dict.fromkeys("LR",np.inf) for _ in range(2))
     pose_review = []
     count,exceptions,drift = 0,[],0.
-    other,transitions,collisions = [],[],[]
+    other,transitions,collisions,shell_hits = [],[],[],[]
     cords = range(len(frames[0]["strings"]))
     batches = ((cord,i,paths) for cord in cords for i,paths in intervals(frames,division,steps,cord=cord))
     for cord,i,paths in batches:
         a,b = frames[i:i+2]
         _,changed,rows = interval_contacts(a,b,paths,cord=cord)
         attached = {NAMES[k] for f in (a,b) for path in f["strings"] for k in contacts(path)}
-        closest = {}
+        closest,shell = {},{}
         for u,pose,xyz,_,error in rows:
             count += 1
             body_gap = body_gaps(pose["body"],xyz)[0]
@@ -766,6 +801,12 @@ def audit(frames,division,steps=8):
                 name = hit["digit"]
                 if name not in closest or hit["distanceMm"]<closest[name]["distanceMm"]:
                     closest[name] = dict(between=[i,i+1],fraction=u,**hit)
+            for hit in hand_shell_penetrations(pose,xyz,a["strings"][cord],cord):
+                side = hit["side"]
+                if side not in shell or hit["clearanceMm"]<shell[side]["clearanceMm"]:
+                    shell[side] = dict(between=[i,i+1],fraction=u,
+                                       t=round(a["t"]+u*(b["t"]-a["t"]),6),**hit)
+        shell_hits.extend(shell.values())
         collisions.extend(closest.values())
         for name,hit in closest.items():
             if name in attached:
@@ -775,6 +816,7 @@ def audit(frames,division,steps=8):
             exceptions.append(dict(between=[i,i+1],cord=cord,nearMm=near))
     return dict(samples=count,maxLengthErrorMm=float(drift*1000),fingerReview=exceptions,
                 otherStrandReview=other,transitionReview=transitions,penetrations=collisions,
+                handShellPenetrations=shell_hits,
                 minArmClearanceMm=round(float(arm_min)*1000,3),
                 minCordLowerBodyClearanceMm=clearance_mm(lower_min),
                 lowerBodyFailedSeconds=sorted(lower_hits),

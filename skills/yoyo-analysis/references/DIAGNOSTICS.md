@@ -2,7 +2,7 @@
 
 先用 `node yoyo.mjs validate scratch/run-example/motion.json` 检查待复核文件。按任务选择检查，输出使用新文件名。
 
-**仅凭动作 JSON 检查几何。** 第一个命令适用于全部组别，检查源帧、逐球位移、十指接触与绳对身体各部位的净距。第二个命令用于 1A、3A、4A、5A 快速交接或穿插复核，同时检查帧间与指定秒数。按任务选一条，替换示例时刻。
+**仅凭动作 JSON 检查几何。** 两个命令均适用于全部组别。第一个命令检查源帧、逐球位移、十指接触与绳对身体各部位的净距。第二个命令还检查帧间与指定秒数，适合复核快速交接或穿插。按任务选一条，替换示例时刻。
 
 ```text
 node yoyo.mjs diagnose scratch/run-example/motion.json --report "scratch/run-example/geometry.json"
@@ -11,7 +11,7 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 0.05 -
 
 **[4A 离绳](OFFSTRING.md)。** 在接绳、离绳和绳尾松开或接回的前后分别抽样。用 `inspect --fields balls,strings,fingers,phase,wound,unresolved` 复核球心、Y0 访问、末指和绳长。对照 `player` 的实际绘制绳和 `ballSurface` 的净距。球离绳期间继续看球位，末端手指离开后核对自由绳尾轨迹。
 
-**3A 双绳。** [双球分析](DUAL.md)中，`player` 每个时刻有两行，按 `cord` 区分。核对 `ballSweep` 及 `ballSurface.pairs` 四种组合。样本数包含两根绳，不能当作视频帧数。
+**2A、3A 双绳。** [双球分析](DUAL.md)中，`player` 每个时刻有两行，按 `cord` 区分。核对 `ballSweep` 及 `ballSurface.pairs` 四种组合。样本数包含两根绳，不能当作视频帧数。对 [2A 连续回旋](DUAL.md#2a-连续回旋)，在每次换向前后比对两条绳各自的 `phase`、`wound` 和 `unresolved`。
 
 对照 `validate-calibration` 与 `diagnose` 的 `crossMountRuns`。每段 `startFrame` 至 `endFrame` 含首尾，`cords` 列出经过对方球轴的绳序，0 对应 R10，1 对应 L10，空数组表示该段没有跨轴。检查两段之间的空帧及换股时是否有一根绳持续搭轴。与 `interlockGaps` 分开读，只拿到动作文件时也能查跨轴。
 
@@ -27,7 +27,7 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 0.05 -
 node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration "scratch/run-example/project" --substeps 32 --report "scratch/run-example/review.json" -o "scratch/run-example/projection.mp4"
 ```
 
-选分支时追加与 analyze 相同的 --hypothesis 名称。使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，分层三栏为原片、观测和回投，双绳为原片和两绳各自的回投。`supportAudit.mismatches` 按 `frame`、`cord` 记录支点差异。3A 不做逐线验收，`coverage.verificationStatus` 为 `unavailable`，不使用 `compare-reviews`。两种工具在 1A、3A、4A、5A 下均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
+分层工程选分支时追加与 analyze 相同的 `--hypothesis` 名称。使用默认标定时省去 `--calibration` 及路径。视频输出 `-o` 可省略，分层三栏为原片、观测和回投，双绳为原片和两绳各自的回投。`supportAudit.mismatches` 按 `frame`、`cord` 记录支点差异。双绳工程不做逐线验收，`coverage.verificationStatus` 为 `unavailable`，不使用 `compare-reviews`。`diagnose` 和 `review` 均支持 `--substeps 2…128` 和 `--at 秒数 [秒数…]`。使用 `--at` 时加 `--report`，时间不超过 `frames[-1].t`，即使 `duration` 更长也一样。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。
 
 ### 球轴是否符合原片
 
@@ -57,6 +57,19 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 出现异常先复核球心、指姿、接触前后帧和绳的绕行面。检查脱线后是否误留支点，重合股是否漏记一次经过，再核对弧长、松圈和卷绕量。重新求解后同时查原片回投。即使没有穿透，遮挡处的前后顺序仍需注明证据和不确定性。
 
+### 掌面与手腕
+
+逐段检查绳股与腕部、掌面和拇指根部的净距。只豁免本绳在系绳中指关节内连续出线的一小段。第一条长边离开该关节后的部分、回股和另一根绳仍要检查。另查[手指与绳股](#手指与绳股)及前臂净距。
+
+| 检查位置 | 读取结果 |
+| --- | --- |
+| 源帧 | `summarize --geometry` 的 `issues.handShellCollisions` 列出帧号。`diagnose` 和 `review` 用 `handShellReview` 列出帧号，`sourceFrames[].handShellPenetrations` 给出详情 |
+| 帧间中心线 | 加 `--substeps` 后查看 `subframes.handShellPenetrations`，每个区间按绳序和手侧保留穿透最深的内点 |
+| 球槽补偿后的绘制绳 | `ballSurface.handShellPenetrations` 同时覆盖源帧和帧间。按 `t`、`between`、`fraction` 定位最深样本 |
+| 指定秒数 | 用 `--at` 比对 `player[].cordHandShellPenetrations`（中心线）和 `player[].handShellPenetrations`（实际绘制绳） |
+
+`cord` 为零基绳序，`side` 为被测手的骨架侧。沿第 `segment` 段从起点到终点按 `along` 比例定位。净距 `clearanceMm` 已扣除绳半径，负值超过 `fingerTimeline.toleranceMm` 时报告穿透。重采样后段号会改变，比较时对齐时间、绳序和手侧。只有绘制路径异常时，检查入槽股及长度补偿。中心线也异常时，先看掌向、出线口和[绕腕角度](DUAL.md#双绳绕腕)。没有穿透记录仍需对照原片确认绕向。
+
 ### 定位直股扭曲
 
 先看 `review` 的 `straight.review`，按帧和从绳头起的股序查找，均从 0 开始。即使一条线落在另一股附近，也要看同股的结果。
@@ -74,7 +87,7 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 ### 身体绕行
 
-腿下绕行时用 `inspect-calibration --fields tracks,guides` 对照 `legLifts` 和 `bodyWraps`，从正面、侧面核对大腿下方的弧形与进出线。检查抬腿、穿绳、抽出与落脚的顺序。腰臀、双腿和鞋共用一项最小净距，单位为毫米，独立于胸肩。下半身没有可测几何时净距为 null，不能据此判定无穿插。
+分层工程有腿下绕行时，用 `inspect-calibration --fields tracks,guides` 对照 `legLifts` 和 `bodyWraps`，从正面、侧面核对大腿下方的弧形与进出线。检查抬腿、穿绳、抽出与落脚的顺序。腰臀、双腿和鞋共用一项最小净距，单位为毫米，独立于胸肩。下半身没有可测几何时净距为 null，不能据此判定无穿插。
 
 | 检查位置 | 绳与下半身的净距 | 负净距定位 |
 | --- | --- | --- |
@@ -102,7 +115,7 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 2.80 3
 1. **先对时间和球心。** 在几何检查结果中看 `ballTracks` 的 `between`、`maxStepMm`、`zeroConfidenceFrames`，核对首尾、出入画、重复帧和高速段。5A 另看 `weightTrack`，其中 `head`、`ball` 给出相邻帧线性扫掠的配重到头部、球体包围球净距。负值需要复核，`reviewIntervals` 存起帧号。高评分也可能错跟。回投按球心对齐，线位吻合仍需单独核对球心。
 2. **从肩到指尖。** 对齐肩中心，查看正面肘腕和手掌，侧面查前臂穿躯干、球穿手。用 `rig.shinMm`、左右手的 `knuckleSpacingMm`、`fingerLengthErrorMm`、`tipStepMm` 检查骨长、指根和相对手腕的跳变。优先修正尺度、手侧、肘腕和掌向，再调指节。没有抬腿标定时，出画脚步采用站姿估计。
 3. **沿整绳追踪。** 对照 `fingerTimeline.digits` 和 `events`，逐次核实拾取、支撑、滑移、释放。查看 `sourceFrames` 中的 `fingers.contacts`。查两手不同出线口、三角短边、松圈弧顶、入槽股与球后股。交叉或近距本身不足以新增接触。跨过 180° 时检查绕轴是否突然换边。
-4. **检查穿插。** 按[手指与绳股](#手指与绳股)逐项检查，再核对[身体各部位净距](#身体绕行)、`ballSurface.failedSeconds`、球壳与轴承净距。负值提示穿插，轴承允许相切。`substeps=N` 每段取 N−1 个内点，无法排除采样之间的碰撞。若 `subframes.minArmClearanceMm` 为负，在一个 `--at` 后列出多个时刻，加密抽检可疑区间，在 `player[].armClearanceMm` 定位具体手臂和时间。
+4. **检查穿插。** 按[手指与绳股](#手指与绳股)、[掌面与手腕](#掌面与手腕)逐项检查，再核对[身体各部位净距](#身体绕行)、`ballSurface.failedSeconds`、球壳与轴承净距。负值提示穿插，轴承允许相切。`substeps=N` 每段取 N−1 个内点，无法排除采样之间的碰撞。若 `subframes.minArmClearanceMm` 为负，在一个 `--at` 后列出多个时刻，加密抽检可疑区间，在 `player[].armClearanceMm` 定位具体手臂和时间。
 5. **同时检查平滑和保真。** 用 `node yoyo.mjs quality scratch/run-example/free.json scratch/run-example/pickup.json` 比较同片、同时间轴的两份动作 JSON。看每根 `ropes` 的 `turnsOver140`、`secondDifferenceMm` 和接触稳定时的 `stableSecondDifferenceMm`。二阶差分按三帧共同放出的弧长采样，也受真实加速影响。保留有证据的翻绳与接触，优先调整自由绳段。分别核对 `subframes.maxLengthErrorMm` 与 `ballSurface.maxAbsDrawnLengthDeltaMm`、`worstDeltaAt`，后者包含绘制时绕开球壳产生的额外路径。
 6. **有标线才验收线位。** 确认 每球的 `axles[].mismatchedFrames` 为空。记录双向覆盖 `checked/frames`，看 `failed`、每条标线到回投的偏差 `edges`、遮挡外多余线段的偏差 `extra` 和 `player[].passed`。`null` 表示未判定。`reviewQueue` 的弱对比只用于排序。命令成功退出仍可能有超限和穿插。投影误差只度量对标注的拟合。
 

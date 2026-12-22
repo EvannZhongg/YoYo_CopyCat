@@ -3,14 +3,32 @@ import unittest
 
 import numpy as np
 
-from copycat.analysis.analyze import candidates, tracks
-from copycat.motion import ball_profile
+from copycat.analysis.analyze import candidates, lift, tracks
+from copycat.motion import ball_profile, reference
 from copycat.physics.fingers import finger_report
-from copycat.physics.length import candidate_limit
+from copycat.physics.length import candidate_limit, path_length
 from copycat.physics.surface import project
 
 
 class AutoDual(unittest.TestCase):
+    def test_looping_keeps_direct_ties_despite_bright_crossing_strands(self):
+        points = np.zeros((3,133,2))
+        points[:,5,0],points[:,6,0] = 50,-50
+        points[:,7],points[:,8] = [70,38],[-70,38]
+        points[:,9],points[:,10] = [35,45],[-35,45]
+        points[:,11],points[:,12] = [20,130],[-20,130]
+        paths = [(np.array([[x,80],[x,75],[x,72]]),np.ones(3)) for x in (15,-28)]
+        rays = [{tuple(p[i]):(1.,1.,0.) for p,_ in paths} for i in range(3)]
+        frames = lift(points,np.ones((3,133)),paths,[100.]*3,[0,.04,.08],"2A",None,rays,
+                      cord_lengths=[.75,.8])
+        for f in frames:
+            contacts = [[ref for node in path if (ref:=reference(node))] for path in f["strings"]]
+            self.assertEqual(contacts,[["R10","Y0"],["L10","Y1"]])
+            self.assertEqual(f["axes"],[[1,0,0]]*2)
+            self.assertEqual(f["phase"],["normal"]*2)
+            for i,path in enumerate(f["strings"]):
+                self.assertAlmostEqual(path_length(f,path)+f["unresolved"][i],(.75,.8)[i],places=6)
+
     def test_confirmed_extension_limits_only_its_own_mount_proposals(self):
         frames = []
         for i,x in enumerate((.7,.8,.76,.1,.1)):

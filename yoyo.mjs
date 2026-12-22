@@ -60,6 +60,8 @@ function main() {
   setupPython(command === 'setup')
   const py = (...argv) => run(python, ['-X', 'utf8', ...argv])
   switch (command) {
+    case 'session':
+      return py('-m', 'scratch.run-8BZgjM.' + args[0], ...args.slice(1))
     case 'setup':
       if (source) setupFrontend()
       break

@@ -17,6 +17,13 @@ function chestAxes(body){
   return [cross(up,front),up,front]
 }
 
+function ovalGuard(p,axes,radii,pad){
+  const extent=Math.max(...radii)
+  const scaled=axes.map((axis,i)=>axis.map(v=>v/radii[i]))
+  return {a:p,b:p,radius:extent+pad,centers:[],wide:true,
+    extent,scaled,short:radii.indexOf(Math.min(...radii))}
+}
+
 // Match the piecewise leg profile and local ellipsoid frames used by
 // physics/armcord.py. The pelvis can turn independently of the chest.
 function lowerObstacles(body){
@@ -27,15 +34,12 @@ function lowerObstacles(body){
     if(!a||!b||distance(a,b)<1e-8)continue
     const [r,s]=j<13?rig.thighRadii:rig.shinRadii
     const bend=lerp(a,b,rig.legTaperStart)
-    guards.push({a,b:bend,radius:r+pad,centers:[],lower:true},
-      {a:bend,b,radius:r+pad,taper:r-s,centers:[],lower:true})
+    guards.push({a,b:bend,radius:r+pad,centers:[],wide:true},
+      {a:bend,b,radius:r+pad,taper:r-s,centers:[],wide:true})
   }
   if(!body[11]||!body[12])return guards
   function oval(p,axes,radii){
-    const extent=Math.max(...radii)
-    const scaled=axes.map((axis,i)=>axis.map(v=>v/radii[i]))
-    guards.push({a:p,b:p,radius:extent+pad,centers:[],lower:true,
-      extent,scaled,short:radii.indexOf(Math.min(...radii))})
+    guards.push(ovalGuard(p,axes,radii,pad))
   }
   if(distance(body[11],body[12])>1e-8){
     const [x,y,z]=unit(sub(body[11],body[12]))
@@ -190,9 +194,83 @@ export function bones(from,to,index,x){
   return result
 }
 
+const shell=manifest.rig.handShell
+const palmRadius=Math.max(...shell.palmProfile.map(([r])=>r))
+const palmLines=shell.palmProfile.slice(1).map(([r,y],i)=>{
+  const [r0,y0]=shell.palmProfile[i],size=Math.hypot(y-y0,r-r0)
+  const a=(y-y0)/size,b=(r0-r)/size
+  return [a,b,a*r0+b*y0]
+})
+const identity=[[1,0,0],[0,1,0],[0,0,1]]
+
+// The wrist and thumb saddle are ellipsoids. The palm is an elliptical
+// lathe in the same moving basis as scene.js and armcord.hand_shell_gaps.
+function handGuards(hand,tied){
+  const wrist=hand[0],spread=sub(hand[5],hand[17])
+  const forward=sub(lerp(hand[9],hand[13],.5),wrist),normal=cross(spread,forward)
+  const valid=Math.hypot(...normal)>1e-12
+  const up=valid?unit(forward):identity[1],front=valid?unit(normal):identity[2]
+  const width=Math.min(shell.widthScale[1],Math.max(shell.widthScale[0],Math.hypot(...spread)/shell.palmSpread))
+  const palm=[cross(up,front).map(v=>v/width),up,front.map(v=>v/shell.depthScale)]
+  const ring=([,h])=>wrist.map((v,i)=>v+h*up[i])
+  const extent=palmRadius*Math.max(width,shell.depthScale)
+  const pad=cordRadius+.00025
+  const guards=[ovalGuard(wrist,identity,shell.wristRadii,pad),
+    {a:ring(shell.palmProfile[0]),b:ring(shell.palmProfile.at(-1)),radius:extent+pad,
+      extent,palm,wrist,wide:true,centers:[]}]
+  const thumb=lerp(hand[1],hand[2],shell.thumbAlong),length=distance(wrist,thumb)
+  if(length>1e-10){
+    const axis=unit(sub(thumb,wrist))
+    const transverse=unit(cross(axis,Math.abs(axis[0])<.9?identity[0]:identity[1]))
+    guards.push(ovalGuard(lerp(wrist,thumb,.5),[axis,transverse,cross(axis,transverse)],
+      [length*shell.thumbScale,shell.thumbRadius,shell.thumbRadius],pad))
+  }
+  if(tied)for(const g of guards)g.departure=true
+  return guards
+}
+
+// Enter only after the enclosing capsule has hit. Minimize the convex
+// meridian margin on the whole edge, including a crossing between clear ends.
+function palmHit({palm,wrist,extent,radius},p,q,pad){
+  const start=sub(p,wrist),edge=sub(q,p)
+  const x=dot(start,palm[0]),y=dot(start,palm[1]),z=dot(start,palm[2])
+  const dx=dot(edge,palm[0]),dy=dot(edge,palm[1]),dz=dot(edge,palm[2])
+  let nx,ny,nz,margin
+  function slope(t){
+    const a=x+t*dx,b=y+t*dy,c=z+t*dz,r=Math.hypot(a,c)
+    margin=-Infinity
+    let radial
+    for(let i=0;i<palmLines.length;i++){
+      const line=palmLines[i],gap=line[0]*r+line[1]*b-line[2]
+      if(gap>margin){margin=gap;radial=line[0];ny=line[1]}
+    }
+    nx=r<1e-12?0:radial*a/r
+    nz=r<1e-12?radial:radial*c/r
+    return dx*nx+dy*ny+dz*nz
+  }
+  let t=0
+  if(slope(0)<0){
+    t=1
+    if(slope(1)>0){
+      let lo=0,hi=1
+      for(let i=0;i<24;i++){
+        t=(lo+hi)/2
+        if(slope(t)<0)lo=t
+        else hi=t
+      }
+      t=(lo+hi)/2
+      slope(t)
+    }
+  }
+  const n=palm[0].map((v,k)=>nx*v+ny*palm[1][k]+nz*palm[2][k])
+  const scale=Math.hypot(...n),gap=extent+margin/scale
+  if(gap<radius+pad)return {t,gap,normal:n.map(v=>v/scale)}
+}
+
 function guardHit(guard,p,q,pad){
   const {a,b,radius,taper,scaled}=guard
   const hit=approach(a,b,p,q,radius+pad,taper)
+  if(hit&&guard.palm)return palmHit(guard,p,q,pad)
   if(!hit||!scaled)return hit
   // An enclosing sphere is only a broad-phase test. Evaluate the actual
   // tangent-plane clearance at the closest point in unit-sphere space.
@@ -212,19 +290,32 @@ function contacts(path,digits,pad=0){
   // a digit. Every later return and every supported span must stay outside.
   let departure=0
   while(departure<path.length-1&&distance(path[0],path[departure])<radii[2])departure++
+  let cut,exit
   for(let j=0;j+1<path.length;j++)for(const guard of digits){
     const {radius,tie,centers}=guard
     if(tie && j<departure)continue
-    const hit=guardHit(guard,path[j],path[j+1],pad-1e-7)
+    // Exempt only the part inside the tied middle knuckle. A long first
+    // edge can still enter the same palm after leaving that sphere.
+    const trim=guard.departure&&j<departure
+    if(trim){
+      if(j+1<departure||distance(path[0],path[j+1])<radii[2])continue
+      if(!exit){
+        const v=sub(path[j],path[0]),d=sub(path[j+1],path[j]),h=dot(v,d)
+        cut=(Math.sqrt(h*h+dot(d,d)*Math.max(0,radii[2]**2-dot(v,v)))-h)/dot(d,d)
+        exit=lerp(path[j],path[j+1],cut)
+      }
+    }
+    const hit=guardHit(guard,trim?exit:path[j],path[j+1],pad-1e-7)
     if(!hit || centers.some(c=>distance(c,path[j])<radius||distance(c,path[j+1])<radius))continue
-    hits.push({...hit,j,depth:radius-hit.gap,lower:guard.lower})
+    if(trim)hit.t=cut+(1-cut)*hit.t
+    hits.push({...hit,j,depth:radius-hit.gap,wide:guard.wide})
   }
   return hits.sort((a,b)=>b.depth-a.depth)
 }
 
 // Reserve the ball's entry guides and the existing gap outside the tapered
 // arm capsules. Each endpoint may move by at most the whole edge's margin.
-function limits(path,pins,from,to,x,walls,reach,throat){
+function limits(path,pins,from,to,x,walls,reach,throat,wrapped){
   const cap=reach*clamp(Math.min(x,1-x)*16)
   const balls=(from.balls??[]).map((p,i)=>lerp(p,to.balls[i],x))
   // Keep the bearing and throat fixed. Outside the throat the subsequent
@@ -232,8 +323,11 @@ function limits(path,pins,from,to,x,walls,reach,throat){
   const free=path.map(p=>Math.max(0,Math.min(cap,...balls.map(b=>distance(p,b)-throat))))
   for(const i of pins)free[i]=0
   if(from.body&&to.body)for(const j of [5,6,7,8]){
+    // Active tapered guards handle the forearms on a wrist wrap. Freezing
+    // a chord already inside the arm would prevent its outward correction.
+    if(wrapped&&j>=7)continue
     const a=lerp(from.body[j],to.body[j],x),b=lerp(from.body[j+2],to.body[j+2],x)
-    const r=j<=6?.066:.059,s=j<=6?.050:.035
+    const [r,s]=rig.armGuardRadii[j<=6?0:1]
     for(let i=0;i+1<path.length;i++){
       const hit=approach(a,b,path[i],path[i+1],r+cap+.002)
       if(!hit)continue
@@ -334,6 +428,77 @@ export function pairedFolds(path,other,diameter){
 // The same supporting planes as physics/torso.py. The final bearing
 // length correction must not pull a solved bend back through the collar.
 const rig=manifest.rig
+
+// A pickup or release has no complete circle in the interpolated path.
+// The per-cord key set survives the viewer's conversion to and from vectors.
+export const wristTransitions=new WeakSet()
+
+// Wrist guides are ordinary yoyo/3 points. Only match complete circular
+// sections normal to a forearm, never a bend merely close to the wrist.
+export function wristContacts(body,points,keys){
+  const count=rig.wristSegments
+  if(!body || points.length<count+3)return
+  const contacts=new Map()
+  for(const j of [7,8]){
+    if(!body[j]||!body[j+2])continue
+    const elbow=body[j],arm=sub(body[j+2],elbow),size=dot(arm,arm)
+    if(size<1e-12)continue
+    let visit=0
+    for(let i=1;i+count<points.length-1;i++){
+      if(!Array.isArray(keys[i]))continue
+      const along=dot(sub(points[i],elbow),arm)/size
+      if(along<-.0001||along>1.0001)continue
+      const center=lerp(elbow,body[j+2],along),radius=distance(points[i],center)
+      const [a,b]=rig.armGuardRadii[1],gap=radius-(a+(b-a)*along)
+      if(gap<0 || gap>.012)continue
+      const length=distance(points[i],points[i+1])
+      if(length<1e-7)continue
+      const axis=unit(arm),start=sub(points[i],center)
+      let end=i+1,turn=0
+      const turns=[0]
+      for(;end<=i+count;end++){
+        const p=points[end]
+        if(!Array.isArray(keys[end])||Math.abs(dot(sub(p,center),arm))>1e-6*Math.sqrt(size)
+          ||Math.abs(distance(p,center)-radius)>1e-6
+          ||Math.abs(distance(p,points[end-1])-length)>1e-6)break
+        const u=sub(points[end-1],center),v=sub(p,center)
+        const step=Math.atan2(dot(axis,cross(u,v)),dot(u,v))
+        if(turn*step<0)break
+        turn+=step
+        turns.push(turn)
+      }
+      if(end<=i+count)continue
+      for(let k=i;k<end;k++){
+        const key=keys[k]='wrist:'+j+':'+visit+':'+(k-i)
+        contacts.set(key,{j,along,radius,start,turn:turns[k-i]})
+      }
+      visit++
+      i+=count
+    }
+  }
+  return contacts
+}
+
+export function wristPoint(from,to,a,b,x){
+  const elbow=lerp(from.body[a.j],to.body[a.j],x)
+  const wrist=lerp(from.body[a.j+2],to.body[a.j+2],x)
+  const center=lerp(elbow,wrist,a.along+x*(b.along-a.along))
+  // Rotate the entry once for the whole section. Mixing opposite radii
+  // directly would send every point through the wrist at the midpoint.
+  const arm=sub(wrist,elbow)
+  const axis=unit(Math.hypot(...arm)>1e-9?arm:sub(from.body[a.j+2],from.body[a.j]))
+  function project(v){
+    const h=dot(axis,v),r=v.map((p,i)=>p-h*axis[i])
+    if(Math.hypot(...r)>1e-9)return unit(r)
+    return unit(cross(axis,Math.abs(axis[1])<.9?[0,1,0]:[1,0,0]))
+  }
+  const u=project(a.start),v=project(b.start),side=cross(axis,u)
+  const sine=dot(side,v),cosine=dot(u,v)
+  const angle=cosine<0&&Math.abs(sine)<1e-6
+    ? Math.sign(sub(v,u).find(q=>Math.abs(q)>1e-6))*Math.PI : Math.atan2(sine,cosine)
+  const t=a.turn+x*(angle+b.turn-a.turn),radius=a.radius+x*(b.radius-a.radius)
+  return center.map((p,i)=>p+radius*(Math.cos(t)*u[i]+Math.sin(t)*side[i]))
+}
 const chestPlanes=(()=>{
   const normals=[[0,1,0],[0,-1,0]]
   for(let i=1;i<rig.chestProfile.length;i++){
@@ -406,7 +571,18 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
     }
   }
   const obstacles=[...headAndNeck(pose.body),...fingerCapsules(pose,.00045)]
-  const lower=lowerObstacles(pose.body)
+  const guards=lowerObstacles(pose.body)
+  if(pose.foldKeys&&pose.L.length===21&&pose.R.length===21){
+    // Bearing compensation can pull the just-cleared lead into the palm.
+    // Keep the whole circular section fixed and spend only the remaining
+    // clearance of each free edge adjacent to a hand.
+    const keys=source.slice()
+    const wrists=wristContacts(pose.body,source,keys)
+    if(wrists?.size)keys.forEach((key,i)=>{if(wrists.has(key))folds.add(source[i])})
+    if(wrists?.size||wristTransitions.has(pose.foldKeys)){
+      for(const hand of [pose.L,pose.R])guards.push(...handGuards(hand,false))
+    }
+  }
   // Slack used to pay for one bearing must not be taken from the other
   // ball's projected rim or cross-mounted axle.
   for(const ball of pose.balls??[]){
@@ -436,7 +612,7 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
       if(!margin)break
       bound(a,b,r)
     }
-    for(const guard of lower){
+    for(const guard of guards){
       if(!margin)break
       const hit=guardHit(guard,curve[i-1],curve[i],margin)
       if(hit)margin=Math.max(0,hit.gap-guard.radius)
@@ -503,7 +679,7 @@ function sweepCorrections(p,free,active,first){
     if(!delta.has(i))delta.set(i,[0,0,0])
     return delta.get(i)
   }
-  for(const {j,t,normal,depth,lower} of active){
+  for(const {j,t,normal,depth,wide} of active){
     const left=free[j]?1-t:0,right=free[j+1]?t:0
     const w=left*left+right*right
     if(w<1e-6)continue
@@ -515,7 +691,7 @@ function sweepCorrections(p,free,active,first){
       const edge=distance(p[j],p[j+1])
       // A moving thigh can cross a whole run of adjacent samples. Push
       // that run out together, scaling the falloff by the penetration.
-      const spread=lower ? Math.max(.02,depth*1.8) : .02
+      const spread=wide ? Math.max(.02,depth*1.8) : .02
       for(const step of [-1,1]){
         const start=step===1?j+1:j
         let d=edge*(step===1?1-t:t)
@@ -619,9 +795,9 @@ function subdivide(path,pins,hits,digits){
   return {path,pins,hits}
 }
 
-function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat){
+function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat,wrapped){
   const walls=path.map(()=>[])
-  const free=limits(path,pins,from,to,x,walls,reach,throat)
+  const free=limits(path,pins,from,to,x,walls,reach,throat,wrapped)
   const p=path.map(v=>v.slice())
   function move(i,d,amount){
     if(!free[i])return
@@ -690,21 +866,31 @@ function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat){
 
 // Resolve a unilateral contact without changing a source frame. All
 // constraints are reconstructed for this time, independent of play order.
-export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat){
+export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat,wrapRoot){
   // Interpolation cuts chords across a rotating wrap. Resolve those hits
   // with the same pins and material budget as a moving finger.
+  const wrapped=wrapRoot!=null&&from.body&&to.body&&
+    ['L','R'].every(s=>from[s]?.length===21&&to[s]?.length===21)
   if(from.body&&to.body){
     const body=from.body.map((p,i)=>lerp(p,to.body[i],x))
     const guards=headAndNeck(body).map(([a,b,radius])=>({a,b,radius,centers:[]}))
+    if(wrapped){
+      const [r,s]=rig.armGuardRadii[1]
+      for(const [j,side] of [[7,'L'],[8,'R']]){
+        const hand=from[side].map((p,i)=>lerp(p,to[side][i],x))
+        guards.push(...handGuards(hand,wrapRoot===side+'10'))
+        guards.push({a:body[j],b:body[j+2],radius:r+guardPad,taper:r-s,centers:[],wide:true})
+      }
+    }
     digits=digits.concat(guards,lowerObstacles(body))
   }
   const collisions=contacts(curve,digits)
   const excess=p=>exact?Math.abs(length(p)-limit):Math.max(0,length(p)-limit)
   if(!collisions.length && excess(curve)<1e-7)return curve
-  const solve=(c,h,reach)=>solveDigits(c,anchors,from,to,digits,x,limit,exact,excess,h,reach,throat)
+  const solve=(c,h,reach)=>solveDigits(c,anchors,from,to,digits,x,limit,exact,excess,h,reach,throat,wrapped)
   // Preserve every contact and the length constraint while allowing a
   // free span to move by the distance needed to clear a swinging leg.
-  const depth=collisions.find(hit=>hit.lower)?.depth??0
+  const depth=collisions.find(hit=>hit.wide)?.depth??0
   const reach=Math.max(.022,depth*1.6)
   let best=solve(curve,collisions,reach)
   let hits=contacts(best,digits)
@@ -725,7 +911,7 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat){
   const {j,t,normal}=collisions[0],center=lerp(curve[j],curve[j+1],t)
   const dot=n=>n[0]*normal[0]+n[1]*normal[1]+n[2]*normal[2]
   for(const n of [...exits].sort((a,b)=>dot(b)-dot(a))){
-    const {p,move}=lengthConstraint(curve,anchors,from,to,x,limit,exact,excess,reach,throat)
+    const {p,move}=lengthConstraint(curve,anchors,from,to,x,limit,exact,excess,reach,throat,wrapped)
     for(let i=1;i<p.length-1;i++){
       const w=Math.exp(-((distance(p[i],center)/Math.max(.043,2*depth))**2))
       move(i,n,reach*w)
@@ -738,9 +924,9 @@ export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat){
 
 const score=rows=>rows.reduce((s,h)=>s+h.depth**2,0)
 
-function solveDigits(curve,anchors,from,to,digits,x,limit,exact,excess,collisions,reach,throat){
+function solveDigits(curve,anchors,from,to,digits,x,limit,exact,excess,collisions,reach,throat,wrapped){
   const {path,pins,hits}=subdivide(curve,anchors,collisions,digits)
-  const {free,p,move,restore}=lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat)
+  const {free,p,move,restore}=lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat,wrapped)
   let active=hits,best=path,cost=score(active)
   if(excess(path)>1e-7 && restore()){
     best=p.map(v=>v.slice())

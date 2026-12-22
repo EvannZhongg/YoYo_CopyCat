@@ -178,6 +178,24 @@ test('5A keeps the wrap side at 180 degrees without winding up every free orbit'
   assert.ok(Math.abs(angles.at(-1)-radians(10))<1e-10)
 })
 
+test('2A approaches both narrow bearings from the tied hand on each side',()=>{
+  const division=manifest.divisions['2A'], profile=manifest.profiles[division.profile]
+  const pose={balls:[[-.2,0,.45],[.2,0,.45]],axes:[division.defaultAxis,division.defaultAxis],
+    R:Array(21).fill([1,1,1]),L:Array(21).fill([1,1,1]),body:Array(17).fill([1,1,1]),
+    strings:[['R10','Y0'],['L10','Y1']]}
+  pose.R[10]=[-.1,.28,.33]
+  pose.L[10]=[.1,.28,.33]
+  const turns=mountAngles([pose])
+  for(const i of [0,1]){
+    const path=pose.strings[i].map(node=>position(pose,node))
+    const visible=surfacePath(path,i,pose,profile,mountAt(turns,i,0,0))
+    assert.deepEqual(visible[0],path[0])
+    const [x,y,z]=visible.at(-1).map((v,k)=>v-pose.balls[i][k])
+    assert.ok(Math.abs(x)+cordRadius<=profile.gap/2000)
+    assert.ok(Math.abs(Math.hypot(y,z)-axleRadius-cordRadius)<1e-10)
+  }
+})
+
 const paired=manifest.profiles[manifest.divisions['3A'].profile]
 
 function interlock(u,mirror=1,extra=false){

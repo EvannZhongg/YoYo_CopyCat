@@ -1,6 +1,6 @@
 # 从原片提取候选轨迹
 
-在仓库根目录创建工作目录。将示例中的 `scratch/run-example` 换成命令打印的相对路径，`practice.mp4` 换成原片。将 `-d` 换成实际组别（1A、3A、4A、5A）。提取候选需要本地模型。
+在仓库根目录创建工作目录。将示例中的 `scratch/run-example` 换成命令打印的相对路径，`practice.mp4` 换成原片。将 `-d` 后的值换成实际组别（1A–5A）。提取候选需要本地模型。
 
 ```text
 node yoyo.mjs scratch

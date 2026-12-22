@@ -5,7 +5,7 @@ from itertools import islice
 from copycat.analysis.sampling import SamplingPlan, new_exposure, open_video
 from copycat.physics.collision import ball_radius, separate
 from copycat.rig.hand import hand_pose
-from copycat.rig.skeleton import estimate_pose, filtered, normalize
+from copycat.rig.skeleton import estimate_pose, filtered
 from copycat.physics.cord import constrain
 from copycat.physics.length import path_length, validate_options
 from functools import lru_cache
@@ -80,8 +80,9 @@ def candidates(img, prev, p, span, diameter):
     kernel = np.ones((5,5),np.uint8)
     gain = cv2.subtract(grey,cv2.dilate(previous,np.ones((9,9),np.uint8)))
     diff = cv2.absdiff(grey,previous)
+    still = not diff.any()
     hue,s,v = cv2.split(hsv)
-    blue,green,_ = cv2.split(roi)
+    blue,green,red = cv2.split(roi)
     neon = (hue>=20)&(hue<=96)&(cv2.subtract(green,blue)>13)&(v>58)
     thin = cv2.morphologyEx(grey,cv2.MORPH_TOPHAT,kernel)>28
     cord = (neon | thin) & (diff>10)
@@ -90,9 +91,16 @@ def candidates(img, prev, p, span, diameter):
     bright = (neutral&(grey>136)).astype("float32")
     # Include mid-saturation metallic cups between neutral highlights
     # and vivid colours. Retain the hue filter for skin tones.
-    color = (~neutral&(v>135)&(hue>14)&(hue<170)).astype("float32")
+    # Red straddles the HSV seam. Keep saturated cool reds, while excluding
+    # warm skin and weak red casts from the moving hands and face.
+    crimson = ((hue>=170)|(hue<=5)) & (cv2.subtract(red,green)>60) & (cv2.subtract(green,blue)<12)
+    color = ((~neutral&(v>135)&(hue>14)&(hue<170))|crimson).astype("float32")
     moving = np.clip(gain.astype("float32")/85,0,1)
     evidence = (bright+.55*color)*(.16+.79*moving+.3*(diff>45))
+    # A dark red cup can move rapidly with very little luminance gain.
+    # Give compact patches their own contrast cue, including on frame zero.
+    core = cv2.erode(crimson.astype("float32"),np.ones((3,3),np.uint8))
+    evidence += core
     window = max(5,int(dia*1.15)|1)
     scoremap = cv2.boxFilter(evidence,-1,(window,window))
     peak = cv2.dilate(scoremap,np.ones((window,window),np.uint8))
@@ -123,7 +131,9 @@ def candidates(img, prev, p, span, diameter):
         quality = .53*min(1,signal/.27)+.23*min(1,moving[sl].mean()/.29)+.35*min(1,line/2.2)
         quality *= .47+.53*min(1, (bright[sl].mean()+color[sl].mean())/.22)
         quality -= .11*max(0,dist.min()-6)/6
-        if moving[sl].mean()<.024:
+        saturation = min(1.,core[sl].mean()/.2)
+        quality += .42*saturation
+        if moving[sl].mean()<.024 and not (still and saturation>=.5):
             quality *= .55
         xy = center/k+[x,y]
         found.append((float(quality),xy))
@@ -346,7 +356,9 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
     frames = []
     spec = DIVISIONS[division]
     count = spec["count"]
-    max_reach = spec.get("maxReachM")
+    # In a loop the returning ball repeatedly passes a hand in projection.
+    # A crossing or a bright second string is not evidence of a finger mount.
+    infer_mounts = not spec["freeEnd"] and not spec.get("looping")
     freehand = spec["counterweight"]
     active = [False]*count
     mounted = [False]*count
@@ -374,9 +386,7 @@ def lift(points, scores, tracks_, spans, times, division, throw, rays, *,
             start,other = hands[a][10],hands[b][7]
             projected = (track[t]-origin)*[1,-1]*RIG["shoulders"]/span
             ball = np.r_[projected, start[2]+.035]
-            if max_reach and norm(ball-start)>max_reach:
-                ball = start+normalize(ball-start, epsilon=1e-6)*max_reach
-            if spec["lengthSolver"] and not spec["freeEnd"]:
+            if infer_mounts:
                 # Decode reach after the depth and (5A) counterweight tracks
                 # are available. Don't clip a measured ball to a nominal cord.
                 distance = norm(ball-other)

@@ -5,6 +5,7 @@ import numpy as np
 
 from copycat.physics.cord import Groove, anchor, arc, constrain, fit_slack, fit_trace
 from copycat.physics.armcord import arm_gaps, project
+from copycat.physics.surface import recheck_arms
 from copycat.physics.dynamics import motion_target, settle
 from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, GEOMETRY, ball_profile
 from copycat.checks.quality import rope_metrics
@@ -125,6 +126,10 @@ class RopeDynamics(unittest.TestCase):
         body = np.array(f["body"])
         before = positions(f,1)
         self.assertLess(arm_gaps(body,before)[0].min(),0)
+        # A post-contact mesh can re-enter the sleeve even with no
+        # intervening samples. Report the cord that actually hit it.
+        with self.assertRaisesRegex(ValueError, "第 0 帧第 2 根绳"):
+            recheck_arms([f], {"division":"2A"}, None, index=1)
         project(f,index=1)
         after = positions(f,1)
         self.assertGreater(arm_gaps(body,after)[0].min(),0)

@@ -11,7 +11,8 @@ from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, RIG, ball_profile, c
 from copycat.checks.ballcheck import audit_ball, inspect_surface
 from copycat.physics.cord import anchor, arc
 from copycat.physics.length import path_length
-from copycat.physics.fingers import audit, clearance_mm, contact_timeline, finger_report, sampled_penetrations, segment_pairs
+from copycat.physics.fingers import (audit, clearance_mm, contact_timeline, finger_report,
+                                     hand_shell_penetrations, sampled_penetrations, segment_pairs)
 from copycat.physics.surface import section, transport_normal, unit
 from copycat.playback import sample
 from copycat.checks.quality import metrics
@@ -88,7 +89,10 @@ def source_frame(i, frame, radius):
     body = np.asarray(frame["body"])
     paths = [np.array([anchor(frame,k) for k in path]) for path in frame["strings"]]
     gaps = np.min([body_gaps(body,p)[0].min(1) for p in paths],axis=0)
+    shell_hits = [hit for k,path in enumerate(paths)
+                  for hit in hand_shell_penetrations(frame,path,frame["strings"][k],k)]
     return dict(frame=i, t=frame["t"], armClearanceMm=round(float(gaps[:len(LIMBS)].min())*1000, 3),
+                handShellPenetrations=shell_hits,
                 unresolved=frame.get("unresolved"),
                 cordLowerBodyClearanceMm=clearance_mm(gaps[LOWER_BODY].min()),
                 cordTorsoClearanceMm=round(float(gaps[TORSO].min())*1000,3),
@@ -282,6 +286,8 @@ def player_checks(frames, times, *, division, annotate=None):
             row = dict(t=t, between=[i, j], fraction=u, cord=cord, length=item["length"],
                          supportOffsets=support_offsets(a,b,cord,u,drawn),
                          penetrations=sampled_penetrations(a,b,u,item["surface"],cord),
+                         cordHandShellPenetrations=hand_shell_penetrations(hands,item["path"],a["strings"][cord],cord),
+                         handShellPenetrations=hand_shell_penetrations(hands,drawn,a["strings"][cord],cord),
                          armClearanceMm=dict(zip(LIMBS, (gaps[:len(LIMBS)]*1000).round(3).tolist())),
                          cordLowerBodyClearanceMm=clearance_mm(gaps[LOWER_BODY].min()),
                          cordTorsoClearanceMm=round(float(gaps[TORSO].min())*1000,3),
@@ -329,6 +335,7 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
                   fingerTimeline=contact_timeline(frames),
                   supportTurns=support_turns(frames),
                   penetrationReview=[r["frame"] for r in rows if r["fingers"]["penetrations"]],
+                  handShellReview=[r["frame"] for r in rows if r["handShellPenetrations"]],
                   fingerReview=[r["frame"] for r in rows if r["fingers"]["nearMm"]],
                   otherStrandReview=[r["frame"] for r in rows if r["fingers"]["otherStrandNear"]],
                   minArmClearanceMm=min(r["armClearanceMm"] for r in rows),

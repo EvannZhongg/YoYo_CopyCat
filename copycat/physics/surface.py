@@ -355,6 +355,7 @@ def detour(a,b,point,normal,depth,bones,tie):
 def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True, locked=(),
             preserve_depth=False, previous=None):
     """Solve the final mesh. Return the route and next exposure's contact normals."""
+    from copycat.physics.reach import ArmAnchor
     bones = digits(frame)
     path,ids,state = seed(frame,index,marks,prior or {},bones,previous)
     xyz = np.array([anchor(frame,k) for k in path],float)
@@ -437,7 +438,7 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
         lengths = np.linalg.norm(edges,axis=1)
         residual = 0. if budget is None else budget-lengths.sum()
         if abs(residual)<2e-8 or (adaptive and residual>0):
-            return [k if isinstance(k,(str,dict)) else p.round(9).tolist()
+            return [k if isinstance(k,(str,dict,ArmAnchor)) else p.round(9).tolist()
                     for k,p in zip(path,xyz)],state
         # Minimum-norm change at the movable bends. Keep tangents at the
         # surface, the two ends and all visits to the axle in place.
@@ -743,28 +744,37 @@ def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True,su
         recheck_arms(frames,calibration,budgets if adaptive else None)
 
 
-def recheck_arms(frames,spec,budgets):
+def recheck_arms(frames,spec,budgets,*,index=0):
     """A new wrap changes the material correspondence over a moving sleeve."""
-    from copycat.physics.armcord import clear_body
-    from copycat.physics.fingers import finger_report
+    from copycat.physics.armcord import BodyProjectionError, body_gaps, clear_body
+    from copycat.physics.fingers import hand_shell_penetrations, sampled_penetrations
+    from copycat.physics.reach import ArmAnchor
     # A hand correction also moves the elbow. Check the complete swept
     # pose, including catches and head passes without an explicit armSide.
     intervals = list(range(len(frames)-1))
     locked = {}
     for i,f in enumerate(frames):
-        path = f["strings"][0]
+        path = f["strings"][index]
         xyz = np.array([anchor(f,k) for k in path])
         bones = digits(f)
         close = clearance(xyz,*bones).min(1)<.004
+        close |= np.array([isinstance(k,ArmAnchor) for k in path])
         # Even a long chord with both ends far from the hand can be
         # tangent to a finger. Keep both ends of these chords together.
         tie = {"L10":2,"R10":7}.get(path[0])
         touching = penetrations(xyz,bones,tie)[0].min(0)<.001
         close[:-1] |= touching
         close[1:] |= touching
-        close |= np.linalg.norm(xyz-f["balls"][0],axis=1)<.041
+        for ball in f["balls"]:
+            close |= np.linalg.norm(xyz-ball,axis=1)<.041
         locked[i] = np.flatnonzero(close)
-    clear_body(frames,spec,locked,budgets=budgets,intervals=intervals)
+    clear_body(frames,spec,locked,budgets=budgets,intervals=intervals,index=index)
     for i,f in enumerate(frames):
-        if finger_report(f)["penetrations"]:
-            raise ValueError(f"第 {i} 帧绕臂约束与指面冲突，请复核绕行侧或指姿")
+        xyz = np.array([anchor(f,k) for k in f["strings"][index]])
+        if body_gaps(np.asarray(f["body"]),xyz)[0].min() < -1e-6:
+            raise BodyProjectionError(f"第 {i} 帧第 {index+1} 根绳指面绕行后穿过身体，请复核转折点与手臂深度")
+        if sampled_penetrations(f,f,0.,xyz,index):
+            raise ValueError(f"第 {i} 帧第 {index+1} 根绳绕臂约束与指面冲突，请复核绕行侧或指姿")
+        path = f["strings"][index]
+        if any(isinstance(k,ArmAnchor) for k in path) and hand_shell_penetrations(f,xyz,path,index):
+            raise ValueError(f"第 {i} 帧第 {index+1} 根绳绕腕后穿过手掌，请复核入绳角、出绳角及掌向")

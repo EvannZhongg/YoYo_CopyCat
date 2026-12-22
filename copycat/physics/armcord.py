@@ -7,9 +7,28 @@ from copycat.motion import CORD_RADIUS, GEOMETRY, RIG
 
 # Tapered capsules enclose the rendered shells and wrist bands.
 # Include the visible cord radius (scene.js), even on the outer bend.
-RADII = np.array([[.066,.050],[.059,.035]]*2+[[RIG["neckRadius"]]*2])+CORD_RADIUS
+RADII = np.array(RIG["armGuardRadii"]*2+[[RIG["neckRadius"]]*2])+CORD_RADIUS
 WRAP_SEGMENTS = 6
+WRIST_SEGMENTS = RIG["wristSegments"]
 LIMBS = ("LUpperArm","LForearm","RUpperArm","RForearm")
+
+
+def wrist_arc(body,side,along,entry,exit_angle):
+    """Material-ordered contact on a moving, tapered forearm, in degrees."""
+    j = 7+"LR".index(side)
+    elbow,wrist = np.asarray(body)[[j,j+2]]
+    axis = wrist-elbow
+    right = np.cross([0.,1.,0.],axis)
+    if np.linalg.norm(right)<1e-8:
+        raise ValueError("前臂竖直或长度为零，无法确定绕腕起始方向")
+    right /= np.linalg.norm(right)
+    up = np.cross(axis/np.linalg.norm(axis),right)
+    center = wrist-along*axis
+    angles = np.radians(np.linspace(entry,exit_angle,WRIST_SEGMENTS+1))[:,None]
+    # Keep even the inside of each chord outside the collision capsule.
+    radius = np.interp(along,[0.,1.],RADII[1,::-1])
+    radius = (radius+.004)/np.cos((angles[-1,0]-angles[0,0])/(2*WRIST_SEGMENTS))
+    return center+radius*(np.cos(angles)*right+np.sin(angles)*up)
 
 
 def neck_frame(body):
@@ -251,12 +270,30 @@ class BodyProjectionError(ValueError):
     """No length-preserving clearance solution was found for these pins."""
 
 
+def _wrap_gaps(body,p,hands,path):
+    gaps,u,normal = body_gaps(body,p)
+    if hands is None:
+        return gaps,u,normal
+    from copycat.physics.fingers import palm_contacts
+    # A wrist wrap may brush either palm between the forearm and the
+    # phalanges. Add only the active support planes for the two hands.
+    palms = np.full((2,len(p)-1),np.inf)
+    at = np.zeros_like(palms)
+    normals = np.zeros((*palms.shape,3))
+    for side,j,t,gap,n in palm_contacts(hands,p,path):
+        row = "LR".index(side)
+        palms[row,j],at[row,j],normals[row,j] = gap,t,n
+    return np.vstack((gaps,palms)),np.vstack((u,at)),np.vstack((normal,normals))
+
+
 def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=0, budget=None):
     """Distribute a contact reaction and enforce exact length or an upper bound."""
     path = frame["strings"][index]
     body = np.asarray(frame["body"])
     p = np.array([anchor(frame,k) for k in path],float)
-    gaps,u,_ = body_gaps(body,p)
+    from copycat.physics.reach import ArmAnchor
+    hands = frame if any(isinstance(k,ArmAnchor) for k in path) else None
+    gaps,u,_ = _wrap_gaps(body,p,hands,path)
     if not corrections and gaps.min()>=padding:
         return
     target = arc(p)[-1] if budget is None else budget
@@ -291,7 +328,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
         p += np.outer(mobility[:,j]/mobility[j,j],delta)
 
     for _ in range(150):
-        gaps,u,normal = body_gaps(body,p)
+        gaps,u,normal = _wrap_gaps(body,p,hands,path)
         if gaps.min()<padding-.00001:
             arm,j = np.unravel_index(gaps.argmin(),gaps.shape)
             push(j,u[arm,j],normal[arm,j]*(padding-gaps[arm,j]))
@@ -356,7 +393,10 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None,index=0):
     def apply(i, *args, **kwargs):
         f = frames[i]
         budget = budgets[i] if budgets is not None else None
-        project(f,locked.get(i,()),*args,index=index,budget=budget,**kwargs)
+        try:
+            project(f,locked.get(i,()),*args,index=index,budget=budget,**kwargs)
+        except BodyProjectionError as exc:
+            raise BodyProjectionError(f"第 {index+1} 根绳 {exc}") from exc
         if budget is not None:
             f["unresolved"][index] = max(0., budget-path_length(f,f["strings"][index]))
 
@@ -382,7 +422,7 @@ def clear_body(frames,spec,locked,*,budgets=None,intervals=None,index=0):
         if not hits:
             return
         if iteration==max_passes:
-            raise ValueError(f"帧间身体避让未收敛，请复核帧 {sorted(hits)}")
+            raise BodyProjectionError(f"第 {index+1} 根绳帧间身体避让未收敛，请复核帧 {sorted(hits)}")
         corrections = {}
         for i,(gap,u,fraction,normal) in hits.items():
             for j,w in ((i,1-u),(i+1,u)):
@@ -398,6 +438,103 @@ def _rim_extent(before,after,radial,along,u):
     return np.maximum(before*radial+u*along,after*radial-(1-u)*along)
 
 
+def _hand_shell(hand):
+    """Match the hand-local basis, width and thumb saddle in scene.js."""
+    shell = RIG["handShell"]
+    wrist = hand[0]
+    thumb = hand[1]+shell["thumbAlong"]*(hand[2]-hand[1])-wrist
+    spread = hand[5]-hand[17]
+    forward = .5*(hand[9]+hand[13])-wrist
+    normal = np.cross(spread,forward)
+    if np.linalg.norm(normal)>1e-12:
+        forward /= np.linalg.norm(forward)
+        normal /= np.linalg.norm(normal)
+    else:
+        forward,normal = np.eye(3)[1:]
+    axes = np.array([np.cross(forward,normal),forward,normal])
+    width = np.clip(np.linalg.norm(spread)/shell["palmSpread"],*shell["widthScale"])
+    return axes,width,thumb
+
+
+_PALM_RADIUS,_PALM_HEIGHT = np.asarray(RIG["handShell"]["palmProfile"]).T
+# The radius is concave along the forward axis. Each consecutive pair of
+# rings supplies one supporting line in the circular lathe's meridian.
+_PALM_LINES = np.stack((np.diff(_PALM_HEIGHT),-np.diff(_PALM_RADIUS)),axis=1)
+_PALM_LINES /= np.linalg.norm(_PALM_LINES,axis=1)[:,None]
+_PALM_OFFSETS = (_PALM_LINES[:,0]*_PALM_RADIUS[:-1]+_PALM_LINES[:,1]*_PALM_HEIGHT[:-1])
+
+
+def _palm_gaps(wrist,axes,width,xyz):
+    """Minimize the convex meridian margin on each complete strand edge.
+
+    Undo the visual scale for the lathe test. The active tangent's gradient
+    converts the signed gap and outward normal back to world metres.
+    """
+    transform = axes/np.array([width,1.,RIG["handShell"]["depthScale"]])[:,None]
+    local = (xyz-wrist)@transform.T
+    edge = np.diff(local,axis=0)
+
+    def evaluate(points):
+        radius = np.hypot(points[:,0],points[:,2])
+        margins = np.column_stack((radius,points[:,1]))@_PALM_LINES.T-_PALM_OFFSETS
+        k = margins.argmax(1)
+        radial = points/np.maximum(radius[:,None],1e-12)
+        radial[radius<1e-12] = [0.,0.,1.]
+        normal = radial*_PALM_LINES[k,:1]
+        normal[:,1] = _PALM_LINES[k,1]
+        return margins[np.arange(len(k)),k],normal
+
+    # Most short edges attain their minimum at one end. Only bisect where
+    # the directional derivative changes sign inside an edge.
+    _,grad = evaluate(local)
+    left = (edge*grad[:-1]).sum(1)<0
+    right = (edge*grad[1:]).sum(1)>0
+    u = left.astype(float)
+    inside = left & right
+    if inside.any():
+        a,d = local[:-1][inside],edge[inside]
+        low,high = np.zeros(len(a)),np.ones(len(a))
+        for _ in range(24):
+            mid = .5*(low+high)
+            _,n = evaluate(a+mid[:,None]*d)
+            decreasing = (d*n).sum(1)<0
+            low[decreasing] = mid[decreasing]
+            high[~decreasing] = mid[~decreasing]
+        u[inside] = .5*(low+high)
+    gap,grad = evaluate(local[:-1]+u[:,None]*edge)
+    normal = grad@transform
+    scale = np.linalg.norm(normal,axis=1)
+    return gap/scale,u,normal/scale[:,None]
+
+
+def hand_shell_gaps(side,hand,xyz):
+    """Per-edge cord gap (m), edge fraction and outward normal for one hand.
+
+    The ellipsoidal wrist, thumb saddle and flattened palm rotate with the
+    measured rig. Fingers and forearm bands have separate guards. No tied
+    departure exemption is applied to these geometric measurements.
+    """
+    if side not in ("L","R"):
+        raise ValueError("手部标识应为 L 或 R")
+    hand,xyz = np.asarray(hand,float),np.asarray(xyz,float)
+    shell = RIG["handShell"]
+    wrist = hand[0]
+    axes,width,thumb = _hand_shell(hand)
+    parts = [_ellipsoid_gap(wrist,np.eye(3),shell["wristRadii"],xyz),
+             _palm_gaps(wrist,axes,width,xyz)]
+    length = np.linalg.norm(thumb)
+    if length>1e-10:
+        axis = thumb/length
+        tangent = np.cross(axis,np.eye(3)[np.argmin(abs(axis))])
+        tangent /= np.linalg.norm(tangent)
+        basis = np.array([axis,tangent,np.cross(axis,tangent)])
+        radii = np.array([shell["thumbScale"]*length,shell["thumbRadius"],shell["thumbRadius"]])
+        parts.append(_ellipsoid_gap(wrist+.5*thumb,basis,radii,xyz))
+    gaps,u,normal = map(np.stack,zip(*parts))
+    idx = gaps.argmin(0),np.arange(len(xyz)-1)
+    return gaps[idx]-CORD_RADIUS,u[idx],normal[idx]
+
+
 def hand_lower_gaps(body,hand,*,side=None):
     """Signed metres by lower-body shell and hand part, without the cord.
 
@@ -408,7 +545,8 @@ def hand_lower_gaps(body,hand,*,side=None):
     wrist = hand[0]
     fingers = hand[1:].reshape(5,4,3)
     bones = np.stack((fingers[:,:-1],fingers[:,1:]),axis=2).reshape(-1,2,3)
-    thumb = hand[1]+shell["thumbAlong"]*(hand[2]-hand[1])-wrist
+    axes,width,thumb = _hand_shell(hand)
+    lateral,forward,normal = axes
     center = wrist+.5*thumb
     # If the wrists meet, the side supplied by the frame disambiguates the bands.
     index = "LR".index(side) if side is not None else np.linalg.norm(body[9:11]-wrist,axis=1).argmin()
@@ -416,18 +554,7 @@ def hand_lower_gaps(body,hand,*,side=None):
     a = elbow+shell["bandStart"]*(wrist-elbow)
     b = a+shell["bandExtent"]*(wrist-a)
     trim = a+shell["bandTrim"]*(b-a)
-
-    spread = hand[5]-hand[17]
-    forward = .5*(hand[9]+hand[13])-wrist
-    normal = np.cross(spread,forward)
-    if np.linalg.norm(normal)>1e-12:
-        forward /= np.linalg.norm(forward)
-        normal /= np.linalg.norm(normal)
-    else:
-        forward,normal = np.eye(3)[1:]
-    side = np.cross(forward,normal)
-    width = np.clip(np.linalg.norm(spread)/shell["palmSpread"],*shell["widthScale"])
-    radius,height = np.asarray(shell["palmProfile"]).T
+    radius,height = _PALM_RADIUS,_PALM_HEIGHT
     palm = wrist+height[:,None]*forward
 
     # Interleaved connecting edges are not part of the hand. In particular
@@ -446,7 +573,7 @@ def hand_lower_gaps(body,hand,*,side=None):
     gaps[:,17:19] -= np.linalg.norm(np.cross(n[:,17:19],axis),axis=2)*shell["bandRadii"]
 
     planes = n[:,19:]
-    extent = np.hypot(width*(planes@side),shell["depthScale"]*(planes@normal))
+    extent = np.hypot(width*(planes@lateral),shell["depthScale"]*(planes@normal))
     slope = np.diff(height)*(planes@forward)
     gaps[:,19:] -= _rim_extent(radius[:-1],radius[1:],extent,slope,u[:,19:])
     return gaps

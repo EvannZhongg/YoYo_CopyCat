@@ -3,7 +3,7 @@ import numpy as np
 
 from copycat.motion import CORD_RADIUS, GEOMETRY, ball_profile
 from copycat.physics.armcord import LOWER_BODY, TORSO, body_gaps
-from copycat.physics.fingers import clearance_mm as mm, sampled_penetrations
+from copycat.physics.fingers import clearance_mm as mm, hand_shell_penetrations, sampled_penetrations
 
 AXLE = GEOMETRY["axleRadiusMm"]/1000
 STEP = .0002
@@ -102,7 +102,7 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
     failed = {(cord,ball):[] for cord in cords for ball in balls}
     mounted = [r["cords"] for r in cross_mounts for _ in range(r["startFrame"],r["endFrame"]+1)]
     holds = {}
-    deepest = {}
+    deepest,shell_hits = {},{}
     differences = []
     for cord in cords:
         for i,j,t,result in surface_samples(frames,division,steps,cord):
@@ -121,6 +121,11 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
                 missing.add(round(t,6))
                 continue
             body = (1-u)*np.asarray(a["body"])+u*np.asarray(b["body"])
+            hands = {s:(1-u)*np.asarray(a[s])+u*np.asarray(b[s]) for s in "LR"}
+            for hit in hand_shell_penetrations(hands,points,a["strings"][cord],cord):
+                key = cord,i,hit["side"]
+                if key not in shell_hits or hit["clearanceMm"] < shell_hits[key]["clearanceMm"]:
+                    shell_hits[key] = dict(between=[i,j],fraction=u,t=round(t,6),**hit)
             body_gap = body_gaps(body,points)[0]
             neck_min = min(neck_min,body_gap[-2].min())
             gap = body_gap[TORSO].min()
@@ -155,6 +160,7 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
                 minSurfaceLowerBodyClearanceMm=mm(lower_min),lowerBodyFailedSeconds=sorted(lower_hits),
                 minSurfaceTorsoClearanceMm=mm(torso_min),torsoFailedSeconds=sorted(torso_hits),
                 minSurfaceNeckClearanceMm=mm(neck_min),penetrations=list(deepest.values()),
+                handShellPenetrations=list(shell_hits.values()),
                 missingSurfaceSeconds=sorted(missing),maxAbsDrawnLengthDeltaMm=round(abs(worst),3),
                 worstDeltaAt=round(when,6),worstDeltaCord=cord,
                 medianAbsDrawnLengthDeltaMm=round(float(np.median(np.abs([d for d,_,_ in differences]))),3),

@@ -1,20 +1,20 @@
-# 3A 双球分析
+# 2A、3A 双球分析
 
 两根绳共用原片、时钟和人体骨架。全程保持轨迹 0 为 R10 → Y0，轨迹 1 为 L10 → Y1。按画面方向跟随肩、肘、腕，双球交叉时沿入线和出线跟踪，不能按每帧的左右或高低重新编号。不要镜像。
 
 ## 从原片建立标定
 
-以下以 3A 为例。运行 scratch 后把 run-example 换成实际目录，视频名按需替换。输出与不同试算版本分别保存。
+以下以 2A 为例。处理 3A 时，将两处 `-d 2A` 换成 `-d 3A`，`paired.json` 的 `division` 也用 3A。把 `scratch/run-example` 换成 `node yoyo.mjs scratch` 返回的相对路径，视频名按需替换。输出与不同试算版本分别保存。
 
 ~~~text
 node yoyo.mjs scratch
 node yoyo.mjs models --check
-node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 3A
+node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 2A
 node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json --candidates scratch/run-example/frames/candidates.json --frames 0:1
 node yoyo.mjs calibration-schema --layer paired
 ~~~
 
-按[候选说明](CANDIDATES.md)分段核对 `tracks[k].samples` 和 R10、L10。把修正后的两条轨迹分别填到下表的 `ball`，遮挡估计用零分。按 `cups.json` 的 `ball` 与 `frame` 查原片，先定轴再判断跨轴。看起手、两次放绳、手或头遮挡、交会、侧身、片尾及前后独立曝光。沿每只手的系绳端分别追踪。每球放大检查杯缘、轴槽和圆面，参见[球轴识别](AXLE.md)。无可靠证据的交叉保留自由股，不凭相交像素添加搭轴。
+按[候选说明](CANDIDATES.md)分段核对 `tracks[k].samples` 和 R10、L10。把修正后的两条轨迹分别填到下表的 `ball`，遮挡估计用零分。按 `cups.json` 的 `ball` 与 `frame` 查原片，先定轴再判断跨轴。看起手、每次收放、手或头遮挡、交会、侧身、片尾及前后独立曝光。沿每只手的系绳端分别追踪。每球放大检查杯缘、轴槽和圆面，参见[球轴识别](AXLE.md)。无可靠证据的交叉保留自由股，不凭相交像素添加搭轴。
 
 在 scratch/run-example/paired.json 写一份对象。帧号从 0 起，像素按原片左上角为原点，深度以朝向镜头为正。字段类型、长度及范围用上面的 schema 核对。
 
@@ -23,6 +23,7 @@ node yoyo.mjs calibration-schema --layer paired
 | sha256、division、fps、name | 原视频摘要、组别、抽样帧率、动作名。使用原件，按抽取时间轴编号 |
 | pixelsPerMeter、lengthMode | 以已知尺寸估计像素每米。默认 adaptive 按画面，固定整绳约束用 fixed |
 | grips | 每行 [帧号, R10 横坐标, R10 纵坐标, L10 横坐标, L10 纵坐标]。手腕交叉时加密 |
+| handYaw、elbows | 可选，写在顶层，按 L/R 共用一套骨架。`handYaw` 每行 [帧号, 手掌绕竖直轴的转角（度）]，`elbows` 每行 [帧号, 肘横坐标, 肘纵坐标, 权重]。用腕带和肘轮廓复核过腕侧，特别注意双手交叠时掌根的位置 |
 | depth | 每行 [帧号, 肩转角度数, R10 深度, L10 深度, Y0 深度, Y1 深度]，深度单位米。交会前后分别标明近球 |
 | depthOrder | 已知两球前后顺序时，按下面的区间标记约束 Y0 相对 Y1 的深度 |
 | crossMounts | 跨轴时必填。先按原片写出每段持续跨轴的 start、end、evidence，再核对两条路线。区间含两端 |
@@ -39,6 +40,7 @@ node yoyo.mjs calibration-schema --layer paired
 | fingerReturns | 可选。标出本球绕指回股的起止、关节、出槽方向及依据，见下方[绕指双股](#绕指双股) |
 | guides | 可选。导向点名称映射到 [帧号, 横坐标, 纵坐标] 行，按同名节点插入绳路。只在有折返或松圈依据时使用 |
 | guideDepthMm | 可选。逐帧指定本轨迹局部导向点相对本球球心的深度差，例如 `[[24, {"inbound": -30, "returning": 12}]]`。正值靠近镜头。只填本帧路线引用的局部点，未填的点按相邻支点插值。不可单独指定共享穿套点 |
+| bodyWraps | 可选。[绕腕](#双绳绕腕)用 `wrist` 标明手侧、位置和入绳角、出绳角，按名称在本绳路线引用 |
 | behind | 可选。每行 [首帧, 末帧, 遮挡物] 包含两端。head、R、L 描述本球位于头或相应手臂后方，绳线绕臂需另行核查 |
 
 例如第二根绳从 L10 经过对侧食指、折向第一颗球的球槽、最后到 Y1 时，nodes 可以写成下列形式。先在不同帧逐个建立支点，脱离时移除相应项。中间再次遇到本球或同一指节也应保留。沿指段的位置和绕行侧见[指面标注](CALIBRATION.md#指面标注)。
@@ -46,6 +48,61 @@ node yoyo.mjs calibration-schema --layer paired
 ~~~json
 ["L10", {"type":"support","joint":"R7","along":0.5,"side":"auto","evidence":"第 75 帧食指处有折角，手套遮挡绕行侧"}, "Y0", "Y1"]
 ~~~
+
+## 2A 连续回旋
+
+自动初稿保留两根直连绳，仅在片头片尾尝试识别收放。片中多次回卷、再放和真实绕行用上面的双绳标定表达。
+
+1. **逐手找换向。** 从每只手的中指沿出线追到本球，记下出球、远端换向、靠手和再次放出的帧号。一个球绕到另一只手旁时，先对照前后独立曝光中的绳芯和腕部去向。拖影容易覆盖另一颗球，遮挡估计的球位给 0 分。逐球核对换向前后的杯缘和槽缝，标明轴向看不清的区间。默认 X 轴仅供初稿。
+2. **逐绳判收放。** 对照出线长度、球与手的相对深度、球槽和回卷后的再次放出。朝镜头摆动、松圈和绕臂都能缩短手与球在画面中的距离。仅看见投影变短时，保留已有卷绕量，说明深度和绳形的疑点。确有回卷时写 `return`，再次放出写 `throw`，放出长度不变写 `normal`。两手可以错拍，球也可以只收回一部分。片尾截在动作中途时保留当时的状态。
+3. **定位折角。** 仅投影相交时保持两绳独立。确认绕腕时使用[腕部绕行](#双绳绕腕)。其他可见的局部折返沿材料顺序在该绳的 `routes` 中引用局部 `guides`，按原片标出入线、折角和出线。必要时用 `guideDepthMm` 记录相对本球的深度估计。`behind` 只标球心遮挡。核对折角是否跟随手臂移动，只有两绳共同折返并有穿套证据时才写 `interlocks`。擦过对侧手或球体时，分别复核有无搭指或跨轴。
+4. **回看换向边界。** 按下方命令重算后，用 `inspect` 分绳核对卷绕量和未解释余量。给 `review --at` 传换向、近手和绕臂前后的源帧与帧间秒数。检查 `player[].armClearanceMm`、`cordPair` 和每个球槽的净距，结合侧视图确认绕向。两绳分别报告可见动作、估计区间和未确认的前后关系。
+
+以下为单条轨迹的示例片段。假设整绳 0.82 米，开头已有部分绳绕在轴上，第 5 帧放尽，第 8 帧开始回卷，第 11 帧再次放出。另一条轨迹根据该球的可见动作单独填写。
+
+~~~json
+{
+  "cordLength": 0.82,
+  "phases": [
+    {"endFrame": 0, "phase": "normal", "woundM": 0.48},
+    {"endFrame": 5, "phase": "throw", "woundM": 0},
+    {"endFrame": 7, "phase": "normal", "woundM": 0},
+    {"endFrame": 10, "phase": "return", "woundM": 0.36},
+    {"endFrame": 14, "phase": "throw", "woundM": 0}
+  ]
+}
+~~~
+
+第一个关键帧声明第 0 帧的状态和卷绕量。之后每个 `phase` 从上一关键帧的下一帧开始，持续到当前 `endFrame`（含）。`woundM` 在相邻关键帧之间线性插值。最后一个关键帧之后保持卷绕量并按常态处理。片尾仍在收放时将最后一个关键帧设在片尾。
+
+## 双绳绕腕
+
+2A、3A 共用 `paired.json` 中的 `tracks[k].bodyWraps`，仅支持 `wrist`。先沿绳头到本球的方向，找出贴近手腕的入线、出线及转折是否随腕移动。球从手后经过只需核对 `behind`，两根绳投影重合时仍分别跟踪。后颈、肘部和大腿的显式绕行见[单绳分层标定](CALIBRATION.md#身体绕行)。
+
+下例为 `tracks[0]` 的局部字段。第 19 至 24 帧，R10 的绳经过 L 腕再到 Y0，第 25 帧脱开。将示例帧号、绕向和证据换成原片所见。
+
+~~~json
+{
+  "bodyWraps": {
+    "cuff": {
+      "type": "wrist",
+      "side": "L",
+      "keys": [[19, 0.08, -40, 165], [24, 0.10, -60, 140]],
+      "evidence": "入线和出线随 L 腕移动，腕背遮挡处的绕向由前后帧估计。"
+    }
+  },
+  "routes": [
+    {"startFrame": 0, "nodes": ["R10", "Y0"], "evidence": "中指到本球直连。"},
+    {"startFrame": 19, "nodes": ["R10", "cuff", "Y0"], "evidence": "绳在 L 腕处折返。"},
+    {"startFrame": 25, "nodes": ["R10", "Y0"], "evidence": "绳股离开 L 腕。"}
+  ]
+}
+~~~
+
+- `side` 指被绕的手腕，按骨架 L、R 标识。沿材料顺序把名称放入本绳的 `routes[].nodes`，脱开后移除。名称不得与本绳的 `guides`、共享穿套点或保留节点同名。腕弧随前臂姿态生成，不给它设置 `guideDepthMm`。每处绕腕展开为 12 段弧线，每条路线展开后最多 64 个节点。
+- `keys` 按帧号严格递增，每行依次为帧号、腕到肘的比例（0 在腕，1 在肘）、入绳角和出绳角（度）。转轴从肘指向腕，零度方向为画面上方向叉乘转轴。绕转轴按右手定则量角。前臂接近竖直时零度方向容易突变，须复核姿态和两侧出线。转轴与上方向平行时无法确定零度。
+- 有符号包角为出绳角减入绳角。同一名称的各关键帧须保持同号，绝对值大于 0° 且小于 360°。跨过 ±180° 时，分别连续展开入绳角和出绳角。例如出绳角从 170° 增至 190°，下一键写 190°，避免写成 −170° 导致插值反向。上例包角由 +205° 变到 +200°。
+- 检查绕入、保持和脱开的源帧与帧间。对照 `player[].armClearanceMm` 的前臂侧和[掌面诊断](DIAGNOSTICS.md#掌面与手腕)，从侧面确认绕向和接近手掌时的出线，再复核这根绳的长度余量。
 
 ## 绕指双股
 
@@ -118,14 +175,15 @@ start 和 end 均含在内。front 表示 Y0 较近，back 表示 Y0 较远。mi
 
 ~~~text
 node yoyo.mjs validate-calibration scratch/run-example --video practice.mp4
-node yoyo.mjs analyze practice.mp4 -d 3A --calibration scratch/run-example -o scratch/run-example/motion.json
+node yoyo.mjs analyze practice.mp4 -d 2A --calibration scratch/run-example -o scratch/run-example/motion.json
 node yoyo.mjs validate scratch/run-example/motion.json
+node yoyo.mjs inspect scratch/run-example/motion.json --frames 0:1 --fields balls,axes,strings,phase,wound,unresolved
 node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration scratch/run-example --substeps 16 --at 0 --report scratch/run-example/review.json
 ~~~
 
 双绳 validate-calibration 输出的 interlockGaps 列出两次相扣之间完全没有穿套标记的区间。startFrame 和 endFrame 从 0 开始，包含两端。逐段对照原片确认脱出和再入套的依据。没有标记或仅有一段时列表为空，仍需检查起止位置。两根绳共用一根手指时，复核指节上两股的相对位置，避免两股沿同一条绕指弧重叠。
 
-把 --at 后的秒数换成出手、交叉、搭脱及高速段的复查时刻。使用 --cord-length 覆盖整绳长度时，一个值供两绳共用，或按 R、L 顺序给两个值，例如 `--cord-length 0.82 0.85`。确认标定后将 paired.json 存到 calibrations/<sha256>/ 下，工作台分析同一原片时自动匹配。仅在用户要求时按[导入流程](PROTOCOL.md)创建记录。新片可用 POST /api/analyze 提交 video 和 division，再从 GET /api/jobs/{id} 核对记录、时长及预览。
+把 `--frames 0:1` 和 `--at 0` 换成出手、换向、交叉、搭脱及高速段的帧区间和秒数。使用 --cord-length 覆盖整绳长度时，一个值供两绳共用，或按 R、L 顺序给两个值，例如 `--cord-length 0.82 0.85`。确认标定后将 `paired.json` 存到 `calibrations/<sha256>/` 下，工作台分析同一原片时自动匹配。仅在用户要求时按[导入流程](PROTOCOL.md)创建记录。新片可用 POST /api/analyze 提交 video 和 division，再从 GET /api/jobs/{id} 核对记录、时长及预览。
 
 1. 检查两球 confidence 和 axes，尤其是在两手重合时。检查 ballSweep 的最小球间距、两根绳各自的接触变化和材料余量。复核球槽前后的股是否属于正确的绳。
 2. 按[几何诊断](DIAGNOSTICS.md)检查源帧、帧间和绘制路径，逐绳读 player 和 ballSurface.pairs，包含两颗球与两根绳的四种组合。绘制弧长变化与 unresolved 分开报告。余量大时先检查误追、漏标、尺度、松圈和深度。

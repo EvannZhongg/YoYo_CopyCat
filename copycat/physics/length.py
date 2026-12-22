@@ -16,7 +16,7 @@ def validate_options(division, length_mode, cord_lengths):
         raise ValueError("绳长模式须为 adaptive 或 fixed")
     if cord_lengths is not None:
         if len(cord_lengths) not in (1, spec["count"]):
-            raise ValueError("请给一根绳长，3A 可依次指定右、左两根绳长")
+            raise ValueError("请给一根绳长，双绳组别可依次指定右、左两根绳长")
         if any(type(x) not in (int, float) or not isfinite(x) or not 0 < x <= 5 for x in cord_lengths):
             raise ValueError("绳长须大于 0 且不超过 5 米")
 

@@ -56,11 +56,12 @@ class CandidateTracks(unittest.TestCase):
                            None,[],[0,0,2])
         ledger = dict(sha256="a"*64,fps=30,observations=[
             dict(frame=i,status="pending",lines={}) for i in range(3)])
-        result = dict(sha256="a"*64,fps=30,**annotation_candidates(data,"3A"))
-        checked_candidates(ledger,result)
-        self.assertEqual(result["gripJoints"],["R10","L10"])
-        self.assertEqual(result["grips"][1],[1,12,0,0,14])
-        self.assertEqual(result["reviewQueue"],[dict(frame=2,reasons=["Y1Low","Y1Jump"])])
+        for division in ("2A","3A"):
+            result = dict(sha256="a"*64,fps=30,**annotation_candidates(data,division))
+            checked_candidates(ledger,result)
+            self.assertEqual(result["gripJoints"],["R10","L10"])
+            self.assertEqual(result["grips"][1],[1,12,0,0,14])
+            self.assertEqual(result["reviewQueue"],[dict(frame=2,reasons=["Y1Low","Y1Jump"])])
         a,b = result["tracks"]
         self.assertEqual(b,dict(ball=1,samples=[[20,30,.9],[20,30,.9],[90,60,0]]))
         for tracks in ([a],[b,a],[a,a],[a,dict(b,samples=b["samples"][:2])],

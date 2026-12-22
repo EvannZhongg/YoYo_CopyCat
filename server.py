@@ -196,7 +196,7 @@ def upload(
     length_mode: Annotated[LengthMode | None,
                            Form(description="按画面或严格守恒。省略时沿用标定设置")] = None,
     cord_lengths: Annotated[list[float] | None,
-                            Form(description="整绳长度（米）。3A 可给共用值或按右、左重复传入")] = None,
+                            Form(description="整绳长度（米）。双绳组别可给共用值或按右、左重复传入")] = None,
 ):
     from copycat.physics.length import validate_options
     if not video.size or video.size>256*1024**2:

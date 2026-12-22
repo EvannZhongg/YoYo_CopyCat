@@ -19,6 +19,8 @@
     "shoulderRadius":0.079,"clavicleRadius":0.043,"collar":[0.052,0.019,0],
     "chestPlaneCount":24,"chestScaleZ":0.595,"chestProfile":[[0,-0.405],[0.118,-0.405],[0.136,-0.393],[0.143,-0.35],[0.146,-0.29],[0.158,-0.22],[0.181,-0.154],[0.193,-0.085],[0.19,-0.022],[0.177,0.013],[0.139,0.035],[0.082,0.058],[0.065,0.059],[0,0.053]],
     "forearmRadii":[0.052,0.031],
+    "armGuardRadii":[[0.066,0.050],[0.059,0.035]],
+    "wristSegments":12,
     "limbShell":{
       "jointScale":0.81,
       "outer":[[0,0,-0.475],[0.78,0,-0.46],[0.94,0,-0.424],[1,0,-0.33],[0.99,0,-0.23],[0.94,0,-0.09],[0.5,0.5,0.08],[0,1.04,0.28],[0,1,0.381],[0,0.95,0.42],[0,0.74,0.437],[0,0,0.439]],
@@ -40,7 +42,7 @@
   },
   "divisions":{
     "1A":{"label":"单手线上","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true},
-    "2A":{"label":"双手回旋","profile":"loop","count":2,"lengthSolver":false,"maxReachM":1.06,"counterweight":false,"freeEnd":false,"calibrationMode":null,"defaultAxis":[1,0,0],"surfacePlayback":false},
+    "2A":{"label":"双手回旋","profile":"loop","count":2,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"paired","pairedCords":true,"looping":true,"defaultAxis":[1,0,0],"surfacePlayback":true},
     "3A":{"label":"双手线上","profile":"butterfly","count":2,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"paired","pairedCords":true,"defaultAxis":[0,0,1],"surfacePlayback":true},
     "4A":{"label":"离绳","profile":"wide","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":true,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true},
     "5A":{"label":"离手","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":true,"freeEnd":false,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true}

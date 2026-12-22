@@ -27,21 +27,22 @@ class LengthOptions(unittest.TestCase):
 
     def test_upload_worker(self):
         options = dict(length_mode="fixed", cord_lengths=[.95, 1.02])
-        video = UploadFile(BytesIO(b"source"), size=6, filename="pair.mp4")
         with TemporaryDirectory() as folder, patch.object(server, "DATA", Path(folder)), \
                 patch.object(server, "jobs", {}), patch.object(server.queue, "submit") as submit, \
                 patch("copycat.analysis.analyze.analyze") as analyze, \
                 patch.object(server, "preview"), patch.object(server, "save"):
-            key = server.upload(video, "3A", **options)["id"]
-            worker, *args = submit.call_args.args
-            worker(*args, **submit.call_args.kwargs)
-            self.assertEqual(analyze.call_args.kwargs, options)
-            self.assertNotIn(key, server.jobs)
+            for division in ("2A", "3A"):
+                video = UploadFile(BytesIO(b"source"), size=6, filename="pair.mp4")
+                key = server.upload(video, division, **options)["id"]
+                worker, *args = submit.call_args.args
+                worker(*args, **submit.call_args.kwargs)
+                self.assertEqual(analyze.call_args.kwargs, options)
+                self.assertNotIn(key, server.jobs)
 
     def test_invalid_options_do_not_create_jobs(self):
         with TemporaryDirectory() as folder, patch.object(server, "DATA", Path(folder)), \
                 patch.object(server.queue, "submit") as submit:
-            for division, lengths in [("2A", [1.]), ("4A", [1., 1.]), ("1A", [1., 1.]), ("5A", [0.])]:
+            for division, lengths in [("2A", [1.]*3), ("4A", [1., 1.]), ("1A", [1., 1.]), ("5A", [0.])]:
                 video = UploadFile(BytesIO(b"source"), size=6, filename="clip.mp4")
                 with self.subTest(division=division), self.assertRaises(HTTPException) as error:
                     server.upload(video, division, "adaptive", lengths)

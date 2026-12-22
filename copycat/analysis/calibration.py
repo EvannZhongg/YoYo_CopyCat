@@ -12,17 +12,22 @@ from copycat.rig.skeleton import arm_scale, filtered, lift_leg, normalize, recon
 from copycat.analysis.project import resolve, sources
 from copycat.analysis.calibration_spec import PairedPlan
 from copycat.physics.cord import anchor, constrain, interlock
-from copycat.physics.armcord import elbow_arc, nape_arc, thigh_arc
+from copycat.physics.armcord import elbow_arc, nape_arc, thigh_arc, wrist_arc
 from copycat.physics.torso import chest_frame
 from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
 
 
-def load_paired(path, hypothesis=None, **options):
+def load_paired(path, hypothesis=None, *, auto_division=None, **options):
     if hypothesis:
         raise ValueError("双绳标定不含分支，请直接指定标定目录")
     raw = (path/"paired.json").read_bytes()
-    plan = PairedPlan(json.loads(raw), **options)
+    data = json.loads(raw)
+    # Reject another division's recording before applying the requested
+    # cord lengths to its winding schedule. Explicit overrides must match.
+    if auto_division and isinstance(data,dict) and data.get("division") != auto_division:
+        return None
+    plan = PairedPlan(data, **options)
     digest = hashlib.sha256(raw).hexdigest()
     plan.provenance = dict(calibrationSha256=digest, sourceSha256={"paired":digest})
     return plan
@@ -30,10 +35,6 @@ def load_paired(path, hypothesis=None, **options):
 
 def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, cord_lengths=None):
     mode = DIVISIONS[division]["calibrationMode"]
-    if mode is None:
-        if override is not None or hypothesis:
-            raise ValueError("标定与组别不匹配")
-        return None
     if override is None and not hypothesis and not (ROOT/"calibrations").is_dir():
         return None
     digest = file_digest(file)
@@ -43,8 +44,9 @@ def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, 
     if mode == "paired":
         if not (path/"paired.json").is_file() and not (override or hypothesis):
             return None
-        plan = load_paired(path, hypothesis, length_mode=length_mode, cord_lengths=cord_lengths)
-        if plan["sha256"] != digest or plan["division"] != division:
+        plan = load_paired(path, hypothesis, auto_division=None if override else division,
+                           length_mode=length_mode, cord_lengths=cord_lengths)
+        if plan and (plan["sha256"] != digest or plan["division"] != division):
             raise ValueError("双绳标定与视频或组别不匹配")
         return plan
     if not (override or hypothesis) and not (path/"observations.json").is_file() and (path/"paired.json").is_file():
@@ -189,10 +191,13 @@ def projected_depth(f, index=0):
 def reconstruct_pair(body, hands, times, spec, project, positions):
     from copycat.physics.collision import check_depth_order, resolve_depth
 
-    guides = []
+    guides,wraps = [],[]
+    indices = np.arange(len(times))
     for track in spec["tracks"]:
-        guides.append({name:project(interpolate(rows, np.arange(len(times))))
+        guides.append({name:project(interpolate(rows, indices))
                        for name,rows in track["guides"].items()})
+        wraps.append({name:(row["side"],interpolate(row["keys"],indices))
+                      for name,row in track["bodyWraps"].items()})
     frames = []
     for i,t in enumerate(times):
         paths = [[[*guides[k][node][i], 0.] if node in guides[k] else node
@@ -210,6 +215,14 @@ def reconstruct_pair(body, hands, times, spec, project, positions):
                     if node in offsets:
                         x,y,_ = f["strings"][k][j]
                         f["strings"][k][j] = (x,y,f["balls"][k][2]+offsets[node]/1000)
+            if wraps[k]:
+                path = f["strings"][k]
+                for j in reversed(range(len(path))):
+                    node = rope.routes[i][j]
+                    if node in wraps[k]:
+                        side,keys = wraps[k][node]
+                        arc = wrist_arc(f["body"],side,*keys[i])
+                        path[j:j+1] = [ArmAnchor(p) for p in arc.round(7)]
             projected_depth(f, k)
         if marks:
             interlock(f, marks)

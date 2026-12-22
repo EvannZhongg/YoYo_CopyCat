@@ -4,21 +4,25 @@
 
 ## 共用观测和复核
 
-1A、3A、4A、5A 使用同一条 `observe --candidates` 流程。先读[候选与观测](../skills/yoyo-analysis/references/CANDIDATES.md)，独立看原片，再按球号核对 `tracks[k].samples`。重复曝光保留逐帧位置，共享首帧索引。`cups.json` 仅记录有双杯候选的独立曝光，每条以 `ball`、`frame` 定位。
+各组使用同一条 `observe --candidates` 流程。先读[候选与观测](../skills/yoyo-analysis/references/CANDIDATES.md)，独立看原片，再按球号核对 `tracks[k].samples`。重复曝光保留逐帧位置，共享首帧索引。`cups.json` 仅记录有双杯候选的独立曝光，每条以 `ball`、`frame` 定位。
 
 确认球心后，先按[球轴识别与校准](../skills/yoyo-analysis/references/AXLE.md)记录每颗球的初值和转向，再判搭轴。完成标定后按同一份原片执行 `validate-calibration`、`analyze` 和 `review`。逐球核对 `axles[].mismatchedFrames` 和 `axles[].cupProjection`。前者检查回放与计划的一致性，后者检查独立曝光中双杯方向与回放轴的投影夹角。投影不可比或误差超过 15° 时回看原片。
 
-## 3A 双绳标定
+## 双绳标定
 
-3A 按[双球分析步骤](../skills/yoyo-analysis/references/DUAL.md)制作 `paired.json`。两颗球共用原片摘要、采样帧率、尺度、双手握点、深度关键帧和教学步骤。`tracks[0]` 从 R10 到 Y0，`tracks[1]` 从 L10 到 Y1。双球交会时用 `depthOrder` 标出 Y0 相对 Y1 的前后顺序。每项提供 start、end、relativeTo（Y1）、side（front 或 back）、minGapMm 和 evidence，帧号含两端。球心深度与交叉处的绳股深度分别复核。两条轨迹的 `ball` 帧数相同，每条独立填写 `axle`、`cordLength`、`phases` 和 `routes`。换层时沿绳追踪同一颗球，只有确认搭上对侧球轴才把它写成中间节点。每段路线用 `evidence` 记录依据和不确定处。
+2A 和 3A 按[双球分析步骤](../skills/yoyo-analysis/references/DUAL.md)制作 `paired.json`。两颗球共用原片摘要、采样帧率、尺度、双手握点、深度关键帧和教学步骤。`tracks[0]` 从 R10 到 Y0，`tracks[1]` 从 L10 到 Y1。双球交会时用 `depthOrder` 标出 Y0 相对 Y1 的前后顺序。每项提供 start、end、relativeTo（Y1）、side（front 或 back）、minGapMm 和 evidence，帧号含两端。球心深度与交叉处的绳股深度分别复核。两条轨迹的 `ball` 帧数相同，每条独立填写 `axle`、`cordLength`、`phases` 和 `routes`。换层时沿绳追踪同一颗球，只有确认搭上对侧球轴才把它写成中间节点。每段路线用 `evidence` 记录依据和不确定处。
 
-先独立标出两球间持续跨轴的区间，再填写每条绳的路线。顶层 `crossMounts` 每项含 `start`、`end` 和非空 `evidence`，从 0 编号，含两端。区间内至少有一根绳经过对方球轴。换股时先搭上再松开，确保每个帧间隔有一根绳持续跨轴。确认完全脱开时留出无跨轴的帧，再另起一段。区间外若有跨轴，校验也会报错。`validate-calibration` 和 `diagnose` 的 `crossMountRuns` 可对照两条绳的实际分工。各绳自己的搭指、离指和本球回股单独记录。
+[2A 连续回旋](../skills/yoyo-analysis/references/DUAL.md#2a-连续回旋)按每只手的实际放出、回卷和再次放出分别写 `phases`。先确认绳段缩短是否由卷绕引起，排除前后摆动、遮挡和绕臂。片尾仍在回旋时保留截断状态。
+
+2A、3A 的[绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)在对应的 `tracks[k].bodyWraps` 中命名，按材料顺序插入 `routes[].nodes`。`side` 取被绕的手侧，绕腕位置和进出角随帧号插值。球在手臂后方的遮挡另记 `behind`。在入腕、贴腕和脱离时对照[掌面诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)和前臂净距。
+
+有跨轴证据时，先独立标出两球间持续跨轴的区间，再填写每条绳的路线。顶层 `crossMounts` 每项含 `start`、`end` 和非空 `evidence`，从 0 编号，含两端。区间内至少有一根绳经过对方球轴。换股时先搭上再松开，确保每个帧间隔有一根绳持续跨轴。确认完全脱开时留出无跨轴的帧，再另起一段。区间外若有跨轴，校验也会报错。`validate-calibration` 和 `diagnose` 的 `crossMountRuns` 可对照两条绳的实际分工。各绳自己的搭指、离指和本球回股单独记录。
 
 若本球搭到横股后由食指托起两股，在对应的 `tracks[k].fingerReturns` 标出保持区间。该段路线末尾连续经过本球轴、手指、本球轴。首次搭指时若尚未搭轴，先单独标支点。见[绕指双股](../skills/yoyo-analysis/references/DUAL.md#绕指双股)。
 
 按画面模式下，双绳各自的 `guides` 像素折点在重采样和平滑时保持位置。在两条绳弯尚未拉紧时，按出入股的遮挡关系填写各自的 `guideDepthMm`。每行给出帧号和局部导向点相对本球球心的偏移量（毫米，正值朝镜头），未标注的点沿投影绳路插值。明确穿套时用顶层 `interlocks` 给出名称、像素时间线、上侧交叉的前股和证据。两条路线只在该时间线区间内各引用一次同名穿套点，不能再定义同名局部导向点。在绳股暂时重叠、局部离轴或脱指时，沿相邻帧跟踪同一处共享折返。持续相扣就保留同一名称并注明遮挡，确认脱出后才结束这段标记。核对 `validate-calibration` 列出的所有 `interlockGaps` 及前后帧。示例见[两绳穿套](../skills/yoyo-analysis/references/DUAL.md#区分普通交叉与两绳穿套)。
 
-先运行 `node yoyo.mjs scratch`。把下面的 `scratch/run-example` 换成返回目录，`practice.mp4` 换成原片。从抽帧目录的 `observations.json` 读取摘要和帧率。用候选时需本地模型，按下方示例分段查询。
+先运行 `node yoyo.mjs scratch`。把下面的 `scratch/run-example` 换成返回目录，`practice.mp4` 换成原片。下例用 3A，处理 2A 时将两处 `-d 3A` 换成 `-d 2A`，并在标定中写 `"division":"2A"`。从抽帧目录的 `observations.json` 读取摘要和帧率。用候选时需本地模型，按下方示例分段查询。
 
 ```text
 node yoyo.mjs observe practice.mp4 scratch/run-example/frames --candidates -d 3A
@@ -26,7 +30,7 @@ node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json -
 node yoyo.mjs calibration-schema --layer paired
 ```
 
-将复核后的 `tracks[k].samples` 填入对应的 `tracks[k].ball`，逐球填 `axle`，标定保存到 `scratch/run-example/paired.json`。校验和分析都传入所在目录。3A 每个目录保存一种解释，试算不同解释时使用独立目录。
+将复核后的 `tracks[k].samples` 填入对应的 `tracks[k].ball`，逐球填 `axle`，标定保存到 `scratch/run-example/paired.json`。校验和分析都传入所在目录。双绳标定每个目录保存一种解释，试算不同解释时使用独立目录。
 
 ```text
 node yoyo.mjs validate-calibration scratch/run-example --video practice.mp4

@@ -103,6 +103,8 @@
 
 ### 身体绕行
 
+本节适用于 1A、4A、5A。2A、3A 的 `bodyWraps` 写在每条轨迹中，仅支持[双绳绕腕](DUAL.md#双绳绕腕)。
+
 在 hypotheses.json 的 `bodyWraps` 中命名绕行，再把名称放入对应绳股的 `timeline.shape[].via`，或直接在路线键中引用。以下为三个独立的示例。
 
 ```json

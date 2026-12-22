@@ -296,6 +296,9 @@ def fit_return(frame, index, budget, side, *, groove: Groove, adaptive=False, pi
     return locked
 
 
+INTERLOCK_PROFILE = ((-4,3),(-.5,2.4),(.5,1.25),(.5,-1.25),(-.5,-2.4),(-4,-3))
+
+
 def interlock(frame, marks):
     """Thread two returns through each other at an explicitly observed fold.
 
@@ -315,7 +318,7 @@ def interlock(frame, marks):
             # Dimensions in cord diameters. A straight throat keeps the
             # tubes tangent even though the surrounding turn is polygonal.
             arc = [tuple((center+2*CORD_RADIUS*(u*across+v*transverse)).round(9).tolist())
-                   for u,v in ((-4,3),(-.5,2.4),(.5,1.25),(.5,-1.25),(-.5,-2.4),(-4,-3))]
+                   for u,v in INTERLOCK_PROFILE]
             bends[k].append((j,arc))
     for path, turns in zip(paths,bends,strict=True):
         for j,arc in sorted(turns,reverse=True):
@@ -479,7 +482,7 @@ def phase_schedule(frames,index,budget,calibration):
 def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=None,
               refine_hands=False, rope_plans=None):
     """Fit the tracking mesh, then resolve all ten fingers before export."""
-    from copycat.physics.surface import solve_surfaces
+    from copycat.physics.surface import recheck_arms, solve_surfaces
     from copycat.physics.length import path_length, validate_options
     validate_options(division,length_mode,cord_lengths)
     if not DIVISIONS[division]["lengthSolver"]:
@@ -497,6 +500,10 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
         solve_surfaces(frames,index,None if inferred else total-wound,
                        calibration=calibration,adaptive=adaptive,
                        supports=rope_plans[index].supports if rope_plans else None)
+        if rope_plans:
+            # Rounding a finger contact can move the neighbouring span
+            # across a wrist even after the centre line cleared the arm.
+            recheck_arms(frames, {"division":division}, total-wound if adaptive else None, index=index)
         if adaptive:
             used = wound+[path_length(f,f["strings"][index]) for f in frames]
             if inferred:

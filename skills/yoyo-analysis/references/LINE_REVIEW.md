@@ -22,6 +22,7 @@
 - **折点合拢**。先分辨外翻的松圈、手边两处出线和球侧短边。即使两条边已非常接近，也要等它们确实共同转向时才合并导向点。双股在投影里重合时保留两次材料经过。
 - **指尖回股**。`fingerReturns` 的 `side` 沿球轴方向与径向的叉积取 1，反向取 −1。若实际路线末端为 `Y0 R8 Y0`，接近或脱离时可用 `["Y0",{"type":"releaseGuide","anchor":"R8"},"Y0"]`。先为两股预留绳长，再复核从槽口到指侧的分离与指尖折返。证据不足时保留自由绳圈。
 - **绕后颈**。颈侧两股分别接向哪里？检查越顶前后和转身后的连续性。标注 [neck 路线](CALIBRATION.md#身体绕行)，回放时用背面复核后股，用侧面检查绳是否切入胸壳或肩头。绳股在投影里消失可能只是被人体挡住。
+- **绕腕**。2A、3A 按[双绳绕腕](DUAL.md#双绳绕腕)分别核对被绕的手侧、入线和出线。检查折返是否随腕移动，另查绳股与掌面的净距。
 - **过肘**。沿系绳端或配重端追到肘外缘，确认折返前后的支点，区分左臂和右臂。先检查入线和出线是否在正确两侧，再看上臂和前臂净距。净距小只能证明靠近。
 - **绕臂转搭轴**。以 R10 起绳为例，`armTransfers` 的 `start` 至 `contact` 之前用 `R10 arm L7 Y0`，从 `contact` 至 `release` 用 `R10 Y0 L7 Y0`。`lift` 开始提绳，触轴后仍要跟踪退离臂侧的绳段。以 L10 起绳时对应支点为 R7。
 - **搭轴绕向**。保留一次搭轴的完整起点，检查有向夹角跨过 180° 时绳股是否突然换边。仅看球壳间距无法发现绕向翻转。分开记录槽内绳股和球后松圈，对遮挡处的绳股深度保留推断说明。
@@ -41,6 +42,7 @@
 | `supportTurns`、`player[].supportOffsets` | 查持续接触时的指面转动和搭脱前后同股的绘制偏移，结合支点坐标判断是否翻面 |
 | `crossMountRuns` | 双球时按绳序显示跨轴区间，结合 `ballSurface.pairs` 的 `maxMountClearanceMm` 查帧间脱离 |
 | `penetrationReview` | 源帧穿透列表。仅本绳系绳端的局部出线豁免。按[手指与绳股](DIAGNOSTICS.md#手指与绳股)对照 `subframes.penetrations` 和 `ballSurface.penetrations` 复核搭脱、回股与球槽附近的线段 |
+| `handShellReview` | 源帧绳股穿过腕部、掌面或拇指根部的帧号。按[掌面与手腕](DIAGNOSTICS.md#掌面与手腕)对照中心线和实际绘制绳 |
 | `armClearanceMm` | 源帧给出整条中心线到手臂包络的最小净距，已计绳半径。`subframes.minArmClearanceMm` 汇总帧间内点。`player[].armClearanceMm` 将左右上臂、前臂分列 |
 | `ballSurface` | 对实际绘制曲线检查整段球壳和轴承。`minShellClearanceMm` 为保守下界。出现 `failedSeconds` 时在附近加密采样，并查入槽方向。`worstDeltaAt` 定位绘制长度与协议长度差别最大的时刻 |
 | `axle` | 固定轴应为 `fixed=true`、`maxStepDegrees=0`、`mismatchedFrames=[]`。发生转向时，逐项核对 `plan.turns` 的起止与依据 |

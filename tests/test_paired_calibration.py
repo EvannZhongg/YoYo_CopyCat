@@ -19,7 +19,7 @@ from copycat.physics.collision import ball_radius, check_depth_order, resolve_de
 from copycat.physics.cord import constrain, interlock
 from copycat.physics.fingers import closest_pairs, sampled_penetrations
 from copycat.physics.length import path_length
-from copycat.motion import CORD_RADIUS, GEOMETRY, ROOT, Motion, motion_json
+from copycat.motion import CORD_RADIUS, GEOMETRY, ROOT, Motion, MotionFile, motion_json
 from copycat.playback import sample
 
 
@@ -43,6 +43,35 @@ def pass_frames(xs):
 
 
 class PairedCalibration(unittest.TestCase):
+    def test_looping_reversals_keep_independent_winding_and_lengths(self):
+        src = dict(marks(),division="2A")
+        turns = [("normal","return","throw","return","throw"),
+                 ("normal","throw","return","throw","return")]
+        wound = [[0.,.2,0.,.2,0.],[.2,0.,.2,0.,.2]]
+        times = np.arange(5)/30
+        poses = pass_frames([-.2]*5)
+        body = np.array([f["body"] for f in poses])
+        hands,positions = {},[]
+        for k,(side,x) in enumerate((("R",-.2),("L",.2))):
+            track = src["tracks"][k]
+            track["axle"]["axis"] = [1,0,0]
+            track["ball"] = [[k,i,.9] for i in range(5)]
+            track["phases"] = [dict(endFrame=i,phase=phase,woundM=wound[k][i])
+                               for i,phase in enumerate(turns[k])]
+            hands[side] = np.array([f[side] for f in poses])
+            hands[side][:,9:13] = [[x,y,.3] for y in (-.045,0.,.029,.05)]
+            body[:,10-k] = hands[side][:,0]
+            positions.append(np.array([[x,z-.65,.3] for z in wound[k]]))
+        frames = reconstruct_pair(body,hands,times,PairedPlan(src),lambda p:p,positions)
+        clip = Motion(version="yoyo/3",division="2A",name="交替回旋",source="agent",fps=30,
+                      duration=5/30,steps=[dict(t=0,title="回旋",note="两绳交替收放")],frames=frames)
+        decoded = MotionFile.model_validate_json(motion_json(clip)).expanded
+        for k in (0,1):
+            self.assertEqual(tuple(f.phase[k] for f in decoded.frames),turns[k])
+            self.assertEqual([f.wound[k] for f in decoded.frames],wound[k])
+            for f in decoded.frames:
+                self.assertAlmostEqual(f.cord_length(k),src["tracks"][k]["cordLength"],places=6)
+
     def test_shared_interlock_is_explicit_and_binds_both_routes(self):
         src = marks()
         for track in src["tracks"]:
@@ -344,6 +373,19 @@ class PairedCalibration(unittest.TestCase):
             video.write_bytes(b"different")
             with self.assertRaisesRegex(ValueError,"不匹配"):
                 lookup(video,"3A",root)
+
+    def test_automatic_pair_selection_matches_both_video_and_division(self):
+        with TemporaryDirectory() as folder, patch("copycat.analysis.calibration.ROOT",Path(folder)):
+            video = Path(folder)/"sample.video"
+            video.write_bytes(b"paired")
+            src = dict(marks(),division="2A",sha256=digest(video))
+            project = Path(folder)/"calibrations"/src["sha256"]
+            project.mkdir(parents=True)
+            (project/"paired.json").write_text(json.dumps(src),encoding="utf8")
+            self.assertIsInstance(lookup(video,"2A"),PairedPlan)
+            self.assertIsNone(lookup(video,"3A",cord_lengths=[.05]))
+            with self.assertRaisesRegex(ValueError,"不匹配"):
+                lookup(video,"3A",project)
 
     def test_ball_order_controls_a_clear_pass_and_survives_rounding(self):
         for side,sign in (("front",1),("back",-1)):
