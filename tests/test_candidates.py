@@ -5,14 +5,31 @@ from unittest.mock import patch
 
 import numpy as np
 
-from copycat.analysis.analyze import PixelTracks, annotation_candidates, extract_pixels
+from copycat.analysis.analyze import PixelTracks, annotation_candidates, candidates, extract_pixels
 from copycat.analysis.draft import checked_candidates, validate_ledger
 from copycat.analysis.project import compile_calibration, resolve, sources
 from copycat.analysis.sampling import SamplingPlan
-from copycat.motion import ROOT
+from copycat.motion import ROOT, ball_profile
 
 
 class CandidateTracks(unittest.TestCase):
+    def test_red_cup_on_either_side_of_hue_seam(self):
+        points = np.zeros((133,2))
+        points[[100,121]] = [[30,55],[130,55]]
+        previous = np.zeros((120,160),np.uint8)
+        diameter = ball_profile("1A")["diameter"]/1000
+        for bgr in [(100,85,230),(80,90,230),(44,36,110)]:
+            with self.subTest(bgr=bgr):
+                image = np.zeros((120,160,3),np.uint8)
+                image[51:67,47:63] = bgr
+                image[51:67,98:114] = (105,145,230)  # moving skin
+                image[5:35,90:150] = bgr  # large logo
+                found,_ = candidates(image,previous,points,120,diameter)
+                self.assertTrue(found)
+                self.assertGreater(found[0][0],.4)
+                self.assertLess(np.linalg.norm(found[0][1]-[55,59]),4)
+                self.assertFalse(any(p[0]>90 for _,p in found))
+
     def test_duplicate_exposures_keep_their_frames_and_share_positions(self):
         plan = SamplingPlan(60, 6, 2)
         samples = [np.full((64,64,3), value, np.uint8) for value in (0,0,255)]

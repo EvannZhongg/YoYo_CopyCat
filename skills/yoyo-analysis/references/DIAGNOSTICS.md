@@ -39,6 +39,8 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 2. 对转动或搭脱边界传入 `--at`，含两侧源帧和帧间时刻。`player[].supportOffsets` 给出 `held`、`pickup`、`release`，以及同一股的估计弧长占比 `arcFraction`。两端都没有支点时回看 `inspect --fields strings,L,R`。精确源帧只与自身配对。
 3. `offsetMm` 是在实际绘制绳上按该比例取点，相对于对应指节截面中心的 XYZ 偏移。Y 正为上，Z 正为朝向镜头。搭脱时采用有支点一侧的弧长比例。球槽绕行、松量和滑移都可能使取样位置偏移。核实接触用源帧支点坐标与穿透检查，避免把采样偏移当成真实接触或间隙。
 
+查看 `ballSurface.fingerSweepReview`。与[掌面换侧](#掌面与手腕)共用相邻绘制绳的中间位置估计，按源帧区间、绳序和手指保留最深项。用 `digit`、`bone` 和 `seconds` 定位。即使支点法线转角很小，也要检查两边出线。加密采样后仍在同一时刻突变时，对照指缘、前后臂遮挡和邻指复核绕向，检查调整前后各一帧。快速滑绳也可能触发提示，勿把估算净距当成单个时刻的实测穿透。
+
 遇到绕指突然变成同侧双股时，即使穿透报告为空，也要逐帧核对入线、出线是否仍分居指骨两侧。短暂折返用 `--at` 抽检跳变前后，检查邻指间隙和绳股顺序。持续托绳时不要用虚构的脱绳、重搭去消除跳变。若原片遮挡，说明保留绕向的连续性依据。
 
 1. 用 `review` 复核时先查 `supportAudit.mismatchedFrames`。如有差异，对照 `supportAudit.mismatches` 的 `expected` 与 `actual`，检查是否选错标定、修改路线后漏了解算。这里比较整绳支点的顺序和指面标注，几何与原片仍需分别复核。
@@ -59,6 +61,10 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 
 ### 掌面与手腕
 
+各组按画面插值时，普通绳股与绕腕绳股都会尝试避开掌面。球槽长度补偿会根据两手的掌面、腕部和拇指根部净距限制移动。接触点和剩余绳长可能限制避让，仍需检查实际绘制绳。只在两帧之间相交时，请核对出线和接触的前后顺序，再按原片修正局部握点和深度。
+
+分层标定的 `adaptive` 求解会在通过其他约束的候选手位中优先选取掌面无穿透的姿势。若候选都穿掌，会保留穿透最浅的一项。复核时仍需检查下表各项，特别是双手交叠和松圈掠过手腕的帧间。
+
 逐段检查绳股与腕部、掌面和拇指根部的净距。只豁免本绳在系绳中指关节内连续出线的一小段。第一条长边离开该关节后的部分、回股和另一根绳仍要检查。另查[手指与绳股](#手指与绳股)及前臂净距。
 
 | 检查位置 | 读取结果 |
@@ -66,9 +72,12 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 | 源帧 | `summarize --geometry` 的 `issues.handShellCollisions` 列出帧号。`diagnose` 和 `review` 用 `handShellReview` 列出帧号，`sourceFrames[].handShellPenetrations` 给出详情 |
 | 帧间中心线 | 加 `--substeps` 后查看 `subframes.handShellPenetrations`，每个区间按绳序和手侧保留穿透最深的内点 |
 | 球槽补偿后的绘制绳 | `ballSurface.handShellPenetrations` 同时覆盖源帧和帧间。按 `t`、`between`、`fraction` 定位最深样本 |
+| 相邻绘制样本之间 | `ballSurface.handSweepReview` 在两次绘制之间查突然换侧。按 `seconds` 给出的起止时间加密复核 |
 | 指定秒数 | 用 `--at` 比对 `player[].cordHandShellPenetrations`（中心线）和 `player[].handShellPenetrations`（实际绘制绳） |
 
 `cord` 为零基绳序，`side` 为被测手的骨架侧。沿第 `segment` 段从起点到终点按 `along` 比例定位。净距 `clearanceMm` 已扣除绳半径，负值超过 `fingerTimeline.toleranceMm` 时报告穿透。重采样后段号会改变，比较时对齐时间、绳序和手侧。只有绘制路径异常时，检查入槽股及长度补偿。中心线也异常时，先看掌向、出线口和[绕腕角度](DUAL.md#双绳绕腕)。没有穿透记录仍需对照原片确认绕向。
+
+换侧复核将相邻两条绘制绳按相对弧长对齐，取全部折点在两次采样间的中点，配合同一时刻的手姿检查。穿入超过一个绳径时，每个源帧区间按绳和手侧保留最深一项。`segment` 和 `clearanceMm` 属于这条估算的中间绳路。快速曲线运动、放绳或滑绳也可能触发提示。提高 `--substeps`，比较前后实际出线、手腕和指根位置，区分正常绕行和两次独立避让把同一股推向手掌两侧的跳变。
 
 ### 定位直股扭曲
 
@@ -115,6 +124,7 @@ node yoyo.mjs diagnose scratch/run-example/motion.json --substeps 32 --at 2.80 3
 1. **先对时间和球心。** 在几何检查结果中看 `ballTracks` 的 `between`、`maxStepMm`、`zeroConfidenceFrames`，核对首尾、出入画、重复帧和高速段。5A 另看 `weightTrack`，其中 `head`、`ball` 给出相邻帧线性扫掠的配重到头部、球体包围球净距。负值需要复核，`reviewIntervals` 存起帧号。高评分也可能错跟。回投按球心对齐，线位吻合仍需单独核对球心。
 2. **从肩到指尖。** 对齐肩中心，查看正面肘腕和手掌，侧面查前臂穿躯干、球穿手。用 `rig.shinMm`、左右手的 `knuckleSpacingMm`、`fingerLengthErrorMm`、`tipStepMm` 检查骨长、指根和相对手腕的跳变。优先修正尺度、手侧、肘腕和掌向，再调指节。没有抬腿标定时，出画脚步采用站姿估计。
 3. **沿整绳追踪。** 对照 `fingerTimeline.digits` 和 `events`，逐次核实拾取、支撑、滑移、释放。查看 `sourceFrames` 中的 `fingers.contacts`。查两手不同出线口、三角短边、松圈弧顶、入槽股与球后股。交叉或近距本身不足以新增接触。跨过 180° 时检查绕轴是否突然换边。
+   - 球搭进松圈时，先从系绳端沿绳找到将要入槽的那一股，在相邻帧跟踪它两端的支点。确认球槽接住该股，剩余松圈在原来的两个支点之间连续扫过。逐帧对照搭线前后弧顶的位置，并在两帧之间抽检，避免松圈瞬间换边。
 4. **检查穿插。** 按[手指与绳股](#手指与绳股)、[掌面与手腕](#掌面与手腕)逐项检查，再核对[身体各部位净距](#身体绕行)、`ballSurface.failedSeconds`、球壳与轴承净距。负值提示穿插，轴承允许相切。`substeps=N` 每段取 N−1 个内点，无法排除采样之间的碰撞。若 `subframes.minArmClearanceMm` 为负，在一个 `--at` 后列出多个时刻，加密抽检可疑区间，在 `player[].armClearanceMm` 定位具体手臂和时间。
 5. **同时检查平滑和保真。** 用 `node yoyo.mjs quality scratch/run-example/free.json scratch/run-example/pickup.json` 比较同片、同时间轴的两份动作 JSON。看每根 `ropes` 的 `turnsOver140`、`secondDifferenceMm` 和接触稳定时的 `stableSecondDifferenceMm`。二阶差分按三帧共同放出的弧长采样，也受真实加速影响。保留有证据的翻绳与接触，优先调整自由绳段。分别核对 `subframes.maxLengthErrorMm` 与 `ballSurface.maxAbsDrawnLengthDeltaMm`、`worstDeltaAt`，后者包含绘制时绕开球壳产生的额外路径。
 6. **有标线才验收线位。** 确认 每球的 `axles[].mismatchedFrames` 为空。记录双向覆盖 `checked/frames`，看 `failed`、每条标线到回投的偏差 `edges`、遮挡外多余线段的偏差 `extra` 和 `player[].passed`。`null` 表示未判定。`reviewQueue` 的弱对比只用于排序。命令成功退出仍可能有超限和穿插。投影误差只度量对标注的拟合。

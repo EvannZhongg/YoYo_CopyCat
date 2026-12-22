@@ -78,7 +78,7 @@ node yoyo.mjs review practice.mp4 scratch/run-example/motion.json --calibration 
 | 采样和跟踪 | 统一时间轴和分析像素系。自动路径从姿态和像素推测轨迹与接触。标定路径仍从原片提取身体和手部关键点 | analysis/sampling.py、analyze.py、cups.py |
 | 编译与校验 | 先应用选定假设的区间修改，再按最终路线解析股。arm 可作形状锚点，导向点、释放点、贴指弧不增加物理股序。校验端点、接触顺序、每帧最多一次搭脱、支点身份、区间互斥及深度条件 | analysis/project.py、timeline.py、calibration_spec.py |
 | 三维重建 | 以肩中心为原点，像素按比例换算为米，Y 翻转，+Z 朝向镜头。插值深度、握点和导向点，结合手型先验与手臂可达性拟合骨架。球轴由独立观测确定 | analysis/calibration.py、rig、physics/axle.py |
-| 深度、碰撞和接触 | 按身体绕行标注生成后颈、肘外侧或大腿下方的绳弧，避开头颈、胸肩、手臂、腰臀和双腿，检查相对深度，处理松圈、绕臂、脱线、回股和实测曲线。对配重和球检查帧间扫掠。达到几何限值仍须核对原片 | physics/collision.py、reach.py、armcord.py、torso.py |
+| 深度、碰撞和接触 | 按身体绕行标注生成后颈、肘外侧或大腿下方的绳弧，避开头颈、胸肩、手臂、腰臀和双腿，检查相对深度，处理松圈、绕臂、脱线、回股和实测曲线。各组用 `behind` 标注球在手臂或头后的区间。在骨架允许的深度内检查配重和球的帧间扫掠。达到几何限值仍须核对原片 | physics/collision.py、reach.py、armcord.py、torso.py |
 | 整绳和指面 | phase_schedule 统一卷绕。先按材料预算处理直股、松弛和特殊路径，再用动力学调整自由点、拟合手指和绕行弧。相邻帧按经过身份保留绕行先验 | physics/cord.py、length.py、dynamics.py、fingers.py、surface.py |
 | 输出与验收 | 结构校验、源帧回投、播放器插值、实际绘制球槽分别检查。播放端恢复省略的时间、轴和腕点，匹配共同支点再插值自由段 | motion.py、checks、web/motion.js、cord.js、groove.js |
 

@@ -93,7 +93,21 @@ def candidates(img, prev, p, span, diameter):
     # and vivid colours. Retain the hue filter for skin tones.
     # Red straddles the HSV seam. Keep saturated cool reds, while excluding
     # warm skin and weak red casts from the moving hands and face.
-    crimson = ((hue>=170)|(hue<=5)) & (cv2.subtract(red,green)>60) & (cv2.subtract(green,blue)<12)
+    redness = cv2.subtract(red,green)
+    crimson = (((hue>=170)|(hue<=5)) & (redness>60) & (cv2.subtract(green,blue)<12)
+               & ((redness>100)|(cv2.subtract(blue,green)>5)))
+    # Reject large red logos and small lettering before scoring their motion.
+    _,labels,stats,_ = cv2.connectedComponentsWithStats(crimson.astype("uint8"))
+    widths,heights,areas = stats[:,2:].T
+    compact = ((areas >= .09*dia**2) & (areas <= 1.6*dia**2)
+               & (np.minimum(widths,heights) >= .3*dia)
+               & (np.maximum(widths,heights) <= 2.5*dia))
+    crimson &= compact[labels]
+    # A cup is isolated in a larger neighbourhood. A face or a sign often
+    # contains several small red regions on a reddish or white background.
+    wide = int(2.5*dia)|1
+    context = cv2.boxFilter(((redness>45)|(grey>190)).astype("float32"),-1,(wide,wide))
+    crimson &= context<.32
     color = ((~neutral&(v>135)&(hue>14)&(hue<170))|crimson).astype("float32")
     moving = np.clip(gain.astype("float32")/85,0,1)
     evidence = (bright+.55*color)*(.16+.79*moving+.3*(diff>45))

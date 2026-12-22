@@ -46,6 +46,8 @@ node yoyo.mjs start
 
 ## 用 Agent 分析
 
+红球与红色印花接近时，请核对起手、出画和重新入画的球位。分层标定用「按画面」求解时，会在符合约束的候选手位中优先选取绳线避开掌面的方案。仍需按[掌面诊断](skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)复核帧间回放。
+
 在项目中加载 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)，或让 Agent 直接读取该文件。可以这样发起任务。
 
 > 使用 $yoyo-analysis 分析 practice.mp4，1A。核对搭绳与脱绳，输出可导入的 motion.json，并标出看不清的时间段。
@@ -65,7 +67,7 @@ node yoyo.mjs inspect-calibration scratch/run-example/frames/observations.json -
 
 **2A、3A** 使用[双绳标定](docs/annotation-flow.md#双绳标定)。目录中的 `paired.json` 共用一副骨架和时间轴，逐球记录轨迹与球轴，逐绳记录搭脱、收放和长度。食指与本球之间出现去回双股时，在对应轨迹上用 `fingerReturns` 指定分股区间和出槽方向。用 `depthOrder` 记录球心前后，用 `interlocks` 绑定两绳的共同折返点。搭上对侧球轴时，用 `crossMounts` 标明持续区间并在各绳路中写出球轴。普通投影交叉保持独立。用 `validate-calibration` 查看跨轴分段 `crossMountRuns` 和穿套间隔 `interlockGaps`。按[双球分析步骤](skills/yoyo-analysis/references/DUAL.md)重算并用 `review` 检查每球轴向、两绳支点和几何。双绳缺少逐线标注，线位验收状态为 `unavailable`。无原片时用 `diagnose`。
 
-**1A、4A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。可在 `takeCandidates` 中选择已核对的球和握点，5A 还可选配重。`review` 还按逐线标注验收线位。
+**1A、4A、5A** 使用[分层标注与假设对照](docs/annotation-flow.md)。工程中的 `observations.json`、`hypotheses.json`、`constraints.json` 分别记录原片所见、动作解释和求解规则。可在 `takeCandidates` 中选择已核对的球和握点，5A 还可选配重。各组标定共用球体对头部、手臂和手指的避让约束，5A 另检查配重与球在相邻帧之间的最小间距。按画面求解时，持续绕指折返的两股在单侧搭轴或脱轴时仍沿用进出线的切线次序。各组回放在补偿球槽绕行长度时都会检查两手的掌面净距。用带有 `--substeps` 的 `review` 分别检查 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，定位相邻采样之间可能穿掌或穿指的绳股。`review` 还按逐线标注验收线位。
 
 下面用同一批观测试算一个名为 pickup 的假设。先用 `node yoyo.mjs scratch` 创建输出目录，替换示例路径、原片和假设名。只有一个假设时可以省略 `--hypothesis`，多个假设可用 selected 指定默认项。
 

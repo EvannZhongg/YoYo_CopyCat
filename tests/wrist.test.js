@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import manifest from '../models/manifest.json' with {type:'json'}
 import {position,sampleCord} from '../web/cord.js'
-import {wristContacts,wristTransitions} from '../web/contact.js'
+import {wristContacts,fitSurfaceLength} from '../web/contact.js'
 
 const {rig}=manifest
 const division=manifest.divisions['2A'],profile=manifest.profiles[division.profile]
@@ -112,18 +112,19 @@ test('a fold retracing an equal-radius arc is not a single wrist wrap',()=>{
   assert.deepEqual(keys,points)
 })
 
-test('surface fitting keeps the hand guard during wrist pickup and release only for that cord',()=>{
-  const a=frame(0,0),b=frame(1,0)
-  a.strings[0]=['R10','Y0']
-  for(const f of [a,b])f.strings[1]=['L10','Y1']
-  const keys=new Set(),other=new Set()
-  for(const [from,to] of [[a,b],[b,a]]){
-    sampleCord(profile,from,to,0,.125,keys)
-    sampleCord(profile,from,to,1,.125,other)
-    assert.equal(wristTransitions.has(keys),true)
-    assert.equal(wristTransitions.has(other),false)
-    sampleCord(profile,from,to,0,0,keys)
-    assert.equal(wristTransitions.has(keys),false)
+test('bearing compensation protects an unwrapped palm with and without fold keys',()=>{
+  const {palmProfile,depthScale}=rig.handShell
+  const [radius,y]=palmProfile[5]
+  const clearance=radius*depthScale+manifest.cordDiameterMm/2000
+  const pose=palmSweep(.5,.01),wrist=pose.body[9]
+  const point=(x,z)=>[wrist[0]+x,wrist[1]+y,wrist[2]+z]
+  const a=point(-.11,.007),b=point(.11,.007)
+  const curve=[a,point(-.05,clearance+.002),point(.05,clearance+.002),b]
+  for(const foldKeys of [undefined,new Set()]){
+    const path=fitSurfaceLength(curve,[a,b],{...pose,foldKeys},[1,1,1],[0,0,1],.02,.04)
+    assert.deepEqual(path[0],a)
+    assert.deepEqual(path.at(-1),b)
+    assert.ok(path.slice(1,-1).every(p=>p[2]-wrist[2]>=clearance))
   }
 })
 

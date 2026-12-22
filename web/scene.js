@@ -4,6 +4,7 @@ import {axleRadius,throatRatio,mountAngles,mountAt,cordRadius,surfacePath} from 
 import {position,sampleCord,fingerContacts} from './cord.js'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js'
+import {DecalGeometry} from 'three/addons/geometries/DecalGeometry.js'
 
 const vec = p => new T.Vector3(...p)
 const up = vec([0,1,0])
@@ -137,7 +138,7 @@ function makeCord(group) {
   }
 }
 
-function makeBody(root) {
+function makeBody(root,lettering) {
   const chest=new T.Group(), head=new T.Group()
   root.add(chest,head)
   const rig=manifest.rig
@@ -155,12 +156,14 @@ function makeBody(root) {
     oval(head,white,[.004,.017,.016],[side*.095,-.018,-.007])
     oval(head,blue,[.003,.006,.006],[side*.098,-.018,-.007])
   }
-  // Inlaid mark on the chest.
-  for(let i=0;i<3;i++){
-    const line=mesh(chest,new T.BoxGeometry(.007,.027-i*.005,.002),blue)
-    line.position.set(.076+i*.011,-.089,.106-i*.003)
-    line.rotation.z=-.45;line.rotation.y=.38
-  }
+  // Project onto the front half before the chest receives its animated pose.
+  shell.updateMatrixWorld()
+  const depth=Math.max(...rig.chestProfile.map(([radius])=>radius))*rig.chestScaleZ
+  const width=.264
+  const decal=new DecalGeometry(shell,vec([0,-.101,depth/2]),new T.Euler(),vec([width,width*1116/1986,depth]))
+  const print=new T.Mesh(decal,lettering)
+  print.receiveShadow=true
+  chest.add(print)
   const segments=[]
   function limb(from,to,r1,r2,mat=white) {
     const g=new T.Group()
@@ -335,7 +338,18 @@ export function studio(container,models){
   scene.add(model)
   const body=new T.Group(), hands=new T.Group()
   model.add(body,hands)
-  const poseBody=makeBody(body), poseLeftHand=makeHand(hands,0), poseRightHand=makeHand(hands,1)
+  const lettering=new T.MeshStandardMaterial({color:black.color,roughness:.55,transparent:true,visible:false,
+    depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})
+  const printMap=new T.TextureLoader().load(new URL('./chest-lettering.png',import.meta.url).href,()=>{
+    lettering.visible=true
+    draw()
+  })
+  printMap.colorSpace=T.SRGBColorSpace
+  // Centre the visible lettering within the transparent image margins.
+  printMap.center.set(.5,.5)
+  printMap.offset.set(1049.5/1986-.5,.5-517.5/1116)
+  lettering.map=printMap
+  const poseBody=makeBody(body,lettering), poseLeftHand=makeHand(hands,0), poseRightHand=makeHand(hands,1)
   // Geometry starts at the origin. Keep it hidden until all joints have poses.
   body.visible=hands.visible=false
   const balls=new T.Group(), cords=new T.Group(), trails=new T.Group()
@@ -511,7 +525,10 @@ export function studio(container,models){
     draw()
   }
   return {settings,show,view,
-    mirror(enabled){mirrorModel(model,camera,controls,enabled)},
+    mirror(enabled){
+      printMap.repeat.x=enabled?-1:1
+      mirrorModel(model,camera,controls,enabled)
+    },
     zoom(n){
       camera.position.sub(controls.target).multiplyScalar(n).add(controls.target)
       controls.update()

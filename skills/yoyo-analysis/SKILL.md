@@ -1,6 +1,6 @@
 ---
 name: yoyo-analysis
-description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/3 回放。根据原片、记录 ID 或动作文件追踪球位与绳路，排查绳与手指、胸肩、腰臀和双腿的穿插。为 2A、3A 分别跟踪双球与双绳，复核连续回旋、错拍收放和跨轴搭脱。为 4A 分开判断球的离绳、接绳和自由端交接。逐球核对候选轨迹、双杯方向与分段球轴，复核搭脱、滑移及身体绕行。
+description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo CopyCat 的 yoyo/3 回放。根据原片、记录 ID 或动作文件追踪球位与绳路，排查绳与手指、胸肩、腰臀和双腿的穿插。为 2A、3A 分别跟踪双球与双绳，复核连续回旋、错拍收放和跨轴搭脱。为 4A 分开判断球的离绳、接绳和自由端交接。为 5A 分别跟踪球与配重，复核放手、换手、过球与接回。逐球核对候选轨迹、双杯方向与分段球轴，复核搭脱、滑移及身体绕行。
 ---
 
 # 悠悠球招式分析
@@ -13,6 +13,7 @@ description: 分析 1A–5A 悠悠球视频，生成、修订或校验 YoYo Copy
 | 2A、3A 绕腕和绳股穿掌 | [双绳绕腕](references/DUAL.md#双绳绕腕)与[掌面诊断](references/DIAGNOSTICS.md#掌面与手腕) |
 | 2A、3A 双球交叉、独立出球、跨球搭轴与双绳验收 | [双球分析](references/DUAL.md) |
 | 4A 离绳、持尾与甩尾、抬腿穿绳 | [离绳分析](references/OFFSTRING.md) |
+| 5A 配重离手、过球、交接与扫掠 | [配重与单绳标定](references/FREEHAND.md) |
 | 新片提取球、配重、握点候选和补标 | [候选与观测表](references/CANDIDATES.md) |
 | 有原片时识别双杯、斜轴、水平动作和转向 | [球轴识别与校准](references/AXLE.md) |
 | 按事件标注搭脱、滑移、松圈，或只改几帧 | [时间线与局部编辑](references/TIMELINE.md) |
@@ -117,7 +118,7 @@ node yoyo.mjs inspect scratch/run-example/motion.json --time 1.5:2.0 --fields L,
 
 ## 验收和交付
 
-校验最终文件。对照 `issues.penetrationFrames`、`issues.handShellCollisions`、`issues.armCollisions` 和 `issues.lowerBodyCollisions`，对回旋换向、搭脱、回股和高速遮挡区间按[诊断说明](references/DIAGNOSTICS.md)检查帧间与实际绘制绳。近手或绕腕时，分绳核对[掌面与手腕](references/DIAGNOSTICS.md#掌面与手腕)的源帧、帧间和实际绘制路径。涉及跨腿时，结合原片核对绳股经过腿前、鞋底和腿后的先后顺序与绕行方向。查看 `subframes.handLowerBodyReviewSeconds` 和源帧手、前臂净距，复核只在两帧之间发生的穿插。分别报告结构、几何及线位覆盖，列出原片证据、不确定区间、修订范围和未检查项。按实际出现的出球、回旋换向、搭脱、换层或回收划分教学步骤，注明手指、绳股与球槽的配合。给出文件位置、组别、时长、帧数和步骤摘要。没有原片时明确无法验证真实轨迹。
+校验最终文件。对照 `issues.penetrationFrames`、`issues.handShellCollisions`、`issues.armCollisions` 和 `issues.lowerBodyCollisions`，对回旋换向、搭脱、回股和高速遮挡区间按[诊断说明](references/DIAGNOSTICS.md)检查帧间与实际绘制绳。近手或绕腕时，即使采样点无碰撞，也要查看 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，加密采样核对换侧是否连续。分绳核对[掌面与手腕](references/DIAGNOSTICS.md#掌面与手腕)的源帧、帧间和实际绘制路径。涉及跨腿时，结合原片核对绳股经过腿前、鞋底和腿后的先后顺序与绕行方向。查看 `subframes.handLowerBodyReviewSeconds` 和源帧手、前臂净距，复核只在两帧之间发生的穿插。分别报告结构、几何及线位覆盖，列出原片证据、不确定区间、修订范围和未检查项。按实际出现的出球、回旋换向、搭脱、换层或回收划分教学步骤，注明手指、绳股与球槽的配合。给出文件位置、组别、时长、帧数和步骤摘要。没有原片时明确无法验证真实轨迹。
 
 复核时关闭「镜像」，用正面视角对照原片。镜像仅改变模型及其接触提示，原片、步骤文字、导出文件和诊断坐标始终保持原方向，无须另存镜像回放。
 

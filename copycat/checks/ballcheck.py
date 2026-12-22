@@ -3,7 +3,9 @@ import numpy as np
 
 from copycat.motion import CORD_RADIUS, GEOMETRY, ball_profile
 from copycat.physics.armcord import LOWER_BODY, TORSO, body_gaps
-from copycat.physics.fingers import clearance_mm as mm, hand_shell_penetrations, sampled_penetrations
+from copycat.physics.cord import arc
+from copycat.physics.fingers import (clearance_mm as mm, hand_shell_penetrations, penetrations,
+                                     sampled_penetrations)
 
 AXLE = GEOMETRY["axleRadiusMm"]/1000
 STEP = .0002
@@ -92,6 +94,32 @@ def surface_samples(frames,division,steps,cord):
             yield start+i,start+j,t,result
 
 
+def hand_sweep_review(before,after,path,cord):
+    """Flag discontinuous side changes even when both rendered poses are clear.
+
+    Match both polylines at the union of their fractional arc knots. The
+    midpoint is a chord through time, not another call to the same detour
+    solver that can instantaneously switch sides. Sliding and curved motion
+    can cut corners, so report deep crossings for review, not as sampled hits.
+    """
+    hands,p = before
+    other,q = after
+    s,t = arc(p),arc(q)
+    if min(s[-1],t[-1]) <= 1e-12:
+        return []
+    s /= s[-1]
+    t /= t[-1]
+    knots = np.union1d(s,t)
+    mid = np.column_stack([.5*(np.interp(knots,s,x)+np.interp(knots,t,y))
+                           for x,y in zip(p.T,q.T)])
+    pose = {side:.5*(hands[side]+other[side]) for side in "LR"}
+    # A support can stay on the same face while either leg jumps across
+    # the terminal phalanx. Check the full polyline, including both legs.
+    hits = hand_shell_penetrations(pose,mid,path,cord)
+    hits.extend(penetrations(pose,mid,path,cord))
+    return [hit for hit in hits if hit["clearanceMm"] < -2000*CORD_RADIUS]
+
+
 def audit_ball(frames,division,steps=8,*,cross_mounts=()):
     """Check every cord against every ball at recorded and interpolated times."""
     profile = ball_profile(division)
@@ -102,9 +130,10 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
     failed = {(cord,ball):[] for cord in cords for ball in balls}
     mounted = [r["cords"] for r in cross_mounts for _ in range(r["startFrame"],r["endFrame"]+1)]
     holds = {}
-    deepest,shell_hits = {},{}
+    deepest,shell_hits,sweeps = {},{},{}
     differences = []
     for cord in cords:
+        previous = None
         for i,j,t,result in surface_samples(frames,division,steps,cord):
             a,b = frames[i],frames[j]
             # The bearing and rim can change a span beside the hand. Check the
@@ -118,10 +147,19 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
             drawn = np.linalg.norm(np.diff(points,axis=0),axis=1).sum()
             differences.append((float(drawn-result["length"])*1000,t,cord))
             if len(points)<2:
+                previous = None
                 missing.add(round(t,6))
                 continue
             body = (1-u)*np.asarray(a["body"])+u*np.asarray(b["body"])
             hands = {s:(1-u)*np.asarray(a[s])+u*np.asarray(b[s]) for s in "LR"}
+            if previous is not None:
+                start,at,prior = previous
+                path = frames[start]["strings"][cord]
+                for hit in hand_sweep_review(prior,(hands,points),path,cord):
+                    key = cord,start,hit.get("digit") or hit["side"]
+                    if key not in sweeps or hit["clearanceMm"] < sweeps[key]["clearanceMm"]:
+                        sweeps[key] = dict(between=[start,start+1],seconds=[round(at,6),round(t,6)],**hit)
+            previous = i,t,(hands,points)
             for hit in hand_shell_penetrations(hands,points,a["strings"][cord],cord):
                 key = cord,i,hit["side"]
                 if key not in shell_hits or hit["clearanceMm"] < shell_hits[key]["clearanceMm"]:
@@ -161,6 +199,8 @@ def audit_ball(frames,division,steps=8,*,cross_mounts=()):
                 minSurfaceTorsoClearanceMm=mm(torso_min),torsoFailedSeconds=sorted(torso_hits),
                 minSurfaceNeckClearanceMm=mm(neck_min),penetrations=list(deepest.values()),
                 handShellPenetrations=list(shell_hits.values()),
+                handSweepReview=[h for h in sweeps.values() if "side" in h],
+                fingerSweepReview=[h for h in sweeps.values() if "digit" in h],
                 missingSurfaceSeconds=sorted(missing),maxAbsDrawnLengthDeltaMm=round(abs(worst),3),
                 worstDeltaAt=round(when,6),worstDeltaCord=cord,
                 medianAbsDrawnLengthDeltaMm=round(float(np.median(np.abs([d for d,_,_ in differences]))),3),

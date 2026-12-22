@@ -86,7 +86,8 @@ class DepthOrderTests(unittest.TestCase):
         for side,sign in [("back",-1),("front",1)]:
             frames = poses(.4-sign*.01)
             for f,x in zip(frames,[-.12,.12,.13]):
-                f.update(weight=[-x,0.,.4],balls=[[x,0.,.4-sign*.01]])
+                # Cross away from the hands so either sweep side is feasible.
+                f.update(weight=[-x,-.3,.4],balls=[[x,-.3,.4-sign*.01]])
             spec = plan(order("CW",side,end=0),root="CW")
             resolve_depth(frames,spec)
             check_depth_order(frames,spec)
@@ -94,6 +95,22 @@ class DepthOrderTests(unittest.TestCase):
                 self.assertGreater(sign*(f["balls"][0][2]-.4),.04)
                 self.assertEqual(f["weight"][2],.4)
             self.assertAlmostEqual(frames[2]["balls"][0][2],.4-sign*.01)
+
+    def test_weighted_cord_respects_arm_occlusion_between_exposures(self):
+        for rear in (False, True):
+            z = .39 if rear else .41
+            frames = poses(z)
+            for f,x in zip(frames,[-.42,-.18,-.16]):
+                f["L"][:,0] = -.3
+                f.update(weight=[.4,-.3,.4],balls=[[x,0.,z]])
+            spec = plan(root="CW",behind=[[0,2,"L"]] if rear else [])
+            (lo,hi), = resolve_depth(frames,spec)
+            # Endpoints miss the hand. Only the interpolation crosses it.
+            if rear:
+                self.assertTrue((hi[:2] < .35).all())
+            else:
+                self.assertTrue((lo[:2] > .45).all())
+            self.assertEqual(frames[2]["balls"][0][2],z)
 
     def test_swept_collision_blocks_layer_change_at_same_xy(self):
         frames = poses(.4)

@@ -94,10 +94,11 @@
 
 ## 特殊动作
 
-分层工程的以下字段写在 hypotheses.json，其中 `guideDepthMm`、`fingerPoses`、`armContact`、`behind` 用于 1A、4A。分层工程中 `fingerReturns` 和 `armTransfers` 要求以球轴结束的固定系绳路线，仅用于 1A。
+分层工程的以下字段写在 hypotheses.json，其中 `guideDepthMm`、`fingerPoses`、`armContact` 用于 1A、4A。各组均可用 `behind` 指定遮挡区间。分层工程中 `fingerReturns` 和 `armTransfers` 要求以球轴结束的固定系绳路线，仅用于 1A。
 
 - **收放与交接**。`phases` 从 0 起，每项如 `{"endFrame":0,"phase":"normal","woundM":0}`，后续状态描述截至这一帧的区间，卷绕量线性插值，末项后恢复常态。轴到指再回轴时可写 `fingerReturns`，每项含 `start,end,joint,side,evidence`，路线以 `Y0 R8 Y0` 等收尾，避开 traced 实测及绕臂转搭区间。`fingerReturns.side` 描述球槽出股方向，沿轴向与径向的叉积取 1，反向取 −1。手指绕行面另在 `support.side` 中填写。
 - **折点与松圈**。`guides` 按名称给出 `[[帧,x,y],…]`，在 `timeline.shape[].via` 中引用。共享三维折点才重用名称，投影相交则各自独立。`curves` 列出松圈控制点名称。可在 `guideDepthMm` 写 `[[帧,{"点名":相对球心Z毫米}]]`，只用于实测区间的自由点。
+- **反三角等相扣绳形**。在支持 `traced` 的单绳标定中，把可辨认的相扣区间写入 constraints.json 的 `traced`，两次经过同一交汇点时引用同名折点。普通松圈拟合可能把同名折点沿不同支段分别平滑。用 `inspect --fields strings` 确认两次经过的三维坐标完全一致，再核对从交汇点到手指和球槽的各条短边。只在画面上交叉的两段仍要分别标注。
 - **局部姿势**。`handYaw`、`elbows` 按 L/R 分别列出 `[帧,度]`、`[帧,x,y,权重]`。`fingerPoses` 每项含 `digit`（如 `LThumb`）、`evidence` 和 `keys`。每行 `[帧,指根,第二点,第三点,指尖]` 的四点均为相对手腕的三维毫米坐标，仅用于该段未挂绳的手指。
 - **绕臂**。`behind` 每行 `[起帧,止帧,遮挡物]` 包含两端。遮挡物填 L 或 R 表示该侧手臂，填 head 表示头部。`armContact` 用 `[帧,从肘到肩的比例,袖面偏转度]` 定义托绳侧的 `arm` 点。`armTransfers` 每项按 `start < lift < contact < release` 给出开始、提绳、触轴、脱臂的帧号。以 R10 起绳为例，触轴前后路线由 `R10 arm L7 Y0` 变为 `R10 Y0 L7 Y0`。
 

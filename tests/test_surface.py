@@ -116,6 +116,19 @@ class Surface(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "预算"):
             project(f, 0, budget=.3)
 
+    def test_axle_release_keeps_tangent_order_on_a_loaded_finger(self):
+        before = frame(["R10", "Y0", "L7", "Y0"], ball_x=-.1)
+        _, prior = project(before,0)
+        for z in (-.08,.08):
+            after = frame(["R10","L7","Y0"], ball_x=-.1)
+            after["R"][9:13] = [[x,y,z] for x,y,_ in after["R"][9:13]]
+            _, state = project(after,0,prior=prior,previous=before,adaptive=True)
+            old, = prior.values()
+            new, = state.values()
+            self.assertTrue(old.folded and new.folded)
+            self.assertNotEqual(old.neighbors,new.neighbors)
+            self.assertGreater(old.entry*new.entry,0.)
+
     def test_fixed_budget_adjusts_free_bend_without_shortening_the_wrap(self):
         f = frame(["R10", [-.15, .025, 0.], "Y0", "L7", "Y0"], ball_x=-.1)
         _, unrestrained = self.solve(f)

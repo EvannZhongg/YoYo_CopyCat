@@ -46,7 +46,7 @@ def check_depth_order(frames, spec):
             raise ValueError(f"第 {i} 帧手部和绳路拟合后，球与 {key} 的相对深度违反 depthOrder")
 
 
-def freehand_bounds(frames, division, limits=()):
+def freehand_bounds(frames, division, limits=(), *, body_bounds=None):
     """Keep the swept 5A axle outside the moving counterweight's envelope.
 
     At closest approach a separating plane bounds both relative endpoints,
@@ -56,7 +56,12 @@ def freehand_bounds(frames, division, limits=()):
     ball = np.array([f["balls"][0] for f in frames], float)
     weight = np.array([f["weight"] for f in frames], float)
     lower, upper = ball[:,2]-.08, ball[:,2]+.08
-    if limits:
+    if body_bounds is not None:
+        lower = np.maximum(lower, body_bounds[0])
+        upper = np.minimum(upper, body_bounds[1])
+        if (lower > upper).any():
+            raise ValueError(f"球深度与骨架避让冲突，请复核 depth 和 behind，帧 {np.flatnonzero(lower>upper)}")
+    if limits or body_bounds is not None:
         # Measured depths are rounded to five decimals. Keep exact ±80 mm
         # requests feasible even when binary addition rounds inwards.
         lower,upper = lower.round(5),upper.round(5)
@@ -85,7 +90,7 @@ def freehand_bounds(frames, division, limits=()):
         limit = weight[pair,2]+bound
         # A single annotated endpoint may rule out the prior's crossing side.
         # Try the opposite separating plane before declaring the sweep infeasible.
-        if limits and ((side>=0 and (limit>upper[pair]).any()) or
+        if (limits or body_bounds is not None) and ((side>=0 and (limit>upper[pair]).any()) or
                        (side<0 and (limit<lower[pair]).any())):
             side = -1 if side>=0 else 1
             limit = weight[pair,2]+side*np.sqrt(need)
@@ -220,6 +225,15 @@ def separate(frames,division):
     return frames
 
 
+HAND_RADII = np.r_[np.full(36,.013),np.full(7,.042)]
+
+
+def hand_samples(hand):
+    """Joint, phalanx and palm samples in HAND_RADII order, optionally batched."""
+    palm = np.linspace(hand[...,0,:], hand[...,9,:], 7, axis=-2)
+    return np.concatenate([hand, finger_midpoints(hand), palm], axis=-2)
+
+
 def capsule_bounds(poses, behind, radius, *, moving_depth=False):
     """Evaluate eight samples per interval, in bounded blocks of frames."""
     n = len(behind)
@@ -228,7 +242,7 @@ def capsule_bounds(poses, behind, radius, *, moving_depth=False):
     lower = np.where(rear,-1.1,np.maximum(.155,front))
     upper = np.full(n,1.1)
     upper[rear] = np.minimum(1.1,2*poses["body"][rear,3:5,2].mean(1)-front[rear])
-    radii = np.r_[np.full(36,.013),np.full(7,.042),
+    radii = np.r_[HAND_RADII,
                   np.linspace(.056,.035,21),np.linspace(.069,.052,21)]
     guard2 = (radius+radii+.004)**2
     body = poses["body"]
@@ -237,10 +251,9 @@ def capsule_bounds(poses, behind, radius, *, moving_depth=False):
     origin = poses["balls"][:,0,2] if moving_depth else np.zeros(n)
     for side,el,wr in (("L",7,9),("R",8,10)):
         hand = poses[side]
-        mid = finger_midpoints(hand)
         # The capsule samples move linearly with the joints. Form them once
         # and interpolate relative to the measured ball in the image.
-        pts = np.concatenate([hand,mid,np.linspace(hand[:,0],hand[:,9],7,axis=1),
+        pts = np.concatenate([hand_samples(hand),
                               np.linspace(body[:,el],body[:,wr],21,axis=1),
                               np.linspace(body[:,el-2],body[:,el],21,axis=1)],axis=1)
         pts[:,:,:2] -= poses["balls"][:,:,:2]
@@ -302,15 +315,18 @@ def _pair_bounds(balls, radius, orders, lower, upper):
 def resolve_depth(frames, spec):
     """Apply per-ball visibility, then coupled constraints, returning bounds per ball."""
     division = spec["division"]
-    if DIVISIONS[division]["counterweight"]:
-        # Keep measured extrema on both moving ends during overhead turns.
-        return [freehand_bounds(frames, division, list(_depth_limits(frames, spec)))]
+    freehand = DIVISIONS[division]["counterweight"]
     radius = ball_radius(division)
     poses = {k:np.array([f[k] for f in frames]) for k in ("body","L","R","balls")}
     balls = poses["balls"]
     paired = len(spec.tracks) == 2
-    bounds = [capsule_bounds(dict(poses, balls=balls[:,k:k+1]), rope.behind, radius, moving_depth=paired)
+    bounds = [capsule_bounds(dict(poses, balls=balls[:,k:k+1]), rope.behind, radius,
+                             moving_depth=paired or freehand)
               for k,rope in enumerate(spec.ropes)]
+    if freehand:
+        # Intersect before choosing the sweep side. Smoothing afterwards
+        # would erase measured extrema on the two independently moving ends.
+        return [freehand_bounds(frames, division, list(_depth_limits(frames, spec)), body_bounds=bounds[0])]
     lower,upper = (np.column_stack(pair) for pair in zip(*bounds))
     if paired:
         _pair_bounds(balls, radius, spec.depth_order, lower, upper)

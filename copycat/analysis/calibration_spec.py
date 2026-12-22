@@ -224,7 +224,11 @@ class ArmPose(Record):
     elbows: dict[Side, list[tuple[Index, Number, Number, Number]]] = {}
 
 
-class Kinematics(ArmPose):
+class Occlusion(Record):
+    behind: list[tuple[Index, Index, Literal["L", "R", "head"]]] = []
+
+
+class Kinematics(ArmPose, Occlusion):
     name: MotionName
     axle: AxlePlan
     steps: Steps
@@ -258,7 +262,6 @@ class CommonSpec(VideoClock, Kinematics, MaterialSettings):
 
 class TiedGeometry(Record):
     guideDepthMm: list[tuple[Index, dict[str, Number]]] = []
-    behind: list[tuple[Index, Index, Literal["L", "R", "head"]]] = []
     armContact: list[tuple[Index, Annotated[Number, Field(ge=0, le=1)], Number]] | None = None
     armTransfers: list[ArmTransfer] = []
     fingerReturns: list[FingerReturn] = []
@@ -605,7 +608,7 @@ class WristWrap(Record):
         return self
 
 
-class TiedTrack(Record):
+class TiedTrack(Occlusion):
     ball: BallTrack
     axle: AxlePlan
     cordLength: Positive = Field(le=5)
@@ -617,7 +620,6 @@ class TiedTrack(Record):
     bodyWraps: dict[VisitId, WristWrap] = {}
     guideDepthMm: list[tuple[Index, dict[VisitId, Number]]] = Field(
         default_factory=list, description="每行给帧号和局部导向点相对本绳球心的深度差（毫米，正值朝镜头）。共享穿套点由两股共同求解")
-    behind: list[tuple[Index, Index, Literal["L", "R", "head"]]] = []
 
 
 class Interlock(Record):

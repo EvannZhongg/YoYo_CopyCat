@@ -34,7 +34,7 @@
 
 红球 1A 的第 96、97 帧都经过 `Y0 → L7 → Y0`。原解中左中指向食指靠拢，食指关节至中指骨轴的距离从约 24.3 毫米缩至 17.3 毫米。两指半径加一根绳的直径需要约 20.1 毫米。原求解器裁掉了入线侧的绕行弧，导致约 3.214 秒时两股都落到食指上方。仅检查碰撞或接触名称会漏掉这类错误。
 
-现在按同指上的经过次序跟踪入线和出线两条切线。相邻两帧中，若两股在指骨截面内的出线方向夹角均小于 60°，上一帧确有两侧绕行，且两侧相邻的接触对象都没变，则沿用切线次序。折返打开、脱绳或新搭轴改变相邻接触时，允许重新选择进出线方向。
+现在按同指上的经过次序跟踪入线和出线两条切线。相邻两帧中，若两股在指骨截面内的出线方向夹角均小于 60°，上一帧确有两侧绕行，且两侧相邻的接触对象不变，则沿用切线次序。按画面求解时，一侧仍保留原接触，另一侧搭轴或脱轴，也沿用原来的次序。严格等长模式在相邻接触变化时需重新考虑两种绕向，以满足绳长和避让。
 
 标定求解先以受力指为障碍估算弧线，再在现有的指姿候选中为未托绳的邻指选取能容纳弧线的位置。调整保持指根和骨长，单次关节位移上限为 12 毫米。
 
@@ -59,6 +59,8 @@
 
 ## 如何复核
 
+分层标定按画面求解时，若当前候选的绳线穿掌，求解器会继续尝试其他握点。所有可行候选都穿掌时保留穿透最浅的一项，须回查指姿与遮挡深度。源帧通过后仍要检查搭脱前后的帧间路径。
+
 先运行 `node yoyo.mjs scratch`，用返回目录替换 `scratch/run-example`。替换动作文件和帧号后运行以下命令，适用于全部组别。
 
 ```text
@@ -69,7 +71,7 @@ node yoyo.mjs diagnose motion.json --substeps 32 --report scratch/run-example/ge
 
 查 `penetrationReview`、`subframes.penetrations` 和 `ballSurface.penetrations`，分别覆盖源帧、帧间材料绳路和绕球槽后的绘制路径。帧间报告按区间、绳序和手指保留最深的一次穿透。有限采样可能漏过短暂穿插。
 
-[掌面与手腕](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)单独检查腕部、掌面和拇指根部。用 `summarize --geometry` 的 `issues.handShellCollisions` 定位源帧，再看 `subframes.handShellPenetrations` 和 `ballSurface.handShellPenetrations`。双绳[绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)时，分别复核入线、包角和出线，并核对前臂净距。
+[掌面与手腕](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)单独检查腕部、掌面和拇指根部。用 `summarize --geometry` 的 `issues.handShellCollisions` 定位源帧，再看 `subframes.handShellPenetrations` 和 `ballSurface.handShellPenetrations`。即使两项均为空，也要查 `ballSurface.handSweepReview` 中相邻采样间的换侧。支点不动时，进线或出线仍可能跳过指骨。用 `ballSurface.fingerSweepReview` 定位手指、指骨和前后两个采样时刻。双绳[绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)时，分别复核入线、包角和出线，并核对前臂净距。
 
 先看 `supportTurns`。它列出匹配到的持续指面支点在扣除指骨转动后仍转过 90° 以上的帧对。同指经过次数改变时无法唯一配对，需另查搭脱边界。用 `--at` 看 `player[].supportOffsets`，其中 `offsetMm` 按材料弧长比例估算绘制绳相对支点骨轴的偏移。Y 正向上，Z 正向镜头。接触开始前的自由绳段需要结合前帧绳路检查。大角度提示、指骨穿透和线位误差是三项不同的检查。
 

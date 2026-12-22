@@ -429,10 +429,6 @@ export function pairedFolds(path,other,diameter){
 // length correction must not pull a solved bend back through the collar.
 const rig=manifest.rig
 
-// A pickup or release has no complete circle in the interpolated path.
-// The per-cord key set survives the viewer's conversion to and from vectors.
-export const wristTransitions=new WeakSet()
-
 // Wrist guides are ordinary yoyo/3 points. Only match complete circular
 // sections normal to a forearm, never a bend merely close to the wrist.
 export function wristContacts(body,points,keys){
@@ -572,16 +568,15 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
   }
   const obstacles=[...headAndNeck(pose.body),...fingerCapsules(pose,.00045)]
   const guards=lowerObstacles(pose.body)
+  // Bearing compensation can pull any cleared strand back into the palm,
+  // including an ordinary lead with no complete wrist circle.
+  for(const hand of [pose.L,pose.R]){
+    if(hand.length===21)guards.push(...handGuards(hand,false))
+  }
   if(pose.foldKeys&&pose.L.length===21&&pose.R.length===21){
-    // Bearing compensation can pull the just-cleared lead into the palm.
-    // Keep the whole circular section fixed and spend only the remaining
-    // clearance of each free edge adjacent to a hand.
     const keys=source.slice()
     const wrists=wristContacts(pose.body,source,keys)
     if(wrists?.size)keys.forEach((key,i)=>{if(wrists.has(key))folds.add(source[i])})
-    if(wrists?.size||wristTransitions.has(pose.foldKeys)){
-      for(const hand of [pose.L,pose.R])guards.push(...handGuards(hand,false))
-    }
   }
   // Slack used to pay for one bearing must not be taken from the other
   // ball's projected rim or cross-mounted axle.
@@ -866,20 +861,21 @@ function lengthConstraint(path,pins,from,to,x,limit,exact,excess,reach,throat,wr
 
 // Resolve a unilateral contact without changing a source frame. All
 // constraints are reconstructed for this time, independent of play order.
-export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat,wrapRoot){
+export function avoidDigits(curve,anchors,from,to,digits,x,limit,exact,throat,handRoot,wrap){
   // Interpolation cuts chords across a rotating wrap. Resolve those hits
   // with the same pins and material budget as a moving finger.
-  const wrapped=wrapRoot!=null&&from.body&&to.body&&
+  const hands=handRoot!=null&&from.body&&to.body&&
     ['L','R'].every(s=>from[s]?.length===21&&to[s]?.length===21)
+  const wrapped=wrap&&hands
   if(from.body&&to.body){
     const body=from.body.map((p,i)=>lerp(p,to.body[i],x))
     const guards=headAndNeck(body).map(([a,b,radius])=>({a,b,radius,centers:[]}))
-    if(wrapped){
+    if(hands){
       const [r,s]=rig.armGuardRadii[1]
       for(const [j,side] of [[7,'L'],[8,'R']]){
         const hand=from[side].map((p,i)=>lerp(p,to[side][i],x))
-        guards.push(...handGuards(hand,wrapRoot===side+'10'))
-        guards.push({a:body[j],b:body[j+2],radius:r+guardPad,taper:r-s,centers:[],wide:true})
+        guards.push(...handGuards(hand,handRoot===side+'10'))
+        if(wrapped)guards.push({a:body[j],b:body[j+2],radius:r+guardPad,taper:r-s,centers:[],wide:true})
       }
     }
     digits=digits.concat(guards,lowerObstacles(body))

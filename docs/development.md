@@ -36,7 +36,7 @@ node yoyo.mjs start
 
 `observe --candidates` 按 manifest 的 `calibrationMode` 开放。`extract_pixels` 对独立曝光追踪，再还原采样时钟。`Candidates.tracks` 按零基球号保存 `ball` 和 `samples`，`weight` 单独保存配重。`checked_candidates` 核对摘要、时钟、球号、各轨迹帧数、握点和重复曝光。`inspect-calibration` 可按窗口读取候选。分层工程用 `takeCandidates` 选择已核对的估计，双绳工程将复核结果填入各自的 `tracks[k].ball`。
 
-两种输入经 `BoundPlan` 统一校验步骤、握点、深度时钟和相对顺序，逐球展开 `AxlePlan` 为帧号、球号索引的向量。`RopePlan` 逐绳检查端点、导向点、遮挡、接触顺序和收放。`resolve_depth` 统一处理骨架避让和双球约束，配重保留独立的扫掠边界。`validate-calibration` 返回组别、原片摘要、帧数、帧率、球数及标定摘要，双绳另含穿套间隔和跨轴分段。
+两种输入经 `BoundPlan` 统一校验步骤、握点、深度时钟和相对顺序，逐球展开 `AxlePlan` 为帧号、球号索引的向量。`RopePlan` 逐绳检查端点、导向点、遮挡、接触顺序和收放。`resolve_depth` 先按每颗球的轮廓和 `behind` 标注计算骨架避让范围，再处理双球或配重约束。配重组将球心深度的 ±80 毫米窗口与骨架范围取交集，再结合 `depthOrder` 选择配重扫掠的前后侧。两端位置变化快，保留深度极值。指面拟合复用手部采样及避让半径，标定时只搜索握点调整，不再单帧移动配重和球心。`validate-calibration` 返回组别、原片摘要、帧数、帧率、球数及标定摘要，双绳另含穿套间隔和跨轴分段。
 
 [双杯方向检测](../copycat/analysis/cups.py)由 observe 和 review 共用。前者按肩宽估计尺度，`cups.json` 以 `ball`、`frame` 标识各独立曝光的候选。后者按标定尺度和球心重测。`axles[k].cupProjection` 只检查可见的二维投影，`mismatchedFrames` 逐帧核对计划。`supportAudit` 按绳检查支点。双绳缺少逐线观测，`coverage.verificationStatus` 为 `unavailable`。原片线位对比和 `compare-reviews` 仅适用于分层报告。
 
@@ -92,12 +92,18 @@ node yoyo.mjs test -p test_skill_diagnose.py
 
 ## 分析与回放
 
+播放器在按画面插值时对各组共用 `web/contact.js` 的腕部、掌面和拇指根部避让。源帧保留导入坐标，帧间修正受接触点和材料长度限制。绕腕段额外保护前臂弧线。
+
+- `analysis.analyze.candidates` 在 HSV 色相首尾搜索红球，用当前球型直径估计色块尺度，再检查色差与周围背景，减少肤色、印花和标志误检。各组共用同一候选筛选。
+- 分层标定的 `adaptive` 模式下，`surface.register` 用 `fingers.hand_shell_penetrations` 比较候选握点，先比较最深穿透量，再比较线位。严格等长时局部调手可能将余量推到相邻绳股，仍按线位选择并独立诊断掌面。
+
 - 解析接收原片和组别，各组均可选绳长模式与整绳米数。按解码画面保留方向，L/R 始终跟随骨架。单球自动追踪用片头有效球位与手部的距离、可见绳段估计起手位置，缺乏证据时参考初始手部高度。2A、3A 固定按 R、L 排列，5A 的第二个目标是配重。[5A 标定](../skills/yoyo-analysis/references/FREEHAND.md) 单独记录配重轨迹、深度和评分。1A 和 4A 标定由首条路线的 R10 或 L10 确定系绳端。
 - 「镜像」对三维场景中的整个动作组做 X 轴反射。摄像机焦点和手指提示跟随反射，物理计算、关节引用、原片、步骤文字和导出数据保持原方向。
 
 - 人体用固定骨长、双臂逆运动学和躯干避让。双耳、双眼与鼻尖共同确定头部朝向。默认是站姿，脚踝出画时依据膝盖估计站距，无法据此复原真实步法。
 - 手部在同一个掌部坐标系内拟合 21 个点。食指到小指的指根保持固定间距，拇指单独对掌。求解器同时考虑关键点置信度、标定握点、指关节活动范围和邻帧姿态。未挂指近距优先移动自由绳段，再调整指关节。
-- `armcord.hand_shell_gaps` 根据 `rig.handShell` 检查整段绳线与腕部、掌面和拇指根部的净距。`fingers.hand_shell_penetrations` 只豁免本绳系绳关节内的连续出线，按手侧和绳序报告最深穿透。用[掌面与手腕诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)区分源帧、帧间中心线与球槽补偿后的实际绘制绳。
+- `surface.wrap` 对持续折返的指面接触保留入线与出线次序。在 `adaptive` 模式中，只要一侧的相邻接触保持不变，另一侧搭轴或脱轴时仍保留原来的切线次序。严格等长模式在相邻接触变化时保留两种候选绕向，以同时满足绳长与身体避让。详见[指面接触](finger-contact.md)。
+- `armcord.hand_shell_gaps` 根据 `rig.handShell` 检查整段绳线与腕部、掌面和拇指根部的净距。`fingers.hand_shell_penetrations` 只豁免本绳系绳关节内的连续出线，按手侧和绳序报告最深穿透。各组的 `fitSurfaceLength` 按两端相邻边到掌面、腕部和拇指根部的净距限制球槽长度补偿，不依赖绕腕标记。各组共用 `ballcheck.hand_sweep_review`，按相对弧长对齐相邻两次绘制的折点，在两条绳路与手姿的中间位置复用掌面和指骨检查。结果分别写入 `ballSurface.handSweepReview` 和 `ballSurface.fingerSweepReview`，按绳序、源帧区间和手侧或手指保留最深记录。穿入超过一个绳径时记录为换侧复核项，滑绳或快速绕行可能使中间位置偏离真实路径。用[掌面与手腕诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#掌面与手腕)区分源帧、帧间中心线与球槽补偿后的实际绘制绳。
 - `armcord.hand_lower_gaps(body, hand, side=side)` 和 `forearm_lower_gaps(body, side)` 分别检查手、前臂与下半身的净距。每行对应一个下半身碰撞体，每列对应一段手部或前臂几何，单位为米。指段按整段胶囊检查，掌壳和前臂按相邻截面的支撑面检查。尺寸与播放器共用 `rig.handShell`、`geometry.fingerRadiiMm`、`rig.forearmRadii` 和 `rig.limbShell`。后者的轮廓行依次为近端半径系数、远端半径系数、相对骨段中点的轴向位置（以骨长为单位）。诊断按左右侧输出源帧和指定时刻的毫米值，只供复核姿态。
 - 求解器在时间上按从绳头量起的弧长配对粒子，前后扫过整段，联合处理重力、惯性、弯曲、局部伸缩和绳长。按画面模式把放出长度用作上限，严格守恒模式要求等长。[直股诊断](rope-reconstruction.md)区分标注误差、求解形状和播放器插值。跳转或反向拖动不依赖上一张渲染画面。
 - 左上角的长度按协议中心线计算。绘制时绳线绕过球壳、与轴承相切，优先用自由段里的松量补偿长度差。双球回放用绳色区分两条读数。空间或松量不足时仍会有残差。球面绕行、遮挡深度及绳结顺序属于估计。

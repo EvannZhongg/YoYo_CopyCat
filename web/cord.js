@@ -1,5 +1,5 @@
 import manifest from '../models/manifest.json' with {type:'json'}
-import {avoidDigits,bones,pairedFolds,supportPoint,wristContacts,wristPoint,wristTransitions} from './contact.js'
+import {avoidDigits,bones,pairedFolds,supportPoint,wristContacts,wristPoint} from './contact.js'
 
 // String contacts change at keyframes. Between them, move the free strand
 // up to (or away from) the contact without replacing the whole polyline.
@@ -379,7 +379,6 @@ export function sampleCord(profile,from,to,index,x,foldKeys) {
   // Share exact keys with the surface fit, without editing source arrays.
   const paired=!!foldKeys
   foldKeys?.clear()
-  if(paired)wristTransitions.delete(foldKeys)
   if(x<=0 || x>=1){
     const {points,foldPoints}=sourceCord(x<=0?from:to,index,paired)
     if(foldPoints)for(const p of foldPoints)foldKeys.add(p.join(','))
@@ -442,8 +441,8 @@ export function sampleCord(profile,from,to,index,x,foldKeys) {
   const limit=adaptive ? deployed+(1-x)*from.unresolved[index]+x*to.unresolved[index]
     : constrained ? deployed : Infinity
   const throat=profile.diameter*manifest.geometry.throatRatio/2000+manifest.geometry.grooveMarginMm/1000
-  const wrapRoot=beforeWrist?.size||afterWrist?.size ? keys[0] : undefined
-  if(wrapRoot)wristTransitions.add(foldKeys)
-  return avoidDigits(curve,pins,from,to,digits,x,limit,constrained&&!adaptive,throat,wrapRoot)
+  const wrapped=!!(beforeWrist?.size||afterWrist?.size)
+  return avoidDigits(curve,pins,from,to,digits,x,limit,constrained&&!adaptive,throat,
+    adaptive||wrapped ? keys[0] : undefined,wrapped)
 }
 

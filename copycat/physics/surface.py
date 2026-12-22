@@ -88,7 +88,7 @@ def transport_normal(normal, old_axis, axis):
     return normal+change+np.cross(turn,change)/(1+cosine)
 
 
-def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=None):
+def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=None, *, adaptive):
     """Tangents from the two free legs to a circular section of the pad.
 
     A fold must take opposite tangents even for two coincident axle visits.
@@ -161,9 +161,12 @@ def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=
         choices = [(angle(0,s),angle(1,-s)) for s in (-1,1)]
         # When both legs still double back, swapping the two tangents
         # unwinds the loop through the finger. Keep their material order
-        # while the same two spans meet here. An axle pickup can replace
-        # one of the spans without releasing this supporting finger.
-        if folded and previous and previous.folded and previous.neighbors==neighbors:
+        # on a continuing span. With adaptive slack, a single pickup or
+        # release can also keep the order. A fixed-length remount needs
+        # both branches available to satisfy the material constraint.
+        if folded and previous and previous.folded and (
+                previous.neighbors==neighbors or
+                adaptive and any(a==b for a,b in zip(previous.neighbors,neighbors))):
             angles = choices[int(previous.entry>0)]
         else:
             def score(pair):
@@ -204,7 +207,7 @@ def support_legs(route, xyz, counts, i):
     return ends,skip,tuple(neighbors)
 
 
-def reserve_folds(frames,i,marks,prior,division):
+def reserve_folds(frames,i,marks,prior,division,*,adaptive=False):
     """Keep an unloaded neighbour out of a continuing return's contact arc."""
     from copycat.physics.collision import ball_radius
     from copycat.physics.fingers import contacts, options, trajectory_gap
@@ -228,7 +231,7 @@ def reserve_folds(frames,i,marks,prior,division):
             continue
         ends,_,neighbors = support_legs(route,xyz,counts,j)
         center,axis = section(f[key[0]],key,mark["along"])
-        left,p,right,state = wrap(center,axis,DISPLAY[k],ends,mark["side"],prev,obstacles,neighbors)
+        left,p,right,state = wrap(center,axis,DISPLAY[k],ends,mark["side"],prev,obstacles,neighbors,adaptive=adaptive)
         if not state.folded or not left or not right:
             continue
         pad = np.array([*left,p,*right])
@@ -268,7 +271,7 @@ def pickup_normal(previous, index, route, i, mark, axis):
     return transport_normal(unit(delta-old_axis*(old_axis@delta)),old_axis,axis)
 
 
-def seed(frame, index, marks, prior, bones, previous):
+def seed(frame, index, marks, prior, bones, previous, *, adaptive):
     route = frame["strings"][index]
     entries = [(i,key,k) for i,key,k in visits(route) if i]
     if marks is None:
@@ -289,7 +292,7 @@ def seed(frame, index, marks, prior, bones, previous):
         if previous and mark["side"]=="auto" and visit not in prior:
             approach = pickup_normal(previous,index,route,i,mark,axis)
         left,p,right,state[visit] = wrap(center,axis,DISPLAY[k],ends,mark["side"],
-                                         prior.get(visit),bones,neighbors,approach)
+                                         prior.get(visit),bones,neighbors,approach,adaptive=adaptive)
         arcs[i] = left,dict(mark,point=p.tolist()),right
     path,ids = [],[]
     for i,key in enumerate(route):
@@ -357,7 +360,7 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
     """Solve the final mesh. Return the route and next exposure's contact normals."""
     from copycat.physics.reach import ArmAnchor
     bones = digits(frame)
-    path,ids,state = seed(frame,index,marks,prior or {},bones,previous)
+    path,ids,state = seed(frame,index,marks,prior or {},bones,previous,adaptive=adaptive)
     xyz = np.array([anchor(frame,k) for k in path],float)
     root = path[0]
     tie = (2 if root=="L10" else 7) if root in ("L10","R10") else None
@@ -564,10 +567,9 @@ def registration_candidates(frame,index,calibrated,transfer,visible=True):
                 align_grip(trial,index)
                 shift_hand(trial,hand,distance*np.array(direction))
                 yield trial
-    if root=="CW":
-        # With a held counterweight the projected paths can be almost
-        # parallel to the camera axis. Refit the uncertain working depth
-        # of the ball within the same envelope used by freehand_bounds.
+    if root=="CW" and not calibrated:
+        # Only raw estimates may move the endpoints here. A calibrated
+        # path already has coupled sweep bounds and a fixed weight track.
         for dz in (.012,-.012,.024,-.024,.04,-.04,.06,-.06):
             for scale in (1.,.5,1.5):
                 trial = clone()
@@ -590,15 +592,13 @@ def registration_candidates(frame,index,calibrated,transfer,visible=True):
 
 def guard_grip(trial,spec,i,previous):
     """Keep the swept hand on its measured side of the moving ball."""
-    from copycat.physics.collision import ball_radius, finger_midpoints
+    from copycat.physics.collision import HAND_RADII, ball_radius, hand_samples
     radius = ball_radius(spec["division"])
     for side in "LR":
         back = any(a<=i<=b and key==side for a,b,key in spec.get("behind",()))
         sign = 1 if back else -1
         def relative(frame):
-            hand = np.asarray(frame[side])
-            return np.concatenate([hand,finger_midpoints(hand),
-                                   np.linspace(hand[0],hand[9],7)])-frame["balls"][0]
+            return hand_samples(np.asarray(frame[side]))-frame["balls"][0]
         offsets = relative(trial)
         if np.linalg.norm(offsets,axis=1).min()>.18:
             continue
@@ -606,7 +606,7 @@ def guard_grip(trial,spec,i,previous):
         offsets = offsets*u
         if previous:
             offsets += relative(previous)*(1-u)
-        required = (radius+np.r_[np.full(36,.013),np.full(7,.042)]+.004)**2
+        required = (radius+HAND_RADII+.004)**2
         z2 = required-(offsets[:,:,:2]**2).sum(2)
         shift = np.where(z2>0,(np.sqrt(np.maximum(z2,0))-sign*offsets[:,:,2])/u[:,:,0],0).max()
         if shift>.00001:
@@ -634,6 +634,7 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
     """Find an exterior route within the measured length and line tolerance."""
     from copycat.checks.linecheck import compare_lines, distances, line_targets, projection, samples
     from copycat.physics.armcord import body_gaps
+    from copycat.physics.fingers import hand_shell_penetrations
 
     row = spec.fit_observations[i] if spec else {}
     visible = row.get("status")=="visible"
@@ -650,10 +651,10 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
         from copycat.physics.cord import TRANSFER_SAMPLES
         locked = (sum(TRANSFER_SAMPLES[:3]+1),)
     for attempt,trial in enumerate(registration_candidates(frame,index,spec is not None,transfer,visible)):
-        if best and (best[0]<=target or attempt>=(12 if visible else 7)):
+        if best and not best[0] and (best[1]<=target or attempt>=(12 if visible else 7)):
             break
         try:
-            if spec and "hand" in spec and not transfer:
+            if spec and not transfer:
                 guard_grip(trial,spec,i,previous)
             path,state = project(trial,index,marks,prior,budget=budget,adaptive=adaptive,locked=locked,
                                  previous=previous,
@@ -692,8 +693,16 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
             if failure is None:
                 failure = exc
             continue
-        if best is None or error<best[0]-.1:
-            best = error,trial,state
+        # Only adaptive spans can shorten after a grip adjustment. On fixed
+        # spans a local palm improvement can force a fold between exposures.
+        if best and not best[0] and error>=best[1]-.1:
+            continue
+        depth = 0.
+        if spec and adaptive:
+            hits = hand_shell_penetrations(trial,points,path,index)
+            depth = max((-hit["clearanceMm"] for hit in hits),default=0.)
+        if best is None or depth<best[0] or (depth==best[0] and error<best[1]-.1):
+            best = depth,error,trial,state
     if best is None:
         # An inferred support can slide along its own phalanx. Never move
         # an annotated contact or change the sequence of visits.
@@ -707,8 +716,8 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
                     except ValueError:
                         continue
         raise failure
-    frame.update(best[1])
-    return best[2]
+    frame.update(best[2])
+    return best[3]
 
 
 def match_wraps(prior, previous, current, route):
@@ -736,7 +745,7 @@ def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True,su
             if calibration and prior and marks:
                 names = calibration.rope.support_ids
                 prior = match_wraps(prior,names[i-1],names[i],f["strings"][index])
-                reserve_folds(frames,i,marks,prior,calibration["division"])
+                reserve_folds(frames,i,marks,prior,calibration["division"],adaptive=adaptive)
             prior = register(f,index,marks,prior,budget,adaptive,calibration,i,frames[i-1] if i else None)
         except ValueError as exc:
             raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}，请复核绕行侧、指姿和绳长") from exc

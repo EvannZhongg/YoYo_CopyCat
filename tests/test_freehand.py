@@ -8,9 +8,19 @@ from copycat.checks.diagnostics import player_checks, weight_track
 from copycat.motion import CATALOG, DIVISIONS, ball_profile
 from copycat.playback import sample
 from copycat.physics.collision import ball_radius, freehand_bounds
+from copycat.physics.surface import registration_candidates
 
 
 class FreehandClearance(unittest.TestCase):
+    def test_calibrated_grip_search_keeps_both_swept_endpoints(self):
+        frame = dict(body=[[0.,0.,0.]]*17, L=[[.1,.2,.3]]*21, R=[[-.1,.2,.3]]*21,
+                     balls=[[0.,-.2,.43]], weight=[-.15,.2,.38], strings=[["CW","R7","Y0"]])
+        trials = list(registration_candidates(frame,0,calibrated=True,transfer=False))
+        self.assertTrue(trials)
+        for trial in trials:
+            self.assertEqual(trial["weight"],[-.15,.2,.38])
+            self.assertEqual(trial["balls"],[[0.,-.2,.43]])
+
     def crossing(self, z):
         return [dict(body=np.zeros((17,3)), balls=[[x,0.,z]], weight=[-x,0.,.4])
                 for x in (-.12,.12)]
