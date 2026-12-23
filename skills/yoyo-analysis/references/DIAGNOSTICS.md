@@ -94,6 +94,8 @@
 
 ### 绳长与余量
 
+遇到单帧缺线或突然换侧，连同前后两帧一起核对入线、出线和放绳量。求解器可在三帧内联合调整自由绳点，每帧单独限制弧长。遮挡中根据邻帧补出的弯折属于推断，不能作为新增接触、改层或改绕向的原片证据。
+
 `ropes[].pathRangeMm` 记录重建弧长范围，`unresolvedMm` 给出未解释余量的中位数、最大值和对应帧。`sourceFrames[].unresolved`、`player[].length`、`player[].exposed`、`player[].unresolved` 用米。按画面时 `subframes.maxLengthErrorMm` 只统计超过放出上限的量，严格守恒时统计双向误差。球和配重最大步长旁的 `stepConfidence` 是两端置信度，低分跳变先核对输入轨迹。
 
 ### 身体绕行

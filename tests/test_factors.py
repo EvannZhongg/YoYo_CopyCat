@@ -12,6 +12,21 @@ from copycat.playback import sample
 
 
 class CordGraph(unittest.TestCase):
+    def test_window_has_independent_lengths_and_unilateral_reactions(self):
+        # A centre knot per path. Translation in X separates exposures so a
+        # phantom edge between them would overwhelm the material budgets.
+        path = np.array([[0.,0.,0.],[.1,.1,0.],[.2,0.,0.]])
+        p = np.vstack([path+[x,0.,0.] for x in range(4)])
+        graph = FactorGraph(p,[False,True,False]*4,dims=2)
+        graph.add("tracking",graph.nodes,np.tile([0.,.05],(len(p),1)))
+        graph.add("time",np.array([[1.,-2.,1.,0.]]),np.zeros((1,2)))
+        length,grad = length_gradient(path)
+        changes = [.01,-.01,.002,.2]
+        delta = graph.solve([(slice(3*i,3*i+3),length+d,i>=2) for i,d in enumerate(changes)])
+        actual = (delta.reshape(4,3,3)*grad).sum(axis=(1,2))
+        np.testing.assert_allclose(actual[:3],changes[:3],atol=1e-12)
+        self.assertAlmostEqual(delta[-2,1],.05)
+
     def test_measurement_and_temporal_tradeoff_is_order_independent(self):
         p = np.array([[0.,0.,0.],[.1,0.,0.],[.3,0.,0.]])
         for order in (1,-1):

@@ -1,12 +1,14 @@
+import copy
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
+from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.physics.cord import Groove, anchor, arc, constrain, fit_slack, fit_trace
 from copycat.physics.armcord import arm_gaps, project
 from copycat.physics.surface import recheck_arms
-from copycat.physics.dynamics import motion_target, settle
+from copycat.physics.dynamics import _project, _refine_windows, _window_graph, motion_target, settle
 from copycat.motion import CATALOG, CORD_RADIUS, DIVISIONS, GEOMETRY, ball_profile
 from copycat.checks.quality import rope_metrics
 
@@ -23,6 +25,126 @@ def positions(f, index=0):
 
 
 class RopeDynamics(unittest.TestCase):
+    def test_window_couples_remeshed_neighbors_in_one_step(self):
+        frames = [exposure(0.,[.4,0.,0.],[.1,0.,0.],[.3,0.,0.]),
+                  exposure(.04,[.4,.02,0.],[.2,.02,0.]),
+                  exposure(.1,[.4,0.,0.],[.2,0.,0.])]
+        frames[1]["R"][10] = [0.,.02,0.]
+        paths = {i:positions(f) for i,f in enumerate(frames)}
+        records = {i:(None,np.array([False]+[True]*(len(p)-2)+[False])) for i,p in paths.items()}
+        sections = {0:slice(0,4),1:slice(4,7),2:slice(7,10)}
+        graph = _window_graph(frames,0,paths,sections,records,paths)
+        # The centre sample lies between the two free knots of frame 0.
+        # Cross-frame blocks come only from the time residual.
+        s = arc(paths[1])[1]
+        u = (s-.1)/.2
+        np.testing.assert_allclose(graph.info[2,:2],-1.5*.6*np.array([1-u,u]))
+        self.assertLess(graph.info[2,3],0)
+        delta = graph.solve([(section,.6,True) for section in sections.values()])
+        self.assertLess(delta[5,1],0.)
+        self.assertGreater(delta[1,1],0.)
+        self.assertGreater(delta[8,1],0.)
+        np.testing.assert_array_equal(delta[:,2],0.)
+
+    def test_isolated_wrong_side_uses_neighbors_without_spending_their_length(self):
+        # Each two-leg bend has the right length on either side. A
+        # length-preserving linearized XY step cannot flip this symmetric V.
+        frames = [exposure(t,[.4,0.,0.],[.2,y,0.])
+                  for t,y in zip((0.,.04,.1),(.1,-.1,.1))]
+        budgets = [arc(positions(f))[-1] for f in frames]
+        marks = dict(status="partial",lines=[[[0,200],[100,150],[200,200]]])
+        spec = CalibrationPlan(dict(
+            sha256="a"*64,division="1A",fps=30,name="bend",pixelsPerMeter=500,
+            cordLength=budgets[0],lengthMode="fixed",ball=[[200,200,1]]*3,
+            grips=[[0,0,200,200,0]],axle=dict(axis=[0,0,1],evidence="front",turns=[]),
+            observations=[dict(marks,frame=0),dict(frame=1,status="not_visible",lines=[]),
+                          dict(marks,frame=2)],
+            depth=[dict(frame=0,shoulderYawDeg=0,rightZ=0,leftZ=0,ballZ=0)],
+            steps=[dict(startFrame=0,title="test",note="test")],
+            routes=[dict(startFrame=0,nodes=["R10","Y0"])]))
+        locks = {i:set() for i in range(3)}
+        groove = Groove.for_division("1A")
+        seed = copy.deepcopy(frames)
+        with patch("copycat.physics.dynamics._refine_windows"):
+            settle(seed,0,budgets,locks,spec,groove=groove)
+        self.assertLess(positions(seed[1])[1,1],0.)
+        settle(frames,0,budgets,locks,spec,groove=groove)
+        for f,budget in zip(frames,budgets):
+            self.assertGreater(positions(f)[1,1],.09)
+            self.assertAlmostEqual(arc(positions(f))[-1],budget,delta=1e-6)
+
+    def test_quiet_windows_are_skipped_and_failed_projection_is_atomic(self):
+        frames = [exposure(i/30,[.4,0.,0.],[.2,.1,0.]) for i in range(3)]
+        records = {i:(None,np.array([False,True,False])) for i in range(3)}
+        budgets = [arc(positions(f))[-1] for f in frames]
+        groove = Groove.for_division("1A")
+        with patch("copycat.physics.dynamics._solve_window") as solve:
+            _refine_windows(frames,0,budgets,records,groove)
+            solve.assert_not_called()
+        frames[1]["strings"][0][1][1] = -.1
+        original = copy.deepcopy(frames)
+        # A trial has already adjusted the centre by the time the last
+        # exposure fails. None of its partial results may reach the input.
+        def fail_last(p,f,*args):
+            return f is not frames[2] and _project(p,f,*args)
+        with patch("copycat.physics.dynamics._project",side_effect=fail_last) as project:
+            _refine_windows(frames,0,budgets,records,groove)
+            self.assertGreaterEqual(project.call_count,3)
+        self.assertEqual(frames,original)
+
+    def test_whole_edge_contact_triggers_window_with_pinned_neighbors(self):
+        # All vertices clear the finger. Only the first edge of the middle
+        # exposure needs to move, and its time residual is below threshold.
+        frames = [exposure(i/30,[.4,0.,0.],[.2,0.,0.]) for i in range(3)]
+        for f in frames:
+            f["unresolved"] = [0.]
+        frames[1]["L"][5:9] = [[.1,.003,z] for z in (-.03,-.01,.01,.03)]
+        before = copy.deepcopy(frames)
+        records = {1:(None,np.array([False,True,False]))}
+        _refine_windows(frames,0,[.5]*3,records,Groove.for_division("1A"))
+        self.assertEqual(frames[::2],before[::2])
+        self.assertLess(positions(frames[1])[1,1],-.001)
+        self.assertLessEqual(arc(positions(frames[1]))[-1],.5)
+
+    def test_adaptive_measurement_resists_a_fast_jump_but_brackets_an_occlusion(self):
+        frames = [exposure(i/30,[.4,0.,0.],[.2,y,0.]) for i,y in enumerate((.1,-.1,.1))]
+        for f in frames:
+            f["unresolved"] = [0.]
+        free = np.array([False,True,False])
+        records = {i:(lambda *args: None,free) for i in range(3)}
+        groove = Groove.for_division("1A")
+        with patch("copycat.physics.dynamics._solve_window") as solve:
+            _refine_windows(frames,0,[.6]*3,records,groove)
+            solve.assert_not_called()
+            records[1] = None,free
+            _refine_windows(frames,0,[.6]*3,records,groove)
+            solve.assert_called_once()
+
+    def test_overlapping_windows_improve_a_known_swing_over_the_two_sweeps(self):
+        # A constant-speed change in sag with two adjacent bad estimates.
+        u = np.arange(1,16)/16
+        truth = np.linspace(.08,.14,7)
+        frames = []
+        for i,sag in enumerate(truth+[0,0,.10,-.09,0,0,0]):
+            guides = np.column_stack((.4*u,-sag*np.sin(np.pi*u),np.zeros_like(u)))
+            f = exposure(i/30,[.4,0.,0.],*guides.tolist())
+            f["unresolved"] = [0.]
+            frames.append(f)
+        budgets = [.7]*len(frames)
+        locks = {i:set() for i in range(len(frames))}
+        groove = Groove.for_division("1A")
+        seed = copy.deepcopy(frames)
+        with patch("copycat.physics.dynamics._refine_windows"):
+            settle(seed,0,budgets,locks,None,groove=groove)
+        settle(frames,0,budgets,locks,None,groove=groove)
+        def error(rows):
+            return np.linalg.norm(truth+[positions(f)[8,1] for f in rows])
+        self.assertLess(error(frames),error(seed))
+        self.assertLess(rope_metrics(frames)["secondDifferenceMm"],rope_metrics(seed)["secondDifferenceMm"])
+        for f,budget in zip(frames,budgets):
+            self.assertLessEqual(arc(positions(f))[-1],budget+1e-6)
+            np.testing.assert_array_equal(positions(f)[[0,-1]],[[0.,0.,0.],[.4,0.,0.]])
+
     def test_nonuniform_time_and_winding(self):
         # The point 20 cm from the tie does not slide when the far end
         # winds up. A material point inside the cup has no temporal target.

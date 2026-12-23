@@ -8,6 +8,7 @@ Turn a yo-yo practice video into a 3D replay you can rotate, slow down and compa
 
 ## Features
 
+- **String motion through occlusion**. When a strand disappears briefly, changes direction abruptly or intersects the body, the [solver](docs/development.md#绳路因子图) can adjust free string points across three frames together. Each frame keeps its own exposed length budget and fixed contacts.
 - **Arm and hand clearance**. The solver checks both arms against the turning torso and adjusts palm orientation during paired wrist wraps. For calibrated single strings, it can reroute free segments around the body even when the string already meets its length target. The [diagnostic report](skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行) flags possible intersections between hands at source frames and during playback.
 - **Leg passes**. The [playback checks](skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行) flag a string that jumps across a leg between two clear samples. For offstring releases, you can [mark the loose tip's depth](skills/yoyo-analysis/references/CALIBRATION.md#自由端) independently of the hand.
 - **3D replay from a single camera**: reconstructs the skeleton, hands, yo-yos, string routes, axle contacts and trajectories, then plays them as an interactive 3D scene.

@@ -1,7 +1,7 @@
 """Local factor graph for an ordered cord, with positions in metres.
 
 One variable per movable knot (or shared junction). Condition on observed
-anchors and neighbouring exposures. A factor row lists the participating
+anchors and exposures outside the window. A factor row lists the participating
 knots and their coefficients. Vector observations share a normal matrix
 across axes. Contact normals and total length couple axes through a small
 Schur complement. Rebuild the local linearization after each mesh change.
@@ -64,7 +64,10 @@ class FactorGraph:
             self.planes.append((jac[live],deficit[live],np.full(live.sum(),1./weight)))
 
     def step(self, budget, adaptive):
-        """Minimise all incident factors subject to the linearised material law.
+        return self.solve([(slice(None),budget,adaptive)])
+
+    def solve(self, sections):
+        """Solve one system with a separate material law per path slice.
 
         Fixed mode uses an equality. In adaptive mode tension is unilateral.
         The dual of a squared hinge has non-negative force and compliance
@@ -73,19 +76,21 @@ class FactorGraph:
         n,d = self.rhs.shape
         if not n:
             return np.zeros_like(self.points)
-        planes = self.planes.copy()
-        equality = budget is not None and not adaptive
-        if budget is not None:
-            length,gradient = length_gradient(self.points)
+        fixed,limits = [],[]
+        for section,budget,adaptive in sections:
+            if budget is None:
+                continue
+            length,gradient = length_gradient(self.points[section])
             # -dL/dx dx >= L-budget, or equality for a fixed cord.
-            g = -self.nodes.T@gradient[:,:d]
-            self.loss["length"] = float((length-budget if equality else max(0.,length-budget))**2)
+            g = -self.nodes[section].T@gradient[:,:d]
+            error = max(0.,length-budget) if adaptive else length-budget
+            self.loss["length"] = self.loss.get("length",0.) + float(error**2)
             # A fully extended chord has zero first derivative. Check its
             # actual length after the nonlinear step, never divide by zero.
             if (g*g).sum()>1e-16:
-                planes.insert(0,(g[None],np.array([length-budget]),np.zeros(1)))
-            else:
-                equality = False
+                rows = limits if adaptive else fixed
+                rows.append((g[None],np.array([length-budget]),np.zeros(1)))
+        planes = fixed+limits+self.planes
         if planes:
             jac,b,compliance = [np.concatenate(block) for block in zip(*planes)]
             m = len(b)
@@ -95,7 +100,7 @@ class FactorGraph:
             rhs = b-np.einsum("ijk,jk->i",jac,dx)
             gram = jac.reshape(m,-1)@basis.reshape(m,-1).T
             gram.flat[::m+1] += compliance
-            dx += np.einsum("i,ijk->jk",reactions(gram,rhs,equality),basis)
+            dx += np.einsum("i,ijk->jk",reactions(gram,rhs,len(fixed)),basis)
         else:
             dx = np.linalg.solve(self.info,self.rhs)
         delta = np.zeros_like(self.points)
@@ -103,15 +108,15 @@ class FactorGraph:
         return delta
 
 
-def reactions(gram, rhs, equality):
-    """Active-set solution of the dual. Only the equality can push as well as pull."""
+def reactions(gram, rhs, equalities):
+    """Only the leading equalities can push as well as pull."""
     if len(rhs)==1:
-        return (rhs if equality else np.maximum(0.,rhs))/gram[0,0]
+        return (rhs if equalities else np.maximum(0.,rhs))/gram[0,0]
     force = np.zeros_like(rhs)
     active = np.zeros(len(rhs),bool)
-    if equality:
-        active[0] = True
-        force[0] = rhs[0]/gram[0,0]
+    if equalities:
+        active[:equalities] = True
+        force[:equalities] = np.linalg.solve(gram[:equalities,:equalities],rhs[:equalities])
     # Add one blocking plane at a time. When a plane would attract rather
     # than repel, step only as far as the first vanishing reaction.
     for _ in range(4*len(rhs)+4):
@@ -123,7 +128,7 @@ def reactions(gram, rhs, equality):
         while True:
             candidate = np.zeros_like(rhs)
             candidate[active] = np.linalg.solve(gram[np.ix_(active,active)],rhs[active])
-            negative = np.flatnonzero(candidate[int(equality):]<0)+int(equality)
+            negative = np.flatnonzero(candidate[equalities:]<0)+equalities
             if not len(negative):
                 force = candidate
                 break

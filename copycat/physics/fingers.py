@@ -127,9 +127,17 @@ def finger_distances(p,bones,radii,tie):
     return gap,delta,near
 
 
-def finger_factors(graph, distances, *, weight, margin):
+def unloaded_distances(frame,path,p):
+    """Loaded digits are still centre-line placeholders until the surface fit."""
+    bound = contacts(path)
+    other = np.repeat([j not in bound for j in range(10)],3)
+    bones = tuple(b[other] for b in digits(frame))
+    return finger_distances(p,bones,np.full(other.sum(),RADIUS+.001),None)
+
+
+def finger_factors(graph, distances, *, weight, margin, offset=0):
     """Use the same closest pairs for active planes and contact mesh changes."""
-    p = graph.points
+    p = graph.points[offset:]
     gap,delta,near = distances
     bone,edge = np.nonzero(gap<margin)
     if len(edge):
@@ -137,7 +145,7 @@ def finger_factors(graph, distances, *, weight, margin):
         t = ((near[bone,edge]-p[edge])*direction).sum(1)/np.maximum(1e-15,(direction**2).sum(1))
         normal = delta[bone,edge]
         normal /= np.maximum(1e-12,np.linalg.norm(normal,axis=1,keepdims=True))
-        graph.contacts("finger",edge,t,normal,-gap[bone,edge],weight=weight)
+        graph.contacts("finger",edge+offset,t,normal,-gap[bone,edge],weight=weight)
 
 
 def incident_edges(xyz,node,radius=RADIUS):

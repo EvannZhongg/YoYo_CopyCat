@@ -290,8 +290,7 @@ def environment_gaps(body,p,hands,path):
 
 def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=0, budget=None):
     """Solve body, finger, sweep and material factors on the same 3-D knots."""
-    from copycat.physics.dynamics import digits
-    from copycat.physics.fingers import RADIUS, contacts, finger_distances, finger_factors
+    from copycat.physics.fingers import finger_factors, unloaded_distances
     from copycat.physics.reach import ArmAnchor
 
     path = frame["strings"][index]
@@ -303,11 +302,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
     # Before articulation, loaded digits still contain centre-line placeholders.
     # Their exact geometry enters with the surface mesh. Do not displace an
     # already solved wrist or sleeve to improve a preliminary finger prior.
-    guard = None
-    if free.any() and all(len(frame[k])==21 for k in "LR") and not corrections:
-        bound = contacts(path)
-        other = np.repeat([j not in bound for j in range(10)],3)
-        guard = tuple(bones[other] for bones in digits(frame))
+    guard = free.any() and all(len(frame[k])==21 for k in "LR") and not corrections
     for iteration in range(150):
         gaps,u,normal = environment_gaps(body,p,hands,path)
         if not free.any():
@@ -315,8 +310,8 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
                 raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过身体，请检查标定')
             return
         graph = FactorGraph(p,free)
-        if guard is not None:
-            distances = finger_distances(p,guard,np.full(len(guard[0]),RADIUS+.001),None)
+        if guard:
+            distances = unloaded_distances(frame,path,p)
             finger_factors(graph,distances,weight=40.,margin=.0001)
         # Unloaded fingers may themselves move later. Their soft clearance
         # must never invalidate a feasible material or body constraint.
@@ -361,7 +356,7 @@ def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=
         p += step/max(1.,maximum/(.004 if feasible and not corrections else .03))
         # Condition on the new finger estimate on subsequent iterations.
         # Hard contact planes and the length multiplier remain active.
-        guard = None
+        guard = False
     raise BodyProjectionError(f'{frame["t"]:.3f} 秒身体避让与绳长约束未收敛，请复核绳路')
 
 
