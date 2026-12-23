@@ -339,7 +339,7 @@ export function surfaceCord(path,center,axis,spec,turn=null,pose=null,{source=pa
   const inset=cordRadius+.00008
   if(share && slot>=inset)for(let i=1;i<out.length;i++){
     const {r,z,dir}=polar(out[i])
-    if(!dir || r>=rim || Math.abs(z)>=cap || pose?.foldKeys?.has(out[i].join(',')))continue
+    if(!dir || r>=rim || Math.abs(z)>=cap || pose?.pinKeys?.has(out[i].join(',')))continue
     const weight=Math.abs(share)*Math.min(1,(rim-r)/(rim-start))
     const ratio=(slot-inset)/(2*slot)
     const target=Math.sign(share)*(slot+inset)/2+ratio*Math.max(-slot,Math.min(slot,z))

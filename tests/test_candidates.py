@@ -9,7 +9,8 @@ from copycat.analysis.analyze import PixelTracks, annotation_candidates, candida
 from copycat.analysis.draft import checked_candidates, validate_ledger
 from copycat.analysis.project import compile_calibration, resolve, sources
 from copycat.analysis.sampling import SamplingPlan
-from copycat.motion import ROOT, ball_profile
+from copycat.motion import ball_profile
+from calibration_projects import layered_projects
 
 
 class CandidateTracks(unittest.TestCase):
@@ -184,11 +185,11 @@ class DraftCompilation(unittest.TestCase):
             self.compile(plan,self.candidates)
 
     def test_project_inputs_recompile_without_mutating_evidence(self):
-        for path in (ROOT/"calibrations").glob("*/observations.json"):
+        for path in layered_projects():
             with self.subTest(path=path):
-                files = sources(path.parent)
+                files = sources(path)
                 for name in json.loads(files["hypotheses"])["cases"]:
                     _, plan = resolve(files,name)
-                    self.assertEqual(plan["sha256"],path.parent.name)
+                    self.assertEqual(plan["sha256"],path.name)
                     self.assertEqual(len(plan.axes),len(json.loads(files["observations"])["observations"]))
-                self.assertEqual(files,sources(path.parent))
+                self.assertEqual(files,sources(path))

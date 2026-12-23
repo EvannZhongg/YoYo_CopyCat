@@ -11,7 +11,8 @@ from copycat.analysis.calibration_spec import (
 )
 from copycat.analysis.draft import Reading, TrackCorrection, replace_samples, validate_ledger
 from copycat.analysis.timeline import SetShape, SetSupport, SetTimeline, edit_routes
-from copycat.motion import DIVISIONS, Frame, MotionFile, StoredFrame, Record, StepNote, StepTitle, reference
+from copycat.motion import (DIVISIONS, Frame, MotionFile, StoredFrame, Record, StepNote, StepTitle,
+                            reference, support_parameters)
 
 
 def summary(clip, *, geometry=False):
@@ -39,8 +40,7 @@ def summary(clip, *, geometry=False):
         elif 0 in f.confidence:
             issues["zeroConfidenceFrames"].append(i)
         refs = [[ref for k in path if (ref := reference(k)) is not None] for path in f.strings]
-        supports = [[{k: node[k] for k in ("joint", "along", "side")}
-                     for node in path if isinstance(node, dict)] for path in f.strings]
+        supports = [[support_parameters(node) for node in path if isinstance(node, dict)] for path in f.strings]
         if (segments and refs == segments[-1]["orderedRefs"] and supports == segments[-1]["supports"]
                 and f.phase == segments[-1]["phase"]):
             segments[-1]["endFrame"] = i

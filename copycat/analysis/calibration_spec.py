@@ -9,7 +9,8 @@ from copycat.physics.armcord import WRAP_SEGMENTS, WRIST_SEGMENTS
 from copycat.physics.cord import INTERLOCK_PROFILE
 from copycat.physics.axle import AxlePlan
 from copycat.motion import (DIVISIONS, FingerJoint, LengthMode, MotionName, Phase, Record, StepNote,
-                            StepTitle, SupportSide, contact_id, cross_mount_runs, one_contact_change)
+                            StepTitle, SupportLayer, SupportSide, contact_id, cross_mount_runs,
+                            one_contact_change, support_parameters, support_stacks)
 
 CALIBRATED = tuple(k for k,v in DIVISIONS.items() if v["calibrationMode"])
 LAYERED = tuple(k for k in CALIBRATED if DIVISIONS[k]["calibrationMode"] == "layered")
@@ -76,6 +77,7 @@ class FingerSupport(Record):
     joint: FingerJoint
     along: Number = Field(ge=0, le=1, description="从 joint 到同指下一关节的比例，指尖只取 0")
     side: SupportSide = Field(description="绕行指面，原片坐标 +X 向右、+Y 向上、+Z 朝镜头。遮挡不清用 auto")
+    layer: SupportLayer
     evidence: Evidence = Field(description="注明帧号、接触依据和无法判断的细节")
 
     @model_validator(mode="after")
@@ -102,7 +104,7 @@ class RouteKey(Record):
     startFrame: Index
     ids: list[VisitId] | None = Field(None, description="按材料顺序标识端点、手指、球轴和 arm 的每次经过")
     nodes: list[RouteNode] = Field(min_length=2, max_length=64,
-        description="按材料经过顺序标注。中间手指名简写为 along=0、side=auto 的表面支点")
+        description="按材料经过顺序标注。中间手指名简写为 along=0、side=auto、layer=0 的表面支点")
 
     @model_validator(mode="after")
     def check_ends(self):
@@ -347,12 +349,12 @@ def split_route(nodes):
         if isinstance(node, str):
             route.append(node)
             if i and node in FINGERS:
-                supports.append(dict(joint=node, along=0., side="auto"))
+                supports.append(dict(joint=node, along=0., side="auto", layer=0))
         elif node["type"] == "releaseGuide":
             route.append("~"+node["anchor"])
         else:
             route.append(node["joint"])
-            supports.append({k:node[k] for k in ("joint", "along", "side")})
+            supports.append(support_parameters(node))
     return route, supports
 
 
@@ -385,6 +387,10 @@ class RopePlan:
         previous = {}
         for (start, nodes, ids), (stop, _, _) in zip(keys, keys[1:]+[(count, None, None)]):
             route, supports = split_route(nodes)
+            try:
+                support_stacks(supports)
+            except ValueError as exc:
+                raise ValueError(f"第 {start} 帧第 {index+1} 绳 {exc}") from exc
             end = route[-1]
             valid_end = (end in FINGERS or end == "FREE" and end in spec["guides"]) if free_end else end == axle
             if nodes[0] != roots[index] or not valid_end:
@@ -392,15 +398,15 @@ class RopePlan:
             for key in route[1:-1]:
                 if key not in known or key == "FREE":
                     raise ValueError(f"第 {start} 帧引用未知节点 {key}")
-            visits = route[1:] if free_end else route[1:-1]
-            contacts = [key for key in visits if key in pins]
+            visits = slice(1, None if free_end else -1)
+            contacts = [node for node,key in zip(nodes[visits],route[visits]) if key in pins]
             if prior is not None and not one_contact_change(prior, contacts):
                 raise ValueError(f"第 {start} 帧第 {index+1} 绳接触顺序跳变")
             prior = contacts
             names = None
             current = {}
             if ids:
-                refs = [ref for node in nodes if (ref := visit_ref(node)) is not None]
+                refs = [node for node in nodes if visit_ref(node) is not None]
                 # The permanent axle/tie and a later visit to the same object
                 # cannot exchange identities, even when their labels coincide.
                 current = {name: (contact_id(ref), i==0, not free_end and i==len(ids)-1)
@@ -408,8 +414,8 @@ class RopePlan:
                 before = [(k,v) for k,v in previous.items() if k in current]
                 after = [(k,v) for k,v in current.items() if k in previous]
                 if before != after:
-                    raise ValueError(f"第 {start} 帧持续经过的 id 换指、换端或顺序改变")
-                names = [name for name,ref in zip(ids[1:],refs[1:]) if ref in FINGERS]
+                    raise ValueError(f"第 {start} 帧持续经过的 id 换指、换层、换端或顺序改变")
+                names = [name for name,ref in zip(ids[1:],refs[1:]) if visit_ref(ref) in FINGERS]
             previous = current
             self.routes.extend([route] * (stop-start))
             self.supports.extend([supports] * (stop-start))

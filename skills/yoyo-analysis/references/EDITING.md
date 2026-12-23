@@ -65,7 +65,7 @@ node yoyo.mjs timeline-schema
     "events":[
       {"frame":12,"action":"pickup","id":"index","between":["tie","end"],"ref":"L7"},
       {"frame":16,"action":"pickup","id":"mount","between":["tie","index"],"ref":"Y0"},
-      {"frame":18,"action":"slide","id":"index","ref":{"type":"support","joint":"L7","along":0.5,"side":"front","evidence":"18 帧左食指前缘折返"}},
+      {"frame":18,"action":"slide","id":"index","ref":{"type":"support","layer":0,"joint":"L7","along":0.5,"side":"front","evidence":"18 帧左食指前缘折返"}},
       {"frame":21,"action":"release","id":"mount"},
       {"frame":23,"action":"release","id":"index"}
     ],
@@ -92,7 +92,7 @@ node yoyo.mjs timeline-schema
 ```json
 [
   {"op":"setTracks","ball":[[12,162,341,0.84]],"grips":[[12,121,210,135,280]],"guides":{"peak":[[12,146,265]]}},
-  {"op":"setSupport","start":12,"end":14,"id":"index","support":{"type":"support","joint":"L7","along":0.25,"side":"auto","evidence":"12–14 帧转折随指移动，前后被挡"}},
+  {"op":"setSupport","start":12,"end":14,"id":"index","support":{"type":"support","layer":0,"joint":"L7","along":0.25,"side":"auto","evidence":"12–14 帧转折随指移动，前后被挡"}},
   {"op":"setShape","start":12,"end":12,"between":["index","end"],"via":["peak"]}
 ]
 ```

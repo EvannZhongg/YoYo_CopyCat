@@ -14,7 +14,7 @@ from copycat.physics.cord import anchor
 from copycat.checks.linecheck import (projection, project_points, path_pins, weak_span,
                                       check_frames, compare_lines)
 from copycat.checks.straight import check_straight
-from copycat.motion import DIVISIONS, MotionFile, ball_profile
+from copycat.motion import DIVISIONS, MotionFile, ball_profile, support_parameters
 from copycat.assets import digest
 from copycat.physics.axle import audit_axes
 from copycat.checks.diagnostics import diagnose, player_checks as geometry_checks
@@ -91,7 +91,7 @@ def audit_supports(frames, plan, cord):
             elif key in ("Y0", "Y1", "FREE"):
                 expected.append(key)
         path = frame["strings"][cord]
-        actual = [{k:path[j][k] for k in ("joint","along","side")} if isinstance(path[j],dict) else key
+        actual = [support_parameters(path[j]) if isinstance(path[j],dict) else key
                   for j,key in path_pins(path).items()]
         if actual != expected:
             mismatches.append(dict(frame=i, cord=cord, expected=expected, actual=actual))

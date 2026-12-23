@@ -30,7 +30,7 @@ def knee_crossing(depths, *, division="4A"):
         strings = [["R10","Y0"],["L10","Y1"]] if dual else [["R10",end]]
         frames.append(dict(t=i*.04,body=body.tolist(),L=left.tolist(),R=right.tolist(),
                            axes=[[0,0,1]]*len(balls),balls=balls,strings=strings))
-    return Motion(version="yoyo/3",name="过膝",source="agent",division=division,
+    return Motion(version="yoyo/4",name="过膝",source="agent",division=division,
                   duration=.08,fps=25,frames=frames,steps=[dict(t=0,title="过膝",note="沿膝高横向穿绳")])
 
 

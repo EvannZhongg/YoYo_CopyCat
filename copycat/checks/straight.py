@@ -8,7 +8,8 @@ import numpy as np
 from copycat.analysis.calibration_spec import route_pins
 from copycat.checks.linecheck import distances, path_pins, project_points, samples
 from copycat.physics.cord import anchor, arc
-from copycat.physics.fingers import DISPLAY, visits
+from copycat.physics.fingers import visits
+from copycat.physics.surface import support_radius
 
 
 # Pixel distances refer to the analysis raster. Require a sustained run within
@@ -34,6 +35,7 @@ def _spans(frame,points):
         if not isinstance(path[node],dict):
             continue
         j = pins.index(node)
+        radius = support_radius(k,path[node]["layer"])
         start = 1+4*(k%5)
         digit = np.asarray(frame[joint[0]][start:start+4])
         v = np.diff(digit,axis=0)
@@ -45,7 +47,7 @@ def _spans(frame,points):
                 delta = points[h]-digit[:-1]
                 u = np.clip((delta*v).sum(1)/vv,0,1)
                 gap = np.linalg.norm(delta-u[:,None]*v,axis=1).min()
-                if abs(gap-DISPLAY[k])>.0005:
+                if abs(gap-radius)>.0005:
                     break
                 bounds[span,end] = h
     return list(labels.values()),bounds

@@ -6,7 +6,7 @@ import numpy as np
 from copycat.physics.cord import anchor, arc
 from copycat.playback import intervals
 from copycat.physics.dynamics import digits, FINGER_CLEARANCE
-from copycat.motion import CORD_RADIUS, GEOMETRY, reference
+from copycat.motion import CORD_RADIUS, GEOMETRY, reference, support_parameters
 
 NAMES = [side+digit for side in ("L","R")
          for digit in ("Thumb","Index","Middle","Ring","Little")]
@@ -46,9 +46,9 @@ def contact_timeline(frames):
                 item = path[node]
                 contact = dict(cord=cord,joint=joint,role=role)
                 if isinstance(item,dict):
-                    contact.update(along=item["along"],side=item["side"])
+                    contact.update(support_parameters(item))
                 states[NAMES[k]].append(contact)
-                current[cord,role,NAMES[k]].append((joint,contact.get("along",0.)))
+                current[cord,role,NAMES[k],contact.get("layer",0)].append((joint,contact.get("along",0.)))
         for name,state in states.items():
             runs = ranges[name]
             if runs and runs[-1]["contacts"]==state:
@@ -63,7 +63,7 @@ def contact_timeline(frames):
                     shared = Counter(before) & Counter(after)
                     before = list((Counter(before)-shared).elements())
                     after = list((Counter(after)-shared).elements())
-                cord,role,name = key
+                cord,role,name,layer = key
                 for old,new in zip_longest(before,after):
                     if old==new:
                         continue
@@ -71,6 +71,8 @@ def contact_timeline(frames):
                     action = "pickup" if old is None else "release" if new is None else "slide"
                     event = dict(frame=i,t=f["t"],action=action,digit=name,cord=cord,
                                  role=role,joint=joint,along=along,count=1)
+                    if role=="support":
+                        event["layer"] = layer
                     if action=="slide":
                         event.update(fromJoint=old[0],fromAlong=old[1])
                     events.append(event)
@@ -115,76 +117,27 @@ def separation(frame):
     return gap.min(1)
 
 
-def deflect_strands(frames, fixed, index=0, *, budgets=None):
-    """Slide a free strand around unbound phalanges before changing the pose.
+def finger_distances(p,bones,radii,tie):
+    start,near = segment_pairs(*bones,p[:-1],p[1:])
+    delta = near-start
+    distance = np.linalg.norm(delta,axis=2)
+    gap = distance-radii[:,None]
+    if tie is not None:
+        gap[3*tie:3*tie+3,incident_edges(p,0,DISPLAY[tie])] = np.inf
+    return gap,delta,near
 
-    Test whole edges, including the interior of long ones. Split the reaction
-    barycentrically, couple adjacent particles and reproject arc length.
-    Measured junctions, axle entries and explicit pins have zero mobility.
-    """
-    for i,f in enumerate(frames):
-        path = f["strings"][index]
-        movable = np.array([reference(k) is None and j not in fixed.get(i,())
-                            for j,k in enumerate(path)])
-        if not movable.any():
-            continue
-        rest = np.array([anchor(f,k) for k in path])
-        movable &= np.linalg.norm(rest-f["balls"][index],axis=1)>.042
-        bound = contacts(path)
-        unbound = np.repeat([j not in bound for j in range(10)],3)
-        a,b = [p[unbound] for p in digits(f)]
-        if not movable.any() or not len(a):
-            continue
-        target = arc(rest)[-1] if budgets is None else budgets[i]
-        def distances(p):
-            x,y = segment_pairs(a,b,p[:-1],p[1:])
-            d = y-x
-            return y,d,np.linalg.norm(d,axis=2)
-        def penalty(gap):
-            return np.sum(np.maximum(0,RADIUS+.001-gap)**2)
-        p = rest.copy()
-        best = penalty(distances(p)[-1])
-        if best==0:
-            continue
-        eye = np.eye(len(p))
-        bend = np.diff(eye,n=2,axis=0)[movable[1:-1]]
-        inverse = np.zeros_like(eye)
-        region = np.ix_(movable,movable)
-        inverse[region] = np.linalg.inv((eye+1.2*bend.T@bend)[region])
-        for _ in range(18):
-            near,d,gap = distances(p)
-            bone,edge = np.nonzero(gap<RADIUS+.001)
-            if not len(edge):
-                break
-            v = p[edge+1]-p[edge]
-            t = ((near[bone,edge]-p[edge])*v).sum(1)/np.maximum(1e-12,(v*v).sum(1))
-            row = (1-t[:,None])*eye[edge]+t[:,None]*eye[edge+1]
-            response = row@inverse
-            weight = np.maximum(.05,(row*response).sum(1))
-            depth = gap[bone,edge]
-            push = (RADIUS+.0015-depth)/np.maximum(1e-8,depth)/weight
-            reaction = response.T@(d[bone,edge]*push[:,None])
-            p += reaction/max(1,np.max(np.linalg.norm(reaction,axis=1))/.004)
-            for _ in range(8):
-                edges = np.diff(p,axis=0)
-                size = np.linalg.norm(edges,axis=1)
-                residual = target-size.sum()
-                if budgets is not None:
-                    residual = min(0., residual)
-                if abs(residual)<1e-8:
-                    break
-                grad = np.diff(eye,axis=0).T@(edges/np.maximum(1e-10,size[:,None]))
-                direction = inverse@grad
-                p += direction*(residual/max(1e-10,np.sum(grad*direction)))
-            error = arc(p)[-1]-target
-            if np.linalg.norm(p-rest,axis=1).max()>.024 or (
-                    abs(error) if budgets is None else error)>1e-7:
-                break
-            cost = penalty(distances(p)[-1])
-            if cost<best:
-                best = cost
-                f["strings"][index] = [point.round(7).tolist() if free else k
-                                   for point,free,k in zip(p,movable,path)]
+
+def finger_factors(graph, distances, *, weight, margin):
+    """Use the same closest pairs for active planes and contact mesh changes."""
+    p = graph.points
+    gap,delta,near = distances
+    bone,edge = np.nonzero(gap<margin)
+    if len(edge):
+        direction = p[edge+1]-p[edge]
+        t = ((near[bone,edge]-p[edge])*direction).sum(1)/np.maximum(1e-15,(direction**2).sum(1))
+        normal = delta[bone,edge]
+        normal /= np.maximum(1e-12,np.linalg.norm(normal,axis=1,keepdims=True))
+        graph.contacts("finger",edge,t,normal,-gap[bone,edge],weight=weight)
 
 
 def incident_edges(xyz,node,radius=RADIUS):
@@ -281,7 +234,7 @@ def finger_report(frame):
                 if item["along"]:
                     end = anchor(frame,joint[0]+str(int(joint[1:])+1))
                     axis_point = axis_point + item["along"]*(end-axis_point)
-                contact.update(point=item["point"],along=item["along"],side=item["side"],
+                contact.update(**support_parameters(item),point=item["point"],
                                offsetMm=((xyz[node]-axis_point)*1000).round(3).tolist())
             ordered.append(contact)
         hits.extend(penetrations(frame,xyz,path,cord))

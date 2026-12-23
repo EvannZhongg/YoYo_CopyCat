@@ -15,9 +15,10 @@ from copycat.demo import demonstration
 from copycat.checks.diagnostics import diagnose
 from copycat.analysis.project import resolve, sources, write_project
 from copycat.editing import apply_edits, Patch, inspect_frames, normalize_axes, patch_data, summary
-from copycat.motion import Motion, ROOT, MotionFile, encode_motion, motion_json
+from copycat.motion import Motion, MotionFile, encode_motion, motion_json
 from copycat.checks.review import compare, line_coverage
 from copycat.analysis.sampling import SamplingPlan, open_video, presentation_rate
+from calibration_projects import layered_projects
 
 
 def route(i, refs="R10 Y0"):
@@ -110,8 +111,8 @@ class CalibrationWorkflow(unittest.TestCase):
             CalibrationPlan(s)
 
     def test_compaction_and_route_patch(self):
-        for path in (ROOT/"calibrations").glob("*/hypotheses.json"):
-            s, _ = resolve(sources(path.parent))
+        for project in layered_projects():
+            s, _ = resolve(sources(project))
             keys = compact_routes(CalibrationPlan(s)["routes"])
             compact = dict(s,routes=[dict(startFrame=i,nodes=nodes,ids=ids) for i,nodes,ids in keys])
             self.assertEqual(CalibrationPlan(s).rope.routes, CalibrationPlan(compact).rope.routes)

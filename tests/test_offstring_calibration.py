@@ -97,11 +97,11 @@ class OffstringCalibration(unittest.TestCase):
         return compile_calibration(ledger, marks | options, dict(pixelsPerMeter=300, cordLength=1.))[2]
 
     def test_flight_catch_and_release(self):
-        tip = dict(type="support", joint="L7", along=.5, side="auto", evidence="绳从指尖引出")
+        tip = dict(type="support", joint="L7", along=.5, side="auto", layer=0, evidence="绳从指尖引出")
         plan = self.plan([["R10","FREE"], ["R10",tip], ["R10","Y0",tip],
                           ["R10","Y0","FREE"], ["R10","FREE"]])
         self.assertEqual(plan.rope.routes[2], ["R10","Y0","L7"])
-        self.assertEqual(plan.rope.supports[1], [dict(joint="L7", along=.5, side="auto")])
+        self.assertEqual(plan.rope.supports[1], [dict(joint="L7", along=.5, side="auto", layer=0)])
         self.assertEqual(plan.rope.supports[3], [])
         self.assertEqual(plan.rope.tags, ["normal"]*5)
         np.testing.assert_allclose(plan.rope.wound, 0)

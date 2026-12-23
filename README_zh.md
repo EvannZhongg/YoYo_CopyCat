@@ -57,6 +57,8 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 在 2A 和 3A 回放中，橙绳从右中指 R10 连到蓝球 Y0，青绳从左中指 L10 连到紫球 Y1。双手交叉、搭上对侧球轴或打开镜像时，球和绳的对应关系保持不变。左上角按绳色列出收放状态和三维绳路长度；4A 按球轴接触标记显示「搭绳」或「离绳」。
 
+回放使用 `yoyo/4`。每次托绳都记录径向层号 `layer`。两股绳可以沿指并排，也可以在同一位置叠放，绳芯相隔一个绳径。界面从贴指的第 1 层开始显示。旧版动作需要重新生成。详见[指面接触](docs/finger-contact.md)和[绳路因子图](docs/development.md#绳路因子图)。
+
 ## 用 Agent 分析
 
 在首次引导或「使用指南」中完成配置，加载 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)。中间结果放在工作区的 `scratch/` 或 `replays/`。通过校验与复核后，Agent 用 `publish` 直接发布原片和最终动作，无需再次确认。工作台空闲时会切换到新回放。

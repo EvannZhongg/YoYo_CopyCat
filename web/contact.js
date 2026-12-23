@@ -121,9 +121,30 @@ export function approach(a,b,c,d,pad,taper=0){
   return {t,u,gap,normal:normal.map(v=>v/size)}
 }
 
-// Retain the arc's central contact on the moving bone. Cartesian interpolation
-// of two surface positions cuts a chord through the finger during a roll.
-export function supportPoint(from,to,a,b,x,digits){
+// One stack per annotated station, in radial order regardless of traversal.
+// Multiple ordinary visits at a station can have independent normals.
+export function supportStacks(path){
+  const groups=new Map()
+  for(const node of path){
+    if(!node.joint)continue
+    if(!Number.isInteger(node.layer)||node.layer<0)throw Error('支点 layer 必须为非负整数')
+    const key=[node.joint,node.along,node.side].join(':')
+    if(!groups.has(key))groups.set(key,[])
+    groups.get(key).push(node)
+  }
+  const stacks=[]
+  for(const group of groups.values()){
+    if(!group.some(node=>node.layer>0))continue
+    group.sort((a,b)=>a.layer-b.layer)
+    if(group.some((node,i)=>node.layer!==i))throw Error('叠层 layer 须从 0 连续且不重复')
+    stacks.push(group)
+  }
+  return stacks
+}
+
+// Rotate the normal of the innermost strand once for the whole stack.
+// Sliding to clear a neighbouring digit must carry every retained layer.
+function supportPoints(from,to,a,b,x,digits,count){
   const side=a.joint[0],j=Number(a.joint.slice(1)),k=Number(b.joint.slice(1))
   const start=1+4*Math.floor((j-1)/4)
   const at=(hand,i,u)=>u ? lerp(hand[i],hand[i+1],u) : hand[i]
@@ -151,10 +172,11 @@ export function supportPoint(from,to,a,b,x,digits){
     const d=Math.PI-angle<1e-7 ? tangent(unit(from.t<=to.t?u:v)) : unit(cross(cross(u,v),u))
     normal=turn(normal,d,x*angle)
   }
-  const place=n=>center.map((c,i)=>c+radius*n[i])
-  const clear=p=>!digits.some(d=>approach(d.a,d.b,p,p,d.radius-1e-7))
-  const point=place(normal)
-  if(clear(point))return point
+  const place=n=>Array.from({length:count},(_,layer)=>
+    center.map((c,i)=>c+(radius+2*cordRadius*layer)*n[i]))
+  const clear=points=>points.every(p=>!digits.some(d=>approach(d.a,d.b,p,p,d.radius-1e-7)))
+  const points=place(normal)
+  if(clear(points))return points
   // A flexed joint or a neighbouring digit can occlude part of the ring.
   // Prefer a slide around the ring before moving toward a rounded end.
   const across=tangent(normal),along=cross(across,normal)
@@ -164,7 +186,23 @@ export function supportPoint(from,to,a,b,x,digits){
       if(clear(candidate))return candidate
     }
   }
-  return point
+  return points
+}
+
+export function supportPins(from,to,pairs,left,right,x,digits){
+  const pins=new Map()
+  for(const stack of left){
+    const base=stack[0],next=right.find(s=>s[0]===pairs.get(base))
+    if(!next)continue
+    let count=1
+    while(count<stack.length && count<next.length && pairs.get(stack[count])===next[count])count++
+    const points=supportPoints(from,to,base,next[0],x,digits,count)
+    points.forEach((p,i)=>pins.set(stack[i],p))
+  }
+  for(const [a,b] of pairs){
+    if(!pins.has(a))pins.set(a,supportPoints(from,to,a,b,x,digits,1)[0])
+  }
+  return pins
 }
 
 export function bones(from,to,index,x){
@@ -429,7 +467,7 @@ export function pairedFolds(path,other,diameter){
 // length correction must not pull a solved bend back through the collar.
 const rig=manifest.rig
 
-// Wrist guides are ordinary yoyo/3 points. Only match complete circular
+// Wrist guides are ordinary yoyo/4 points. Only match complete circular
 // sections normal to a forearm, never a bend merely close to the wrist.
 export function wristContacts(body,points,keys){
   const count=rig.wristSegments
@@ -573,7 +611,7 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
   for(const hand of [pose.L,pose.R]){
     if(hand.length===21)guards.push(...handGuards(hand,false))
   }
-  if(pose.foldKeys&&pose.L.length===21&&pose.R.length===21){
+  if(pose.pairedCords&&pose.L.length===21&&pose.R.length===21){
     const keys=source.slice()
     const wrists=wristContacts(pose.body,source,keys)
     if(wrists?.size)keys.forEach((key,i)=>{if(wrists.has(key))folds.add(source[i])})
@@ -593,7 +631,7 @@ export function fitSurfaceLength(curve,source,pose,center,axis,cap,boundRadius) 
       anchors.add(seen.get(key))
     }
     else seen.set(key,i)
-    if(pose.foldKeys?.has(key) || folds.has(curve[i]) || distance(curve[i],center)<.0051 ||
+    if(pose.pinKeys?.has(key) || folds.has(curve[i]) || distance(curve[i],center)<.0051 ||
        pose.L.some(p=>distance(curve[i],p)<1e-7) ||
        pose.R.some(p=>distance(curve[i],p)<1e-7))anchors.add(i)
     if(!i)continue

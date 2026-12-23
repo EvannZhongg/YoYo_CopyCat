@@ -9,10 +9,12 @@ from typing import NamedTuple
 
 import numpy as np
 
-from copycat.motion import CORD_RADIUS, contact_id, reference
-from copycat.physics.cord import anchor, arc
+from copycat.motion import CORD_RADIUS, contact_id, reference, support_stacks
+from copycat.physics.cord import anchor, arc, transfer_pins
 from copycat.physics.dynamics import digits
-from copycat.physics.fingers import DISPLAY, closest_pairs, incident_edges, segment_pairs, visits
+from copycat.physics.factors import FactorGraph
+from copycat.physics.fingers import (DISPLAY, closest_pairs, finger_distances, finger_factors,
+                                     incident_edges, segment_pairs, visits)
 from copycat.physics.torso import arm_torso_gap
 
 DIRECTIONS = dict(front=(0,0,1), back=(0,0,-1), right=(1,0,0),
@@ -24,6 +26,10 @@ SKIN = .00022
 
 def unit(v):
     return v/max(1e-12,np.linalg.norm(v))
+
+
+def support_radius(digit, layer):
+    return DISPLAY[digit]+layer*(2*CORD_RADIUS)
 
 
 def section(hand, joint, along):
@@ -47,9 +53,11 @@ def validate_support(hand, node, frame):
     joint = node["joint"]
     center,axis = section(hand,joint,node["along"])
     delta = np.asarray(node["point"])-center
-    radius = DISPLAY[(int(joint[1:])-1)//4]
+    radius = support_radius((int(joint[1:])-1)//4,node["layer"])
     if not radius-1e-6 <= np.linalg.norm(delta) <= radius+.00035:
         raise ValueError(f"第 {frame} 帧 {joint} 支点偏离指节表面，请重新求解")
+    if abs(delta@axis)>1e-6:
+        raise ValueError(f"第 {frame} 帧 {joint} 支点偏离 along 指定的截面，法线须垂直于指骨轴")
     start = 1+4*((int(joint[1:])-1)//4)
     finger = np.asarray(hand[start:start+4])
     edges = np.diff(finger,axis=0)
@@ -61,6 +69,7 @@ def validate_support(hand, node, frame):
         direction = np.asarray(DIRECTIONS[node["side"]])
         if delta@(direction-axis*(axis@direction)) < -1e-7:
             raise ValueError(f"第 {frame} 帧 {joint} 支点与标注的绕行侧不符")
+    return unit(delta)
 
 
 def clearance(points, a, b, radii=RADII):
@@ -89,7 +98,8 @@ def transport_normal(normal, old_axis, axis):
     return normal+change+np.cross(turn,change)/(1+cosine)
 
 
-def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=None, *, adaptive):
+def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=None, *,
+         adaptive, shared=None, layers=1):
     """Tangents from the two free legs to a circular section of the pad.
 
     A fold must take opposite tangents even for two coincident axle visits.
@@ -135,7 +145,10 @@ def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=
     theta = np.linspace(-np.pi,np.pi,73)
     normals = np.cos(theta)[:,None]*desired+np.sin(theta)[:,None]*across
     r = radius+SKIN
-    gaps = clearance(center+r*normals,*bones).min(1)
+    # A radial stack has one angular degree of freedom. Test every layer
+    # against neighbouring fingers before fixing the shared normal.
+    gaps = np.minimum.reduce([clearance(center+(r+h*2*CORD_RADIUS)*normals,*bones).min(1)
+                              for h in range(layers)])
     cost = abs(theta) + 1e5*np.maximum(0,.00005-gaps)
     if side!="auto":
         cost[abs(theta)>np.pi/2+1e-7] = np.inf
@@ -144,7 +157,7 @@ def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=
         # rolling around the pad, but keep the next sample on its visible
         # hemisphere instead of jumping directly to the far face.
         cost[normals@prior < -1e-7] = np.inf
-    normal = normals[cost.argmin()]
+    normal = normals[cost.argmin()] if shared is None else shared
     across = np.cross(axis,normal)
     turns = []
     for v in legs:
@@ -179,9 +192,19 @@ def wrap(center, axis, radius, ends, side, previous, bones, neighbors, approach=
         angles = [np.sign(alpha)*max(0,abs(alpha)-beta),0.]
 
     def knots(angle):
-        n = int(np.ceil(abs(angle)/np.deg2rad(20)))
+        step = min(np.deg2rad(20),2*np.arccos(radius/r))
+        n = int(np.ceil(abs(angle)/step))
         t = np.linspace(0.,angle,n+1)[1:,None]
-        points = center+r*(np.cos(t)*normal+np.sin(t)*across)
+        def ring(a):
+            return np.cos(a)*normal+np.sin(a)*across
+        if shared is not None and n:
+            # The inner polyline is inscribed. For the outer visit use
+            # intersections of successive tangents: an inscribed chord
+            # here would eat into the backing strand between the samples.
+            half = angle/(2*n)
+            points = center+r*np.vstack((ring(t-half)/np.cos(half),ring(t[-1:])))
+        else:
+            points = center+r*ring(t)
         # An adjacent finger may block one of the theoretical tangents.
         # Let the segment solve below find the exit around both capsules.
         blocked = np.flatnonzero(clearance(points,*bones).min(1)<-.0005)
@@ -232,7 +255,8 @@ def reserve_folds(frames,i,marks,prior,division,*,adaptive=False):
             continue
         ends,_,neighbors = support_legs(route,xyz,counts,j)
         center,axis = section(f[key[0]],key,mark["along"])
-        left,p,right,state = wrap(center,axis,DISPLAY[k],ends,mark["side"],prev,obstacles,neighbors,adaptive=adaptive)
+        left,p,right,state = wrap(center,axis,support_radius(k,mark["layer"]),ends,mark["side"],
+                                  prev,obstacles,neighbors,adaptive=adaptive)
         if not state.folded or not left or not right:
             continue
         pad = np.array([*left,p,*right])
@@ -254,12 +278,12 @@ def reserve_folds(frames,i,marks,prior,division,*,adaptive=False):
                 f[key[0]][joints] = poses[cost.argmin()].tolist()
 
 
-def pickup_normal(previous, index, route, i, mark, axis):
+def pickup_normal(previous, index, route, i, mark, axis, annotations):
     """Find the incoming material span before a new support splits it."""
     path = previous["strings"][index]
     pins = [j for j,node in enumerate(path) if reference(node)]
-    before = [contact_id(reference(path[j])) for j in pins]
-    after = [contact_id(key) for key in route if isinstance(key,str)]
+    before = [contact_id(path[j]) for j in pins]
+    after = [contact_id(annotations.get(j,key)) for j,key in enumerate(route) if isinstance(key,str)]
     pos = sum(isinstance(key,str) for key in route[:i])
     if before!=after[:pos]+after[pos+1:] or not 0<pos<len(pins):
         return None
@@ -276,24 +300,37 @@ def seed(frame, index, marks, prior, bones, previous, *, adaptive):
     route = frame["strings"][index]
     entries = [(i,key,k) for i,key,k in visits(route) if i]
     if marks is None:
-        marks = [dict(joint=key,along=0.,side="auto") for _,key,_ in entries]
+        marks = [dict(joint=key,along=0.,side="auto",layer=0) for _,key,_ in entries]
+    annotations = {i:mark for (i,_,_),mark in zip(entries,marks,strict=True)}
     xyz = np.array([anchor(frame,k) for k in route],float)
     counts = Counter(tuple(p) for p in xyz)
     skip,arcs,state = set(),{},{}
     # Retain real junctions and all material references. Discard only the
     # local samples of the old centre line replaced by the two tangents.
-    for (i,key,k),mark in zip(entries,marks,strict=True):
+    # Compute inner layers first, then emit arcs and history in material
+    # order. Either leg can be the outer strand in a reversed mount.
+    stacks = {j:group for group in support_stacks(marks) for j in group}
+    ordinal = Counter()
+    visits_in_order = []
+    for _,_,k in entries:
+        visits_in_order.append((k,ordinal[k]))
+        ordinal[k] += 1
+    for j in sorted(range(len(entries)),key=lambda j:marks[j]["layer"]):
+        (i,key,k),mark = entries[j],marks[j]
         if mark["joint"]!=key:
             raise ValueError(f"绳路接触与标注不符 {key}")
         center,axis = section(frame[key[0]],key,mark["along"])
         ends,local,neighbors = support_legs(route,xyz,counts,i)
         skip.update(local)
-        visit = k,sum(1 for d,_ in state if d==k)
+        visit = visits_in_order[j]
+        stack = stacks.get(j,[j])
+        shared = state[visits_in_order[stack[0]]].normal if mark["layer"] else None
         approach = None
         if previous and mark["side"]=="auto" and visit not in prior:
-            approach = pickup_normal(previous,index,route,i,mark,axis)
-        left,p,right,state[visit] = wrap(center,axis,DISPLAY[k],ends,mark["side"],
-                                         prior.get(visit),bones,neighbors,approach,adaptive=adaptive)
+            approach = pickup_normal(previous,index,route,i,mark,axis,annotations)
+        left,p,right,state[visit] = wrap(center,axis,support_radius(k,mark["layer"]),ends,mark["side"],
+                                         prior.get(visit),bones,neighbors,approach,adaptive=adaptive,
+                                         shared=shared,layers=1 if mark["layer"] else len(stack))
         arcs[i] = left,dict(mark,point=p.tolist()),right
     path,ids = [],[]
     for i,key in enumerate(route):
@@ -304,16 +341,7 @@ def seed(frame, index, marks, prior, bones, previous, *, adaptive):
         elif i not in skip:
             path.append(key)
             ids.append(i)
-    return path,ids,state
-
-
-def penetrations(points, bones, tie):
-    p,q = segment_pairs(*bones,points[:-1],points[1:])
-    delta = q-p
-    gap = np.linalg.norm(delta,axis=2)-RADII[:,None]
-    if tie is not None:
-        gap[3*tie:3*tie+3,incident_edges(points,0,DISPLAY[tie])] = np.inf
-    return gap,delta,q
+    return path,ids,{key:state[key] for key in visits_in_order}
 
 
 def sphere_samples(n):
@@ -357,7 +385,7 @@ def detour(a,b,point,normal,depth,bones,tie):
 
 
 def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True, locked=(),
-            preserve_depth=False, previous=None):
+            preserve_depth=False, previous=None, body_constraint=False):
     """Solve the final mesh. Return the route and next exposure's contact normals."""
     from copycat.physics.reach import ArmAnchor
     bones = digits(frame)
@@ -367,110 +395,103 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
     tie = (2 if root=="L10" else 7) if root in ("L10","R10") else None
     fixed = [isinstance(k,(dict,str,tuple)) or i in locked for k,i in zip(path,ids)]
     fixed[-1] = True
-    # Equal measured guides are a single junction, even after remeshing.
-    repeated = Counter(tuple(p) for p in xyz)
+    # Equal measured guides are one variable even after remeshing.
     groups = {}
-    for j,p in enumerate(xyz):
-        if ids[j] is not None and not fixed[j] and repeated[tuple(p)]>1:
-            groups.setdefault(tuple(p),[]).append(j)
-    source = list(range(len(path)))
-    for group in groups.values():
-        for j in group:
-            source[j] = group[0]
-
+    source = [groups.setdefault(tuple(p),j) if ids[j] is not None and isinstance(path[j],list) else j
+              for j,p in enumerate(xyz)]
+    pinned = {label for label,lock in zip(source,fixed) if lock}
+    fixed = [label in pinned for label in source]
     split_edges = set()
     for iteration in range(100):
-        gap,diff,near = penetrations(xyz,bones,tie)
+        gap,diff,near = finger_distances(xyz,bones,RADII,tie)
         depth = -float(gap.min())
-        if depth>1e-7:
-            bone,j = np.unravel_index(gap.argmin(),gap.shape)
-            edge = xyz[j+1]-xyz[j]
-            t = np.clip((near[bone,j]-xyz[j])@edge/max(1e-15,edge@edge),0,1)
-            normal = unit(diff[bone,j])
-            if normal@normal<.5:
-                normal = unit(np.cross(bones[1][bone]-bones[0][bone],edge))
-                if normal@normal<.5:
-                    normal = np.eye(3)[np.argmin(abs(edge))]
-            # Trim a clipped sample before inserting a tangent. Subdividing
-            # between two overlapping capsules cannot open a real passage.
-            # Retain interior measurements, including both occurrences of a
-            # junction. Start by pushing an embedded vertex out of the skin.
-            pick = j+int(t>.5)
-            if min(t,1-t)<.02 and not fixed[pick] and ids[pick] is not None:
-                candidate = xyz[pick]+normal*(depth+SKIN)
-                if clearance(candidate[None],*bones).min()>=0:
-                    xyz[np.array(source)==source[pick]] = candidate
-                    continue
-            removable = [k for k in (j,j+1) if not fixed[k] and source.count(source[k])==1]
-            # Splitting cannot clear a chord whose endpoint is itself inside
-            # the blocking capsule. Trim that endpoint before its neighbour.
-            blocked = []
-            if removable:
-                inside = clearance(xyz[removable],*bones)[:,bone] < -1e-7
-                blocked = [k for k,hit in zip(removable,inside) if hit]
-            point = None
-            if not blocked and min(t,1-t)>1e-5:
-                # A dense mesh can have several knots inside the tie. Apply
-                # the same local exit rule as the whole-segment check.
-                exiting = tie is not None and j < incident_edges(xyz,0,DISPLAY[tie]).stop
-                point = detour(xyz[j],xyz[j+1],near[bone,j],normal,depth,bones,tie if exiting else None)
-            signature = tuple(xyz[j:j+2].round(7).flat)
-            if not blocked and point is None and signature not in split_edges:
-                # Do not discard a measured bend on the other end of a
-                # long edge. Keep the local normal and progressively split.
-                if min(t,1-t)>.03 and np.linalg.norm(edge)>.018:
-                    candidate = near[bone,j]+normal*(depth+SKIN)
-                    if (clearance(candidate[None],*bones).min()>=0
-                            and np.linalg.norm(xyz-candidate,axis=1).min()>.002):
-                        point = candidate
-                        split_edges.add(signature)
-            if point is not None and len(path)<256:
-                xyz = np.insert(xyz,j+1,point,axis=0)
-                path.insert(j+1,None)
-                ids.insert(j+1,None)
-                fixed.insert(j+1,False)
-                source.insert(j+1,max(source)+1)
-            elif removable:
-                cut = min(blocked or removable,key=lambda k:(ids[k] is not None,abs(j+t-k)))
-                xyz = np.delete(xyz,cut,axis=0)
-                for values in (source,ids,fixed,path):
-                    values.pop(cut)
-            else:
-                raise ValueError(f"指骨 {bone} 与不可移动绳段 {j} 重叠 {depth*1000:.2f} mm")
-            continue
-        edges = np.diff(xyz,axis=0)
-        lengths = np.linalg.norm(edges,axis=1)
-        residual = 0. if budget is None else budget-lengths.sum()
-        if abs(residual)<2e-8 or (adaptive and residual>0):
-            return [k if isinstance(k,(str,dict,ArmAnchor)) else p.round(9).tolist()
-                    for k,p in zip(path,xyz)],state
-        # Minimum-norm change at the movable bends. Keep tangents at the
-        # surface, the two ends and all visits to the axle in place.
-        gradient = np.zeros_like(xyz)
-        gradient[1:-1] = -np.diff(edges/np.maximum(lengths[:,None],1e-12),axis=0)
-        mobile = ~np.asarray(fixed)
-        mobile &= np.array([i is not None for i in ids])
-        mobile &= np.minimum(np.r_[np.inf,gap.min(0)],np.r_[gap.min(0),np.inf])>.0001
-        direction = gradient*mobile[:,None]
-        if preserve_depth:
-            direction[:,2] = 0.
-        for group in groups.values():
-            indices = np.asarray(source)==group[0]
-            direction[indices] = direction[indices].mean(0)
-        norm = (gradient*direction).sum()
-        if norm<1e-10:
-            break
-        step = direction*(residual/norm)
-        step /= max(1.,np.linalg.norm(step,axis=1).max()/.003)
-        # A step must actually reduce the length residual, even on a
-        # shallow bend where the first derivative is nearly zero.
-        for _ in range(12):
-            if abs(arc(xyz+step)[-1]-budget)<abs(residual):
+        if depth<=1e-7:
+            residual = 0. if budget is None else arc(xyz)[-1]-budget
+            if (max(0.,residual) if adaptive else abs(residual))<2e-8:
+                return [k if isinstance(k,(str,dict,ArmAnchor)) else p.round(9).tolist()
+                        for k,p in zip(path,xyz)],state
+            # Tangent chords belong to the contact mesh. Moving just one
+            # endpoint changes the selected entry/exit on the finger.
+            mobile = ~np.asarray(fixed) & np.array([i is not None for i in ids])
+            touching = gap.min(0)<=.0001
+            mobile[:-1] &= ~touching
+            mobile[1:] &= ~touching
+            graph = FactorGraph(xyz,mobile,dims=2 if preserve_depth else 3,labels=source)
+            if not graph.nodes.shape[1]:
                 break
-            step *= .5
+            graph.add("tracking",graph.nodes,np.zeros((len(xyz),graph.dims)))
+            finger_factors(graph,(gap,diff,near),weight=1e8,margin=.003)
+            if body_constraint:
+                from copycat.physics.armcord import body_gaps
+                gaps,u,normal = body_gaps(np.asarray(frame["body"]),xyz)
+                r,c = np.nonzero(gaps<.003)
+                graph.contacts("body",c,u[r,c],normal[r,c],-gaps[r,c],weight=1e8)
+            step = graph.step(budget,adaptive)
+            step /= max(1.,np.linalg.norm(step,axis=1).max()/.003)
+            # Backtrack on nonlinear length. Rebuild the mesh at the new
+            # closest pairs before assembling the next system.
+            for _ in range(12):
+                if abs(arc(xyz+step)[-1]-budget)<abs(residual):
+                    xyz += step
+                    break
+                step *= .5
+            else:
+                break
+            continue
+        bone,j = np.unravel_index(gap.argmin(),gap.shape)
+        edge = xyz[j+1]-xyz[j]
+        t = np.clip((near[bone,j]-xyz[j])@edge/max(1e-15,edge@edge),0,1)
+        normal = unit(diff[bone,j])
+        if normal@normal<.5:
+            normal = unit(np.cross(bones[1][bone]-bones[0][bone],edge))
+            if normal@normal<.5:
+                normal = np.eye(3)[np.argmin(abs(edge))]
+        # Trim a clipped sample before inserting a tangent. Subdividing
+        # between two overlapping capsules cannot open a real passage.
+        # Retain interior measurements, including both occurrences of a
+        # junction. Start by pushing an embedded vertex out of the skin.
+        pick = j+int(t>.5)
+        if min(t,1-t)<.02 and not fixed[pick] and ids[pick] is not None:
+            candidate = xyz[pick]+normal*(depth+SKIN)
+            if clearance(candidate[None],*bones).min()>=0:
+                xyz[np.array(source)==source[pick]] = candidate
+                continue
+        removable = [k for k in (j,j+1) if not fixed[k] and source.count(source[k])==1]
+        # Splitting cannot clear a chord whose endpoint is itself inside
+        # the blocking capsule. Trim that endpoint before its neighbour.
+        blocked = []
+        if removable:
+            inside = clearance(xyz[removable],*bones)[:,bone] < -1e-7
+            blocked = [k for k,hit in zip(removable,inside) if hit]
+        point = None
+        if not blocked and min(t,1-t)>1e-5:
+            # A dense mesh can have several knots inside the tie. Apply
+            # the same local exit rule as the whole-segment check.
+            exiting = tie is not None and j < incident_edges(xyz,0,DISPLAY[tie]).stop
+            point = detour(xyz[j],xyz[j+1],near[bone,j],normal,depth,bones,tie if exiting else None)
+        signature = tuple(xyz[j:j+2].round(7).flat)
+        if not blocked and point is None and signature not in split_edges:
+            # Do not discard a measured bend on the other end of a
+            # long edge. Keep the local normal and progressively split.
+            if min(t,1-t)>.03 and np.linalg.norm(edge)>.018:
+                candidate = near[bone,j]+normal*(depth+SKIN)
+                if (clearance(candidate[None],*bones).min()>=0
+                        and np.linalg.norm(xyz-candidate,axis=1).min()>.002):
+                    point = candidate
+                    split_edges.add(signature)
+        if point is not None and len(path)<256:
+            xyz = np.insert(xyz,j+1,point,axis=0)
+            path.insert(j+1,None)
+            ids.insert(j+1,None)
+            fixed.insert(j+1,False)
+            source.insert(j+1,max(source)+1)
+        elif removable:
+            cut = min(blocked or removable,key=lambda k:(ids[k] is not None,abs(j+t-k)))
+            xyz = np.delete(xyz,cut,axis=0)
+            for values in (source,ids,fixed,path):
+                values.pop(cut)
         else:
-            break
-        xyz += step
+            raise ValueError(f"指骨 {bone} 与不可移动绳段 {j} 重叠 {depth*1000:.2f} mm")
     actual = arc(xyz)[-1]
     raise ValueError(f"指面绕行后绳长 {actual:.5f} m，预算 {budget}，穿透 {depth*1000:.3f} mm")
 
@@ -652,11 +673,9 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
     weights = [h.get("weight",1.) for h in row.get("lineHints",[])] or [1.]*len(strokes)
     # Until the axle intercepts the strand, both the measured wrist and
     # the pickup guide in its local frame are independent observations.
-    locked = ()
-    transfer = spec and any(e["lift"]<=i<=e["contact"] for e in spec.get("armTransfers",()))
-    if transfer:
-        from copycat.physics.cord import TRANSFER_SAMPLES
-        locked = (sum(TRANSFER_SAMPLES[:3]+1),)
+    event = spec and next((e for e in spec.get("armTransfers",()) if e["lift"]<=i<=e["release"]),None)
+    locked = transfer_pins(event,i) if event else ()
+    transfer = event and i<=event["contact"]
     for attempt,trial in enumerate(registration_candidates(frame,index,spec is not None,transfer,visible)):
         if best and not best[0] and (best[1]<=target or attempt>=(12 if visible else 7)):
             break
@@ -664,7 +683,7 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
             if spec and not transfer:
                 guard_grip(trial,spec,i,previous)
             path,state = project(trial,index,marks,prior,budget=budget,adaptive=adaptive,locked=locked,
-                                 previous=previous,
+                                 previous=previous,body_constraint=spec is not None,
                                  preserve_depth=bool(spec and i in spec.rope.traced))
             trial["strings"][index] = path
             if transfer:
@@ -717,7 +736,7 @@ def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
             joints = [key for j,key,_ in visits(frame["strings"][index]) if j]
             if len(joints)==1 and int(joints[0][1:])%4:
                 for along in (.25,.5,.75,1.):
-                    contact = dict(joint=joints[0],along=along,side="auto")
+                    contact = dict(joint=joints[0],along=along,side="auto",layer=0)
                     try:
                         return register(frame,index,[contact],prior,budget,adaptive,spec,i,previous)
                     except ValueError:
@@ -741,17 +760,27 @@ def match_wraps(prior, previous, current, route):
     return result
 
 
-def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True,supports=None):
+def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True,supports=None,support_ids=None):
     if calibration:
         supports = calibration.rope.supports
+        support_ids = calibration.rope.support_ids
     prior = {}
     for i,f in enumerate(frames):
         marks = supports[i] if supports is not None else None
         budget = budgets[i] if budgets is not None else None
         try:
+            if prior and marks:
+                a,b = support_ids[i-1:i+1] if support_ids else (None,None)
+                if a is None or b is None:
+                    def implicit(row):
+                        seen = Counter()
+                        for mark in row:
+                            key = contact_id(mark)
+                            seen[key] += 1
+                            yield key,seen[key]
+                    a,b = list(implicit(supports[i-1])),list(implicit(marks))
+                prior = match_wraps(prior,a,b,f["strings"][index])
             if calibration and prior and marks:
-                names = calibration.rope.support_ids
-                prior = match_wraps(prior,names[i-1],names[i],f["strings"][index])
                 reserve_folds(frames,i,marks,prior,calibration["division"],adaptive=adaptive)
             prior = register(f,index,marks,prior,budget,adaptive,calibration,i,frames[i-1] if i else None)
         except ValueError as exc:
@@ -778,7 +807,7 @@ def recheck_arms(frames,spec,budgets,*,index=0):
         # Even a long chord with both ends far from the hand can be
         # tangent to a finger. Keep both ends of these chords together.
         tie = {"L10":2,"R10":7}.get(path[0])
-        touching = penetrations(xyz,bones,tie)[0].min(0)<.001
+        touching = finger_distances(xyz,bones,RADII,tie)[0].min(0)<.001
         close[:-1] |= touching
         close[1:] |= touching
         for ball in f["balls"]:

@@ -69,7 +69,7 @@ class Adaptive(unittest.TestCase):
     def test_round_trip_and_phase_checks_are_on_material_not_image(self):
         frames = [exposure(i,x) for i,x in enumerate((.4,.5,.45))]
         constrain(frames,"1A",cord_lengths=[.7])
-        clip = Motion(version="yoyo/3", name="test", division="1A", fps=30, duration=.1,
+        clip = Motion(version="yoyo/4", name="test", division="1A", fps=30, duration=.1,
                       source="estimate", steps=[dict(t=0,title="test",note="test")], frames=frames)
         self.assertEqual(MotionFile.model_validate_json(motion_json(clip)).expanded,clip)
         for f in clip.frames:

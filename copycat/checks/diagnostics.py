@@ -112,7 +112,7 @@ def support_pairs(first, second):
         groups = {}
         for node, entry in enumerate(path):
             if isinstance(entry, dict):
-                groups.setdefault(contact_id(entry["joint"]), []).append(node)
+                groups.setdefault(contact_id(entry), []).append(node)
         return groups
     left, right = indices(first), indices(second)
     for digit in left | right:
@@ -139,7 +139,7 @@ def support_turns(frames):
                 after, axis = normal(b, second[k])
                 cosine = transport_normal(before, old_axis, axis) @ after
                 if cosine < -1e-10:
-                    rows.append(dict(between=[i, i+1], cord=cord, nodes=[j, k],
+                    rows.append(dict(between=[i, i+1], cord=cord, nodes=[j, k], layer=first[j]["layer"],
                                      joints=[first[j]["joint"], second[k]["joint"]],
                                      angleDeg=round(float(np.degrees(np.arccos(max(-1., cosine)))), 3)))
     return rows
@@ -176,7 +176,7 @@ def support_offsets(a, b, cord, u, drawn):
         else:
             state, fraction = "held", (1-u)*left[j] + u*right[k]
         point = np.array([np.interp(fraction*s[-1], s, x) for x in drawn.T])
-        rows.append(dict(joint=joint, along=round(along, 6), state=state, nodes=[j, k],
+        rows.append(dict(joint=joint, along=round(along, 6), layer=visits[0]["layer"], state=state, nodes=[j, k],
                          arcFraction=round(float(fraction), 6), offsetMm=((point-center)*1000).round(3).tolist()))
     return rows
 

@@ -9,12 +9,14 @@ from copycat.physics.cord import Groove, track_contacts, fit_slack, fit_trace, p
 from copycat.motion import ROOT, RIG, Motion, CORD_RADIUS, reference, ball_profile
 from copycat.checks.linecheck import check_frames, compare_lines, enforce, validate_observations, weak_span
 from copycat.physics.fingers import audit, closest_pairs, contacts, finger_report
-from copycat.physics.dynamics import closest, length_gradient, predict
+from copycat.physics.dynamics import closest, predict
+from copycat.physics.factors import length_gradient
 from copycat.physics.armcord import arm_gaps
 from copycat.physics.torso import arm_torso_gap
 from copycat.checks.ballcheck import audit_ball, clearance, inspect_surface
 from copycat.playback import sample
 from copycat.checks.review import player_checks
+from calibration_projects import layered_projects
 
 
 def depth_bounds(frame, behind, radius):
@@ -175,7 +177,7 @@ class Tracking(unittest.TestCase):
         self.assertEqual(np.flatnonzero(confidence==0).tolist(),[3])
 
     def test_content_binding(self):
-        marks = next((ROOT/"calibrations").glob("*/"),None)
+        marks = next(layered_projects(),None)
         if marks is None:
             self.skipTest("No local calibration")
         with self.assertRaisesRegex(ValueError,"视频内容"):

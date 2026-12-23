@@ -4,6 +4,7 @@ import unittest
 from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.checks.review import audit_supports
 from copycat.checks.straight import check_straight, match_straight
+from copycat.physics.surface import support_radius
 
 
 def plan(lines, status="partial", route=("R10", "L7", "Y0"), **kwargs):
@@ -26,11 +27,12 @@ def frame(*path):
 
 class StraightEvidence(unittest.TestCase):
     def test_review_checks_surface_and_order_even_for_equal_image_projections(self):
-        target = dict(type="support",joint="L7",side="front",along=.5,evidence="test")
+        target = dict(type="support",joint="L7",side="front",layer=0,along=.5,evidence="test")
         spec = plan([], status="not_visible",route=["R10","Y0",target,"Y0"])
-        node = dict(joint="L7",side="front",along=.5,point=[1.,0.,.0103])
+        node = dict(joint="L7",side="front",layer=0,along=.5,point=[1.,0.,.0103])
         ok = frame("R10","Y0",[.9,0.,.01],node,"Y0")
         for bad in (frame("R10","Y0",dict(node,side="back"),"Y0"),
+                    frame("R10","Y0",dict(node,layer=1),"Y0"),
                     frame("R10","Y0",dict(node,along=.4),"Y0"),
                     frame("R10",node,"Y0")):
             result = audit_supports([ok,bad],spec.rope,0)
@@ -39,13 +41,14 @@ class StraightEvidence(unittest.TestCase):
 
     def test_baked_wrap_is_not_mistaken_for_sag_on_a_taut_leg(self):
         spec = plan([[[10, 100], [90, 100]]])
-        r = .01027
-        support = dict(joint="L7",side="right",along=0.,point=[1+r,0.,0.])
-        f = frame("R10", [.5,0.,r/2], [1.,0.,r], support, "Y0")
-        row, = check_straight([f],spec)["review"]
-        self.assertEqual((row["from"],row["to"],row["reason"]),("R10","L7","matched"))
-        self.assertEqual((row["firstNode"],row["lastNode"]),(0,2))
-        self.assertEqual((row["extraMm"],row["deviationPx"]),(0.,0.))
+        for layer in (0,1):
+            r = support_radius(1,layer)
+            support = dict(joint="L7",side="right",layer=layer,along=0.,point=[1+r,0.,0.])
+            f = frame("R10", [.5,0.,r/2], [1.,0.,r], support, "Y0")
+            row, = check_straight([f],spec)["review"]
+            self.assertEqual((row["from"],row["to"],row["reason"]),("R10","L7","matched"))
+            self.assertEqual((row["firstNode"],row["lastNode"]),(0,2))
+            self.assertEqual((row["extraMm"],row["deviationPx"]),(0.,0.))
 
     def test_other_strand_can_hide_a_detour(self):
         spec = plan([[[10, 100], [90, 100]]])

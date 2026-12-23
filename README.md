@@ -57,6 +57,8 @@ Turn off "Body" in "Display" to look at the hands, yo-yos and strings alone.
 
 In 2A and 3A replays, the orange string runs from the right middle finger R10 to the blue yo-yo Y0, and the teal string from the left middle finger L10 to the purple yo-yo Y1. The pairing stays the same when hands cross, a string mounts the other yo-yo's axle or mirror mode is on. The top-left shows winding state and reconstructed string length per string color; 4A shows mounted or off-string by axle contact.
 
+Replays now use `yoyo/4`. Each finger visit records a radial `layer`. Two strands can sit side by side or stack at one point, one string diameter apart. The player numbers layers from 1, starting at the finger. Earlier replay files must be regenerated. See [finger contact](docs/finger-contact.md) and the [cord factor graph](docs/development.md#绳路因子图).
+
 ## Analyze with an Agent
 
 Configure the Agent from the first-run guide or "Guide" to load the [yoyo-analysis](skills/yoyo-analysis/SKILL.md) Skill. Keep intermediate results in the workspace `scratch/` or `replays/`. After validation and review, the Agent publishes the source video and final motion with `publish`; the workbench switches to the new replay when idle.

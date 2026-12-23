@@ -65,10 +65,11 @@ def reference(node):
     return node if isinstance(node, str) else None
 
 
-def contact_id(key):
-    """Sliding past a knuckle does not release or pick up a strand."""
+def contact_id(node):
+    """Sliding past a knuckle keeps the digit and radial layer unchanged."""
+    key = reference(node)
     if key[0] in "LR" and key[1:].isdigit():
-        return key[0], (int(key[1:])-1)//4
+        return key[0], (int(key[1:])-1)//4, node["layer"] if isinstance(node,dict) else 0
     return key
 
 
@@ -100,6 +101,7 @@ Hand = Annotated[list[Point], Field(min_length=21, max_length=21)]
 Anchor = Annotated[str, Field(pattern=r"^([LR]10|Y[01]|CW)$")]
 FingerJoint = Annotated[str, Field(pattern=r"^[LR]([1-9]|1[0-9]|20)$")]
 SupportSide = Literal["auto", "left", "right", "up", "down", "front", "back"]
+SupportLayer = Annotated[int, Field(ge=0, strict=True, description="0 直接贴指，每增加一层沿同一法线外移一个绳径")]
 
 
 class SurfaceSupport(TypedDict):
@@ -107,7 +109,34 @@ class SurfaceSupport(TypedDict):
     joint: FingerJoint
     along: Annotated[float, Field(ge=0, le=1, strict=True)]
     side: SupportSide
+    layer: SupportLayer
     point: Point
+
+
+def support_parameters(node):
+    """The author and the solved motion share these per-visit parameters."""
+    return {k:node[k] for k in ("joint","along","side","layer")}
+
+
+def support_stacks(supports):
+    """Group indices in radial order, independent of traversal order.
+
+    Plain visits can use different normals at the same station. An explicit
+    outer layer needs a unique backing strand at each smaller radius.
+    """
+    groups = {}
+    for i, node in enumerate(supports):
+        key = node["joint"], node["along"], node["side"]
+        groups.setdefault(key, []).append(i)
+    stacks = []
+    for (joint, along, side), group in groups.items():
+        if not any(supports[i]["layer"] for i in group):
+            continue
+        group.sort(key=lambda i:supports[i]["layer"])
+        if any(supports[i]["layer"] != layer for layer,i in enumerate(group)):
+            raise ValueError(f"{joint} along={along} side={side} 叠层 layer 须从 0 连续且不重复")
+        stacks.append(group)
+    return stacks
 
 
 # The extra space is for the exterior arcs inserted between authored nodes.
@@ -159,7 +188,7 @@ class Frame(FrameData):
 
 
 class MotionHeader(Record):
-    version: Literal["yoyo/3"]
+    version: Literal["yoyo/4"]
     name: MotionName
     division: Division
     fps: float = Field(gt=0, le=240)
@@ -231,18 +260,26 @@ class Motion(MotionHeader):
                     raise ValueError("绳尾必须连接对应球轴")
                 if start!=self.frames[0].strings[i][0]:
                     raise ValueError("同一根绳不能切换系绳手")
-                for node in path[1:]:
-                    if isinstance(node,str) and node[0] in "LR":
-                        raise ValueError("仅系绳端能直接引用关节，其余手指接触须指定表面支点")
-                    if isinstance(node,dict):
-                        from copycat.physics.surface import validate_support
-                        validate_support(getattr(f,node["joint"][0]),node,j)
+                if any(isinstance(node,str) and node[0] in "LR" for node in path[1:]):
+                    raise ValueError("仅系绳端能直接引用关节，其余手指接触须指定表面支点")
+                supports = [node for node in path if isinstance(node,dict)]
+                if supports:
+                    from copycat.physics.surface import validate_support
+                    stacks = support_stacks(supports)
+                    normals = [validate_support(getattr(f,n["joint"][0]),n,j) for n in supports]
+                    for base, *outer in stacks:
+                        for layer,k in enumerate(outer,1):
+                            expected = supports[base]["point"] + normals[base]*(layer*2*CORD_RADIUS)
+                            if dist(expected,supports[k]["point"])>1e-6:
+                                raise ValueError(f"第 {j} 帧第 {i+1} 根绳叠层支点须沿同一法线相隔一个绳径")
+                # The sequence of material visits is defined even for a
+                # free tip or counterweight with no winding schedule.
+                visits = path[1:] if spec["freeEnd"] else path[1:-1]
+                contacts = [k for k in visits if reference(k)]
+                if previous[i] is not None and not one_contact_change(previous[i],contacts):
+                    raise ValueError(f"{f.t:.4f} 秒接触顺序跳变，请补充搭绳或脱绳中间帧")
+                previous[i] = contacts
                 if constrained:
-                    visits = path[1:] if spec["freeEnd"] else path[1:-1]
-                    contacts = [ref for k in visits if (ref := reference(k))]
-                    if previous[i] is not None and not one_contact_change(previous[i],contacts):
-                        raise ValueError(f"{f.t:.4f} 秒接触顺序跳变，请补充搭绳或脱绳中间帧")
-                    previous[i] = contacts
                     total = f.cord_length(i)
                     free = total-(f.wound[i] if f.wound else 0.)
                     if f.wound is not None and lengths[i] is None:
@@ -284,7 +321,7 @@ def nominal_time(i, fps):
 
 
 class MotionFile(MotionHeader):
-    """yoyo/3 disk and HTTP representation. Expand before all geometry operations."""
+    """yoyo/4 disk and HTTP representation. Expand before all geometry operations."""
     frames: list[StoredFrame] = Field(min_length=2, max_length=18001)
 
     @cached_property

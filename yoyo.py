@@ -23,7 +23,7 @@ def emit(value, output=None):
 
 
 def parser():
-    p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/3")
+    p = argparse.ArgumentParser(description="YoYo CopyCat · yoyo/4")
     p.add_argument("--version", action="version", version=runtime.VERSION)
     sub = p.add_subparsers(dest="command", required=True)
     start = sub.add_parser("start")

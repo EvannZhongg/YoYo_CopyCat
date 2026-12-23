@@ -129,6 +129,6 @@ class Protocol(unittest.TestCase):
         tracks=[(np.array([[x,80],[x,75]]),[.8,.9]) for x in (15,-28)]
         for d in CATALOG["divisions"]:
             poses = lift(p,np.ones((2,133)),tracks,[100,100],[0,.04],d,"R",[{},{}])
-            Motion(version="yoyo/3",division=d,name="test",fps=25,duration=.08,
+            Motion(version="yoyo/4",division=d,name="test",fps=25,duration=.08,
                    frames=poses,steps=chapters(poses,25),source="estimate")
 

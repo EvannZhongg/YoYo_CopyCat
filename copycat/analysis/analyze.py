@@ -647,12 +647,12 @@ def analyze(file, division="1A", name="招式练习", report=lambda n:None, *,
     report(92)
     if spec_marks is not None:
         frames,steps = reconstructed(data.points,data.scores,data.times,spec_marks)
-        return Motion(version="yoyo/3",source="agent",division=division,name=spec_marks["name"],
+        return Motion(version="yoyo/4",source="agent",division=division,name=spec_marks["name"],
                       frames=frames,duration=plan.time(len(data.times)),fps=plan.fps,
                       steps=steps)
     frames = lift(data.points,data.scores,data.paths,data.spans,data.times,division,data.grip,data.rays,
                   length_mode=length_mode,cord_lengths=cord_lengths,exposures=data.exposures)
-    return Motion(version="yoyo/3",source="estimate",division=division,name=name[:120],
+    return Motion(version="yoyo/4",source="estimate",division=division,name=name[:120],
                   frames=frames,duration=plan.time(len(data.times)),fps=plan.fps,
                   steps=chapters(frames,plan.fps))
 

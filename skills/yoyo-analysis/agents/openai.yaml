@@ -1,3 +1,3 @@
 interface:
   display_name: "悠悠球招式分析"
-  short_description: "识别双杯、校准球轴，标注绕指、绕颈和过肘，复核穿插并生成 yoyo/3 回放"
+  short_description: "识别双杯、校准球轴，标注绕指、绕颈和过肘，复核穿插并生成 yoyo/4 回放"

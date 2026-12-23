@@ -254,7 +254,7 @@ def motion(key:str):
     file = folder(key)/"motion.json"
     if not file.exists():
         raise HTTPException(404,"未找到动作数据")
-    return FileResponse(file,media_type="application/json")
+    return FileResponse(file,media_type="application/json",headers={"Cache-Control":"no-store"})
 
 @app.get("/api/video/{key}")
 def video(key:str):

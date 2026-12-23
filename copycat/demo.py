@@ -32,7 +32,7 @@ def swing(frame,prior):
     # The index intercepts the line from above. After the pickup its
     # contact normal rolls around the pad as the direction of pull changes.
     mounted = "L7" in frame["strings"][0]
-    pickup = [dict(joint="L7",along=0.,side="down")] if mounted and not prior else None
+    pickup = [dict(joint="L7",along=0.,side="down",layer=0)] if mounted and not prior else None
     path,state = project(frame,0,marks=pickup,prior=prior)
     t = frame["t"]
     points = np.array([anchor(frame,k) for k in path])
@@ -135,7 +135,7 @@ def demonstration():
     prior = {}
     for f in frames:
         prior = swing(f,prior)
-    return Motion(version="yoyo/3",source="demo",name="侧挂搭绳",division="1A",
+    return Motion(version="yoyo/4",source="demo",name="侧挂搭绳",division="1A",
                   duration=6,fps=60,frames=frames,
                   steps=[dict(t=t,title=s,note=n) for t,s,n in steps])
 

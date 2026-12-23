@@ -37,7 +37,7 @@ class Surface(unittest.TestCase):
 
         with patch("copycat.physics.surface.project",side_effect=blocked):
             with self.assertRaisesRegex(ValueError,"blocked"):
-                register(f,0,[dict(joint="L7",along=0.,side="auto")],{},None,True,None,0)
+                register(f,0,[dict(joint="L7",along=0.,side="auto",layer=0)],{},None,True,None,0)
             register(f,0,None,{},None,True,None,0)
         contact, = [k for k in f["strings"][0] if isinstance(k,dict)]
         self.assertEqual((contact["joint"],contact["along"]),("L7",.5))
@@ -47,7 +47,7 @@ class Surface(unittest.TestCase):
         for side, sign in (("front", 1), ("back", -1)):
             for along in (0., .4, 1.):
                 with self.subTest(side=side, along=along):
-                    mark = dict(joint="L7", side=side, along=along)
+                    mark = dict(joint="L7", side=side, layer=0, along=along)
                     route, points = self.solve(f, marks=[mark])
                     support, = [k for k in route if isinstance(k, dict)]
                     self.assertEqual(support, dict(mark, point=support["point"]))
@@ -86,7 +86,7 @@ class Surface(unittest.TestCase):
         before = frame(["R10", [0.,0.,-.04], "Y0", [0.,0.,.012], "Y0"])
         after = frame(["R10", "L7", "Y0", [0.,0.,.012], "Y0"])
         for side,sign in (("auto",-1),("front",1)):
-            mark = dict(joint="L7",side=side,along=0.)
+            mark = dict(joint="L7",side=side,layer=0,along=0.)
             path,_ = self.solve(after,marks=[mark],previous=before)
             contact, = [k for k in path if isinstance(k,dict)]
             self.assertGreater(sign*contact["point"][2],DISPLAY[1])
@@ -137,6 +137,15 @@ class Surface(unittest.TestCase):
         self.assertAlmostEqual(arc(fitted)[-1], .34, delta=1e-7)
         np.testing.assert_allclose(fitted[2:], unrestrained[2:], atol=1e-8)
 
+    def test_lock_on_one_visit_fixes_the_shared_junction(self):
+        junction = [-.12,.04,.01]
+        f = frame(["R10", junction, [-.08,.06,.03], junction.copy(), "Y0"], ball_x=-.1)
+        _, initial = self.solve(f)
+        budget = arc(initial)[-1]-.006
+        _, fitted = self.solve(f, budget=budget, adaptive=False, locked=(3,))
+        np.testing.assert_array_equal(fitted[[1,3]], [junction,junction])
+        self.assertAlmostEqual(arc(fitted)[-1],budget,delta=1e-7)
+
     def test_unmarked_crossing_gets_a_detour_without_a_pickup(self):
         f = frame(["R10", "Y0"])
         self.assertEqual(finger_report(f)["nearMm"], {"LIndex": 0.})
@@ -154,7 +163,7 @@ class Surface(unittest.TestCase):
             f["L"][9:13] = [[x,y,0.] for y in (-.045,0.,.029,.05)]
         a,b = frames
         a["strings"][0],prior = project(a,0)
-        support = dict(joint="L7",side="auto",along=0.)
+        support = dict(joint="L7",side="auto",layer=0,along=0.)
         rest = np.array(b["L"][9:13])
         reserve_folds(frames,1,[support],prior,"1A")
         route,p = self.solve(b,marks=[support],prior=prior)
@@ -170,4 +179,4 @@ class Surface(unittest.TestCase):
     def test_parallel_side_is_ambiguous(self):
         f = frame(["R10", "L7", "Y0"])
         with self.assertRaisesRegex(ValueError, "平行"):
-            project(f, 0, marks=[dict(joint="L7", side="up", along=.5)])
+            project(f, 0, marks=[dict(joint="L7", side="up", layer=0, along=.5)])

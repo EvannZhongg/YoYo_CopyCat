@@ -9,7 +9,7 @@ from copycat.rig.skeleton import normalize, palm_axis
 def rope_metrics(frames, index=0, samples=129):
     """Compare equally timed clips on the exposed material common to each triplet."""
     paths = [f["strings"][index] for f in frames]
-    contacts = [tuple(contact_id(key) for k in path if (key:=reference(k))) for path in paths]
+    contacts = [tuple(contact_id(k) for k in path if reference(k)) for path in paths]
     positions_3d = [np.array([anchor(f,k) for k in path]) for f,path in zip(frames,paths)]
     distances = [arc(p) for p in positions_3d]
     turns = []

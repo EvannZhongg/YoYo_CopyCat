@@ -21,7 +21,7 @@ test('English instructions cover every packaged step without unused translations
 })
 
 test('English finger labels respect the mirror without changing anchors',()=>{
-  const strings=[['R10',{joint:'L7'},'Y0']]
+  const strings=[['R10',{joint:'L7',layer:0},'Y0']]
   const normal=fingerContacts(strings,false,true)
   const mirror=fingerContacts(strings,true,true)
   assert.equal(normal.text,'R middle tie · L index support')

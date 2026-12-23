@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from copycat.motion import CORD_RADIUS, DIVISIONS, GEOMETRY, ball_profile, resolve_node
+from copycat.physics.factors import FactorGraph
 
 
 @dataclass(frozen=True)
@@ -182,7 +183,8 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previo
         raise ValueError("实测绳路须保留材料两端，不能包含自动曲线")
     names = list(dict.fromkeys(route))
     order = np.array([names.index(k) for k in route])
-    nodes = [path[route.index(k)] for k in names]
+    first = [route.index(k) for k in names]
+    nodes = [path[i] for i in first]
     free = np.array([not isinstance(k, str) for k in nodes])
     if route[-1] == "FREE":
         free[order[-1]] = False
@@ -221,22 +223,32 @@ def fit_trace(frame, index, route, budget, tolerance, axial_offsets=None, previo
         crossings = separate_crossings(points,order,route,floating,junctions,
                                        frame["balls"][index],frame["axes"][index] if junctions else None,
                                        previous or {},groove)
-        segments = edges @ points
-        lengths = np.linalg.norm(segments, axis=1)
-        error = budget - lengths.sum()
+        path_points = points[order]
+        error = budget - arc(path_points)[-1]
         if abs(error) < 1e-7 or (adaptive and error >= 0):
             if np.linalg.norm(points[:,:2]-observed,axis=1).max() <= tolerance:
                 frame["strings"][index] = [
                     points[j].round(7).tolist() if free[j] else nodes[j] for j in order]
                 return crossings
             break
-        gradient = edges[:,free].T @ (segments[:,:2] / np.maximum(lengths[:,None],1e-8))
-        points[free,:2] += gradient * (error / max(1e-12, (gradient**2).sum()))
+        # A measured junction contributes one positional prior, while
+        # every visit contributes both incident edges to material length.
+        graph = FactorGraph(path_points,free[order],dims=2,labels=order)
+        graph.add("tracking",graph.nodes[first],np.zeros_like(observed))
+        points += graph.step(budget,adaptive)[first]
     raise ValueError(f'{frame["t"]:.3f} 秒的实测绳路无法在像素容差内满足绳长，请复核接触点')
 
 
 # Number of inserted nodes per edge during the forearm-to-axle transfer.
 TRANSFER_SAMPLES = np.array([11,2,5,6,1,1,6])
+
+
+def transfer_pins(event, frame):
+    """Follow the wrist intercept. At release the two sleeve guides and
+    all samples between the tie and axle lie on one outgoing chord.
+    """
+    pickup = int((TRANSFER_SAMPLES[:3]+1).sum())
+    return range(pickup+1) if frame==event["release"] else (pickup,)
 
 
 def finger_return(frame, index, side, groove: Groove):
@@ -499,7 +511,8 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
         wound = np.array([f["wound"][index] for f in frames])
         solve_surfaces(frames,index,None if inferred else total-wound,
                        calibration=calibration,adaptive=adaptive,
-                       supports=rope_plans[index].supports if rope_plans else None)
+                       supports=rope_plans[index].supports if rope_plans else None,
+                       support_ids=rope_plans[index].support_ids if rope_plans else None)
         if rope_plans:
             # Rounding a finger contact can move the neighbouring span
             # across a wrist even after the centre line cleared the arm.
@@ -579,26 +592,18 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
                 fixed[i] = locked
             locked_by_frame[i] = locked
         from copycat.physics.dynamics import settle
-        from copycat.physics.fingers import deflect_strands
         from copycat.physics.armcord import BodyProjectionError, clear_body, project
         budgets = budget-wound
         settle(frames, index, budgets, locked_by_frame, calibration, groove=groove)
         if calibration:
-            # Preserve the measured wrist intercept. The outer tangent
-            # may slide on the sleeve while the strand is moving, but must
-            # lie on the outgoing chord at release.
-            outer,pickup = np.cumsum(TRANSFER_SAMPLES+1)[1:3]
             for e in calibration.get("armTransfers",[]):
                 for i in range(e["lift"],e["release"]+1):
-                    fixed[i] = (outer,pickup) if i==e["release"] else (pickup,)
-            deflect_strands(frames,fixed,budgets=budgets if adaptive else None)
+                    fixed[i] = transfer_pins(e,i)
             clear_body(frames,calibration,fixed,budgets=budgets if adaptive else None)
         elif rope_plans:
-            deflect_strands(frames,locked_by_frame,index,budgets=budgets if adaptive else None)
             clear_body(frames,{"division":division},locked_by_frame,index=index,
                        budgets=budgets if adaptive else None)
         else:
-            deflect_strands(frames,locked_by_frame,index,budgets=budgets if adaptive else None)
             for i,f in enumerate(frames):
                 try:
                     project(f,locked_by_frame[i],index=index,budget=budgets[i] if adaptive else None)

@@ -58,6 +58,7 @@
 | `type` | 固定为 `support`，用于路线中每一次手指承托，包括回到系绳指的另一股，配重交接也按此标注 |
 | `joint` | 骨架侧 L 或 R 加关节号。拇、食、中、无名、小指从指根到指尖分别是 1–4、5–8、9–12、13–16、17–20。腕点 0 不能作支点 |
 | `along` | 从该关节朝同指下一关节的比例，范围 0–1。L6 和 L7 之间的中点写 L6、0.5。恰在指尖 L8 写 L8、0。指尖 4、8、12、16、20 都只能取 0 |
+| `layer` | 显式支点必填非负整数。贴指为 0，每一外层沿同一法线增加一个绳径。同绳同 `joint`、`along`、`side` 有外层时，须从 0 连续编号，各层恰好一股 |
 | `side` | 绳经过的指面，按未开镜像时的世界坐标。朝镜头 `front` (+Z)，背向镜头 `back` (−Z)，画面左 `left` (−X)、右 `right` (+X)、上 `up` (+Y)、下 `down` (−Y)。方向与 L/R 及绳运动方向无关。只有接触可辨时填 `auto`，实际偏移由几何估计 |
 | `evidence` | 非空。列帧号、能看到的转折和遮挡、估计的细节。仅深度不确定时保留支点并注明，是否接触都不确定时分别试算有支点和无支点两版 |
 
@@ -69,11 +70,11 @@
   "visits":[{"id":"tie","ref":"R10"},{"id":"end","ref":"Y0"}],
   "events":[
     {"frame":12,"action":"pickup","id":"index","between":["tie","end"],
-     "ref":{"type":"support","joint":"L6","along":0.75,"side":"front","evidence":"12 帧绳芯遮住左食指，转折随指上移"}},
+     "ref":{"type":"support","layer":0,"joint":"L6","along":0.75,"side":"front","evidence":"12 帧绳芯遮住左食指，转折随指上移"}},
     {"frame":13,"action":"slide","id":"index",
-     "ref":{"type":"support","joint":"L7","along":0,"side":"front","evidence":"13 帧转折滑到末节起点"}},
+     "ref":{"type":"support","layer":0,"joint":"L7","along":0,"side":"front","evidence":"13 帧转折滑到末节起点"}},
     {"frame":14,"action":"slide","id":"index",
-     "ref":{"type":"support","joint":"L7","along":0.5,"side":"auto","evidence":"14 帧指腹遮挡，前后不清"}},
+     "ref":{"type":"support","layer":0,"joint":"L7","along":0.5,"side":"auto","evidence":"14 帧指腹遮挡，前后不清"}},
     {"frame":15,"action":"release","id":"index"}
   ],
   "shape":[{"start":15,"end":15,"between":["tie","end"],"via":[{"type":"releaseGuide","anchor":"L7"}]}]
@@ -83,7 +84,8 @@
 - `along` 和 `side` 保持到下一次 slide 或 release。滑动时按可辨位置补关键帧。同指跨关节仍是一处支撑。两股绕过同一指时按先后各写一次，分别给出位置和绕行面。中途经过球轴时保留中间的 Y0。
 - `side` 选的是垂直于指骨的截面上的半侧。方向与指骨平行时无法定义绕行面。例如食指竖直、绳芯在指前时选 `front`。绳向指尖滑动用 `along` 表达。
 - 标注新支点前，沿同一根材料追到上一帧，确认自由股在哪一侧接近、何时出现折角。`auto` 会参考上一帧同一股的来向并随指骨转动保持连续。若能确定从下方接入，显式指定 `side: "down"` 并写明依据。若支点突然翻面，依次对照首次折角前的自由股、接触坐标和实际绘制绳，区分提前搭指、绕行侧变化与插值偏移。用 [supportTurns 和 supportOffsets](DIAGNOSTICS.md#手指与绳股) 检查搭脱前后的指面方向。
-- 标定中简写 `"L7"` 表示 L7、`along=0`、`side=auto`。精细标注用完整对象，把推断依据留在标定中。解算后的 [动作文件](PROTOCOL.md#十指接触) 存三维绳芯坐标和绕行采样点，不能直接复制标定节点。
+- 标定中简写 `"L7"` 表示 L7、`along=0`、`side=auto`、`layer=0`。精细标注用完整对象，把推断依据留在标定中。解算后的 [动作文件](PROTOCOL.md#十指接触) 存三维绳芯坐标和绕行采样点，不能直接复制标定节点。
+- 同指两次搭线要分配两个 id。沿指并排时，两次都取 `layer=0`，分别填写沿指位置。叠在同一处时，内股为 0、外股为 1，材料可以先经过外股。持续托绳的 `slide` 保持层号，整叠滑动时在同一帧逐股同步更新位置。只能先撤去最外层，不能留下没有内股的外层。无法看清时分别试算并排和叠放，记录遮挡依据。
 - 脱绳即删除支点。仍有可见弯折时可用 `releaseGuide` 估计自由点，或用下文的具名折点描述。绳已拉直时直接连向下一支点。复核 `fingers.contacts` 的经过顺序和偏移，检查整段绳的[净距与帧间穿插](DIAGNOSTICS.md#手指与绳股)。
 
 ## 直股和配对
@@ -157,7 +159,7 @@
 }
 ```
 
-- `FREE` 仅可作末端，须提供 `guides.FREE` 的 `[帧,x,y]` 像素轨迹。在甩出、弧顶、回摆和接回前补键。转弯处的松圈另用具名导向点。未标注时绳尾深度先沿用最后一个支点。若脱轴时绳尾仍在腿的另一侧，可在 `hypotheses.json` 的 `guideDepthMm` 逐帧填 `[[12,{"FREE":-80}]]`，表示该帧绳尾估计比球心远 80 毫米。正值朝镜头，不向未标帧延续。只用于路线以 FREE 结束且不在 `traced` 内的帧。注明遮挡依据，求解后复核实际深度与绕向。导出的 yoyo/3 用三维坐标或指面对象表示绳尾，不写 FREE。
+- `FREE` 仅可作末端，须提供 `guides.FREE` 的 `[帧,x,y]` 像素轨迹。在甩出、弧顶、回摆和接回前补键。转弯处的松圈另用具名导向点。未标注时绳尾深度先沿用最后一个支点。若脱轴时绳尾仍在腿的另一侧，可在 `hypotheses.json` 的 `guideDepthMm` 逐帧填 `[[12,{"FREE":-80}]]`，表示该帧绳尾估计比球心远 80 毫米。正值朝镜头，不向未标帧延续。只用于路线以 FREE 结束且不在 `traced` 内的帧。注明遮挡依据，求解后复核实际深度与绕向。导出的 yoyo/4 用三维坐标或指面对象表示绳尾，不写 FREE。
 - 无卷绕时保持 normal 和零卷绕。`--raw` 只估计持尾和搭轴，不自动标卷绕。起手放绳、末段卷收确有依据时才在 `phases` 标 throw 或 return。高抛距离不计入材料长度。
 - 腿下穿绳先按[身体绕行](#身体绕行)标 `legLifts`。有出入线证据再把 `bodyWraps` 中的 thigh 名称插入对应股。球被手臂或头部挡住时核对 `behind`，与绳股绕行分别标注。
 
@@ -184,7 +186,7 @@
     {"id":"weight","ref":"CW"},
     {"id":"right","ref":"R7"},
     {"id":"mount","ref":"Y0"},
-    {"id":"left","ref":{"type":"support","joint":"L7","along":0.3,"side":"up","evidence":"0–14 帧双股在左食指上缘折返"}},
+    {"id":"left","ref":{"type":"support","layer":0,"joint":"L7","along":0.3,"side":"up","evidence":"0–14 帧双股在左食指上缘折返"}},
     {"id":"end","ref":"Y0"}
   ],
   "events":[

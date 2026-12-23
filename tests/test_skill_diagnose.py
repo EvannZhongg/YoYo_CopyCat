@@ -21,7 +21,7 @@ class SupportDiagnostics(unittest.TestCase):
         rotation = np.array([[c,-s,0],[s,c,0],[0,0,1]])
         hand = np.zeros((21,3))
         hand[5:9] = (np.arange(5,9)-int(joint[1:])-.5)[:,None]*.02*rotation[:,0]
-        nodes = [dict(joint=joint, along=.5, side="auto", point=.01*rotation@n) for n in normals]
+        nodes = [dict(joint=joint, along=.5, side="auto", layer=0, point=.01*rotation@n) for n in normals]
         return dict(L=hand, strings=[[[-.1,0,0], *nodes, [.1,0,0]]])
 
     def test_finger_swing_slide_and_material_order(self):
@@ -32,7 +32,7 @@ class SupportDiagnostics(unittest.TestCase):
         # A pickup and an ambiguous release must not be paired with a survivor.
         frames = [self.frame(), start, swung, turned, self.frame(down)]
         self.assertEqual(support_turns(frames), [
-            dict(between=[2,3], cord=0, nodes=[2,2], joints=["L7","L7"], angleDeg=180.)
+            dict(between=[2,3], cord=0, nodes=[2,2], layer=0, joints=["L7","L7"], angleDeg=180.)
         ])
         self.assertEqual(support_turns([self.frame(up), self.frame([0,0,1])]), [])
 
@@ -94,7 +94,7 @@ class GeometryCheck(unittest.TestCase):
     def setUpClass(cls):
         demo = demonstration()
         cls.frames = demo.model_dump()["frames"][:3]
-        cls.data = dict(version="yoyo/3", name="短片", division="1A", source="estimate",
+        cls.data = dict(version="yoyo/4", name="短片", division="1A", source="estimate",
                         fps=60, duration=.05, steps=[demo.steps[0].model_dump()])
 
     def setUp(self):

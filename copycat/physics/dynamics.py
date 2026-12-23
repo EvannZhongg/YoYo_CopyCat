@@ -6,6 +6,7 @@ support geometry. Never displace a named contact or use Z to correct length.
 import numpy as np
 
 from copycat.physics.cord import Groove, anchor, arc
+from copycat.physics.factors import FactorGraph
 from copycat.motion import CORD_RADIUS, GEOMETRY, reference
 
 # 7 mm finger capsule plus a small safety allowance and the physical cord.
@@ -60,13 +61,6 @@ def predict(history, fractions, dt, index=0):
         position += np.exp(-5*dt)*dt*velocity
     position[:,1] -= 9.81*dt*dt
     return position
-
-
-def length_gradient(p):
-    edges = np.diff(p,axis=0)
-    lengths = np.linalg.norm(edges,axis=1)
-    unit = edges[:,:2]/np.maximum(lengths[:,None],1e-10)
-    return lengths.sum(), -np.diff(unit,axis=0,prepend=[[0.,0.]],append=[[0.,0.]])
 
 
 def guide_rim(p, path, free, axis, budget, index=0, *, groove: Groove, adaptive=False):
@@ -153,6 +147,7 @@ def settle(frames,index,budgets,locks,calibration,*,groove: Groove):
     # bounding samples. An unconstrained XY average can invert the exit.
     arm_intervals = {i for a,b,*_ in (calibration or {}).get("armSide",[])
                      for i in range(max(0,a-1),min(len(frames),b+2))}
+    directed = arm_intervals | calibration.rope.transfers if calibration else arm_intervals
     for i,locked in locks.items():
         strokes,scale,hints = [],1,[]
         if calibration:
@@ -163,14 +158,15 @@ def settle(frames,index,budgets,locks,calibration,*,groove: Groove):
             scale = calibration["pixelsPerMeter"]
         records[i] = strokes,scale,budgets[i],locked,hints
         if calibration:
-            simulate(frames,i,index,*records[i],groove=groove)
+            simulate(frames,i,index,*records[i],groove=groove,directed=i in directed)
     for order in (reversed(records),records):
         for i in order:
             if i not in arm_intervals:
-                simulate(frames,i,index,*records[i],groove=groove,refine=True)
+                simulate(frames,i,index,*records[i],groove=groove,refine=True,directed=i in directed)
 
 
-def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), *, groove: Groove, refine=False):
+def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), *,
+             groove: Groove, refine=False, directed=False):
     """Fit inertia, measured ridges and contact within the exposed length.
 
     A bending energy couples neighbours so an isolated measurement cannot
@@ -216,87 +212,74 @@ def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), *, groo
                 reverse = (spans == -1) | (path_spans[:,None] == spans)
                 forward = reverse[:-1,point_edges].T
     n = len(p)
-    eye = np.eye(n)
-    # Second differences only within spans, never across an attachment.
     interior = free[1:-1]
-    bend = np.diff(eye,n=2,axis=0)[interior]
-    elastic = (8 if refine else 3)*bend.T@bend
-    # The initial image fit regularises *changes* to the measured bends.
-    # In the temporal solves the cord itself resists curvature. A soft
-    # stretch constraint limits local bunching while supports can slide.
     tether,measurement = (.3,6) if refine else (.09,1)
     if adaptive and strokes:
-        # The prior contains authored bends as well as straight chords.
-        # Resist pulling an unrelated strand onto a neighbouring ridge.
         tether,measurement = (1.,12) if refine else (.5,2)
     elif adaptive:
         tether = 1.5
-    base = tether*eye+elastic
-    rest_force = np.zeros_like(prior) if refine else elastic@rest[:,:2]
     if refine:
-        stretch = np.diff(eye,axis=0)
-        width = np.linalg.norm(stretch@rest[:,:2],axis=1)
-        base += 16*stretch.T@stretch
-        # Keep a collapsing, unsupported fold open. For equal neighbouring
-        # edges a right-angle bend has chord sqrt(2) times the edge length.
-        bridge = (eye[2:]-eye[:-2])[interior]
-        gap = np.minimum(.042,np.sqrt(2)*np.minimum(width[1:],width[:-1])[interior])
+        widths = np.linalg.norm(np.diff(rest[:,:2],axis=0),axis=1)
+        gap = np.minimum(.042,np.sqrt(2)*np.minimum(widths[1:],widths[:-1])[interior])
     temporal = motion_target(frames,i,index,s) if refine else None
+    # Keep one tangent plane per close edge for this image fit. Only
+    # XY is free here. The 3-D pass relinearises full shells and chooses
+    # the exit side of deep crossings with annotated arm directions.
+    obstacles = None
+    if "body" in f and not directed:
+        from copycat.physics.armcord import environment_gaps
+        clearance,along,direction = environment_gaps(np.asarray(f["body"]),p,f,path)
+        row,col = np.nonzero(clearance<.003)
+        if len(col):
+            t = along[row,col]
+            normal = direction[row,col]
+            obstacles = p.copy(),col,t,normal,clearance[row,col]
     for _ in range(7 if refine else 16):
         xy = p[:,:2]
-        system = base.copy()
-        force = tether*(prior-xy)+rest_force-elastic@xy
+        graph = FactorGraph(p,free,dims=2)
+        nodes = graph.nodes
+        graph.add("tracking",nodes,prior-xy,tether)
+        # Only the initial fit preserves curvature of the measured bends.
+        bend = np.diff(nodes,n=2,axis=0)[interior]
+        residual = np.diff(-xy if refine else rest[:,:2]-xy,n=2,axis=0)[interior]
+        graph.add("bend",bend,residual,8 if refine else 3)
         if refine:
-            edges = stretch@xy
-            strain = width/np.maximum(1e-9,np.linalg.norm(edges,axis=1))-1
-            force += 16*stretch.T@(edges*strain[:,None])
-            span = bridge@xy
+            edges = np.diff(xy,axis=0)
+            strain = widths/np.maximum(1e-9,np.linalg.norm(edges,axis=1))-1
+            graph.add("stretch",np.diff(nodes,axis=0),edges*strain[:,None],16)
+            span = (xy[2:]-xy[:-2])[interior]
             length = np.linalg.norm(span,axis=1)
             active = length<gap
             if active.any():
-                h = bridge[active]
+                bridge = (nodes[2:]-nodes[:-2])[interior][active]
                 direction = span[active]/np.maximum(1e-8,length[active,None])
-                force += 8*h.T@(direction*(gap-length)[active,None])
-                system += 8*h.T@h
+                graph.add("fold",bridge,direction*(gap-length)[active,None],8)
         if temporal is not None:
             target,visible = temporal
             diff = target-xy
             # Huber loss caps the impulse near a fast throw or remount.
             strength = 1.5*visible/np.maximum(1,np.linalg.norm(diff,axis=1)/.04)
-            force += diff*strength[:,None]
-            system += np.diag(strength)
+            graph.add("inertia",nodes,diff,strength)
         if strokes:
-            # Observation -> cord. Use both ends of the hit segment. No
-            # constraint joins two separate strokes across an occlusion.
             j,u,hit = closest(observed,xy[:-1],xy[1:],forward)
-            weights = eye[j]*(1-u)+eye[j+1]*u
-            pull = measurement*weights.T
-            if hints:
-                pull *= edge_weights[point_edges]
-            force += pull@(observed-hit)
-            system += pull@weights
-            # The reverse pull fades outside the measured neighbourhood.
+            rows = nodes[j]*(1-u)+nodes[j+1]*u
+            weight = measurement*edge_weights[point_edges] if hints else measurement
+            graph.add("image_to_cord",rows,observed-hit,weight)
             nearest,_,near = closest(xy,a,b,reverse)
             strength = .65/(1+(np.linalg.norm(xy-near,axis=1)/.046)**4)
             if hints:
                 strength *= edge_weights[nearest]
             if reverse is not None:
                 strength[~reverse.any(axis=1)] = 0.
-            force += (near-xy)*strength[:,None]
-            system += np.diag(strength)
+            graph.add("cord_to_image",nodes,near-xy,strength)
         push = finger_push(p,*bones)
-        force += 4*push
-        system += np.diag(4*np.any(push!=0,axis=1))
-        length,gradient = length_gradient(p)
-        g = gradient[free]
-        sol = np.linalg.solve(system[free][:,free],np.hstack([force[free],g]))
-        step,normal = sol[:,:2],sol[:,2:]
-        residual = budget-length-(step*g).sum()
-        # A cord can pull, but the unobserved remainder cannot push a
-        # straight span into a buckle. Activate tension only at the limit.
-        if not adaptive or residual < 0:
-            step += normal*(residual/max(1e-12,(normal*g).sum()))
-        xy[free] += .75*step
+        graph.add("finger",nodes,push,4*np.any(push!=0,axis=1))
+        if obstacles is not None:
+            origin,col,t,normal,distance = obstacles
+            move = p-origin
+            shift = (1-t[:,None])*move[col]+t[:,None]*move[col+1]
+            graph.contacts("body",col,t,normal,-distance-(shift*normal).sum(1),weight=4.)
+        p += .75*graph.step(budget,adaptive)
     # Slide the first free particle of a resolved entry edge into the
     # throat before removing length error. Never pull a remote guide or
     # the hidden return strand into the gap.
@@ -305,17 +288,19 @@ def simulate(frames, i, index, strokes, scale, budget, locked, hints=(), *, groo
     # even when the nearest free vertex is outside the cup envelope.
     incoming = [j for k,key in enumerate(path) if key==f"Y{index}"
                 for j in (k-1,k+1) if 0<=j<n and mobile[j]]
+    # Condition the same quadratic metric on the newly fixed rim knots.
+    projection = FactorGraph(p,mobile,dims=2)
+    remaining = mobile[free]
+    projection.info = graph.info[np.ix_(remaining,remaining)]
     for _ in range(48):
         if incoming:
             p[incoming,2] = groove.throat_depth(p[incoming],f["balls"][index],f["axes"][index])
-        length,gradient = length_gradient(p)
+        length = arc(p)[-1]
         if abs(length-budget)<1e-7 or (adaptive and length <= budget):
             f["strings"][index] = [point.round(7).tolist() if movable else key
                                    for point,movable,key in zip(p,free,path)]
             return
-        g = gradient[mobile]
-        normal = np.linalg.solve(system[mobile][:,mobile],g)
-        p[mobile,:2] += normal*((budget-length)/max(1e-12,(normal*g).sum()))
+        p += projection.step(budget,adaptive)
     # At full extension the measured endpoints can use the entire budget.
     # Even the first throat guide may then be infeasible. Keep the input
     # solution (no in-place edits) and let surfaceCord route over the lip.

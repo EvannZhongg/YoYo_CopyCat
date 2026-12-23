@@ -15,7 +15,7 @@ const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`)
 const guard=along=>rig.armGuardRadii[1][0]*(1-along)+rig.armGuardRadii[1][1]*along
 
 // The two strings pass around opposite forearms, in opposite material
-// directions. Only their ordinary yoyo/3 coordinate knots reach the player.
+// directions. Only their ordinary yoyo/4 coordinate knots reach the player.
 function frame(t,turn,{tilt=0,slide=0}={}){
   const body=Array(17).fill([2,2,2]),strings=[],balls=[],R={},L={}
   for(const j of [0,1]){
@@ -38,7 +38,7 @@ function frame(t,turn,{tilt=0,slide=0}={}){
 }
 
 function checkArc(a,b,j,u,along){
-  const path=sampleCord(profile,a,b,j,u,new Set())
+  const path=sampleCord(profile,a,b,j,u,division)
   const elbow=mix(a.body[7+j],b.body[7+j],u),wrist=mix(a.body[9+j],b.body[9+j],u)
   const center=mix(elbow,wrist,along),axis=sub(wrist,elbow)
   const knots=path.slice(1,-1)
@@ -70,7 +70,7 @@ test('paired wrist arcs slide and turn independently during out-of-order samplin
     checkArc(a,b,j,u,j ? .76-.2*u : .28+.2*u)
   }
   for(const j of [0,1])for(const f of [a,b]){
-    assert.deepEqual(sampleCord(profile,a,b,j,f.t,new Set()),f.strings[j].map(k=>position(f,k)))
+    assert.deepEqual(sampleCord(profile,a,b,j,f.t,division),f.strings[j].map(k=>position(f,k)))
   }
   assert.deepEqual([a,b],original)
 })
@@ -99,7 +99,7 @@ test('an unbound bend near the wrist receives no circular contact pins',()=>{
   }
   for(const j of [0,1]){
     const free=sampleCord(profile,a,b,j,.5)
-    assert.deepEqual(sampleCord(profile,a,b,j,.5,new Set()),free)
+    assert.deepEqual(sampleCord(profile,a,b,j,.5,division),free)
   }
 })
 
@@ -120,8 +120,8 @@ test('bearing compensation protects an unwrapped palm with and without fold keys
   const point=(x,z)=>[wrist[0]+x,wrist[1]+y,wrist[2]+z]
   const a=point(-.11,.007),b=point(.11,.007)
   const curve=[a,point(-.05,clearance+.002),point(.05,clearance+.002),b]
-  for(const foldKeys of [undefined,new Set()]){
-    const path=fitSurfaceLength(curve,[a,b],{...pose,foldKeys},[1,1,1],[0,0,1],.02,.04)
+  for(const pairedCords of [false,true]){
+    const path=fitSurfaceLength(curve,[a,b],{...pose,pairedCords},[1,1,1],[0,0,1],.02,.04)
     assert.deepEqual(path[0],a)
     assert.deepEqual(path.at(-1),b)
     assert.ok(path.slice(1,-1).every(p=>p[2]-wrist[2]>=clearance))
@@ -151,7 +151,7 @@ test('a wrist lead clears deep and shallow palm crossings within its material bu
   const length=path=>path.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...sub(p,path[i])),0)
   for(const offset of [.006,.0198,.028]){
     const a=palmSweep(0,offset),b=palmSweep(1,offset)
-    const mid=sampleCord(profile,a,b,0,.5,new Set())
+    const mid=sampleCord(profile,a,b,0,.5,division)
     const source=f=>f.strings[0].map(k=>position(f,k))
     const budget=(length(source(a))+length(source(b)))/2+a.unresolved[0]
     assert.ok(length(mid)<=budget+1e-7)
@@ -186,7 +186,7 @@ test('a swept lead can leave the forearm even when its initial interpolation cut
     f.strings[0][1]=point(.11)
     return f
   })
-  const [a,b]=frames,path=sampleCord(profile,a,b,0,.5,new Set())
+  const [a,b]=frames,path=sampleCord(profile,a,b,0,.5,division)
   assert.deepEqual(path[0],mix(a.R[10],b.R[10],.5))
   for(let i=1;i<path.length;i++)for(let k=0;k<=64;k++){
     const [x,y,z]=sub(mix(path[i-1],path[i],k/64),a.body[7])

@@ -8,8 +8,8 @@ const turns=surface ? mountAngles(frames) : []
 const results=queries.map(([i,j,t])=>{
   const a=frames[i], b=frames[j]
   const u=a.t===b.t ? 0 : (t-a.t)/(b.t-a.t)
-  const foldKeys=pairedCords ? new Set() : undefined
-  const path=sampleCord(profile,a,b,cord,u,foldKeys)
+  const contacts={pairedCords,pinKeys:surface ? new Set() : undefined}
+  const path=sampleCord(profile,a,b,cord,u,contacts)
   const length=path.slice(1).reduce((sum,p,i)=>
     sum+Math.hypot(...p.map((v,d)=>v-path[i][d])),0)
   const result={path,length,u}
@@ -20,7 +20,7 @@ const results=queries.map(([i,j,t])=>{
       [key,a[key].map((p,i)=>p.map((v,k)=>v+(b[key][i][k]-v)*u))]))
     const mounts=mountAt(turns,cord,i,u)
     result.turns=mounts.angles
-    result.surface=surfacePath(path,cord,{...pose,foldKeys},profile,mounts)
+    result.surface=surfacePath(path,cord,{...pose,...contacts},profile,mounts)
   }
   return result
 })

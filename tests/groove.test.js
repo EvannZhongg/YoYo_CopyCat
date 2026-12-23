@@ -29,6 +29,24 @@ test('free bends absorb wrap length while all supports and rim guides stay fixed
   }
 })
 
+test('bearing compensation cannot use an outer finger layer as a movable bend',()=>{
+  const L=Array(21).fill([1,1,1])
+  for(let i=5;i<=8;i++)L[i]=[-.2,0,(i-7)*.02]
+  const support=layer=>({joint:'L7',along:0,side:'up',layer,
+    point:[-.2,manifest.geometry.fingerRadiiMm[1]/1000+(.5+layer)*2*cordRadius+.0002,0]})
+  const pose={body:Array(17).fill([1,1,1]),L,R:Array(21).fill([1,1,1]),balls:[center],axes:[axis],
+    strings:[['R10',support(1),[-.14,.05,0],[-.13,.08,0],support(0),[-.07,.07,0],'Y0']]}
+  pose.R[10]=[-.3,.05,0]
+  for(const u of [0,.5,1]){
+    const pinKeys=new Set()
+    const path=sampleCord(spec,pose,pose,0,u,{pinKeys})
+    const visible=surfacePath(structuredClone(path),0,{...pose,pinKeys},spec)
+    assert.equal(pinKeys.size,2)
+    assert.deepEqual(visible.filter(p=>pinKeys.has(p.join(','))),[support(1).point,support(0).point])
+    assert.ok(bearing(visible.at(-1)))
+  }
+})
+
 test('a steep lead can slide outside the cup without cutting through the cap',()=>{
   const pose={body:Array(17).fill([1,1,1]),L:Array(21).fill([1,1,1]),R:Array(21).fill([1,1,1])}
   for(const sign of [-1,1]){
@@ -159,7 +177,7 @@ test('4A preserves a rolling fingertip support and interpolates its release to a
   L.splice(5,4,...[-.06,-.04,-.02,.02].map(y=>[-.2,y,0]))
   const frame=(t,end)=>({t,L,R:{10:ray(30,0)},balls:[center],axes:[axis],
     unresolved:[.08],strings:[['R10','Y0',end]]})
-  const held=sign=>({joint:'L7',along:.5,side:'auto',point:[-.2,0,sign*.011]})
+  const held=sign=>({joint:'L7',along:.5,side:'auto',layer:0,point:[-.2,0,sign*.011]})
   const a=frame(0,held(1)),b=frame(1,held(-1)),c=frame(2,[-.18,0,-.03])
   const mid=sampleCord(offstring,a,b,0,.5)
   assert.ok(Math.abs(Math.hypot(mid.at(-1)[0]+.2,mid.at(-1)[2])-.011)<1e-10)
@@ -221,13 +239,13 @@ test('a paired bight retains both 3D turns through remeshing, scrubbing and bear
   for(const mirror of [1,-1]){
     const pose=u=>interlock(u,mirror,mirror<0)
     const a=pose(0),b=pose(1),copy=structuredClone([a,b])
-    const foldKeys=new Set()
+    const contacts={pairedCords:true,pinKeys:new Set()}
     for(const u of [.4,1,0,.75,.25])for(const j of [0,1]){
       const expected=pose(u).folds[j]
-      const path=sampleCord(paired,a,b,j,u,foldKeys)
-      assert.equal(foldKeys.size,expected.length)
+      const path=sampleCord(paired,a,b,j,u,contacts)
+      assert.equal(contacts.pinKeys.size,expected.length)
       // The viewer converts coordinates through Vector3, unlike offline review.
-      const surface=surfacePath(structuredClone(path),j,{...a,foldKeys},paired)
+      const surface=surfacePath(structuredClone(path),j,{...a,...contacts},paired)
       for(const points of [path,surface]){
         const first=points.findIndex(p=>gap(p,expected[0])<1e-10)
         assert.ok(first>=0)
@@ -247,7 +265,7 @@ test('leaving the bearing and then the finger keeps the shared turns between fra
     const expected=interlock((i+u)/2)
     for(const j of [0,1]){
       const keys=new Set()
-      const path=sampleCord(paired,frames[i],frames[i+1],j,u,keys)
+      const path=sampleCord(paired,frames[i],frames[i+1],j,u,{pairedCords:true,pinKeys:keys})
       const fold=path.filter(p=>keys.has(p.join(',')))
       assert.equal(fold.length,expected.folds[j].length)
       fold.forEach((p,k)=>p.forEach((v,d)=>assert.ok(Math.abs(v-expected.folds[j][k][d])<1e-10)))
@@ -272,8 +290,9 @@ test('pickup and release preserve one-sided fold knots after remeshing and surfa
       const lengths=[free,held].map(f=>length(f.strings[j].map(p=>position(f,p))))
       const keys=new Set()
       function sample(a,b,u){
-        const path=sampleCord(paired,a,b,j,u,keys)
-        const surface=surfacePath(structuredClone(path),j,{...a,foldKeys:keys},paired)
+        const contacts={pairedCords:true,pinKeys:keys}
+        const path=sampleCord(paired,a,b,j,u,contacts)
+        const surface=surfacePath(structuredClone(path),j,{...a,...contacts},paired)
         const kept=surface.filter(p=>keys.has(p.join(',')))
         assert.equal(kept.length,keys.size)
         return {kept,length:length(path)}
@@ -310,7 +329,7 @@ test('a separated pair, parallel folds, or outward turns keep normal free-span p
     }
     for(const j of [0,1]){
       const keys=new Set(['stale'])
-      const path=sampleCord(paired,...frames,j,.4,keys)
+      const path=sampleCord(paired,...frames,j,.4,{pairedCords:true,pinKeys:keys})
       assert.equal(keys.size,0)
       assert.deepEqual(path,sampleCord(paired,...frames,j,.4))
     }

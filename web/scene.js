@@ -455,8 +455,8 @@ export function studio(container,models){
     for(const k of ['body','L','R','balls','axes']){
       if(a[k])f[k]=a[k].map((p,i)=>blend(p,b[k]?.[i]))
     }
-    if(division.pairedCords)f.foldKeys=a.strings.map(()=>new Set())
-    f.strings=a.strings.map((_,j)=>sampleCord(models.profiles[division.profile],a,b,j,x,f.foldKeys?.[j]).map(vec))
+    f.contacts=a.strings.map(()=>({pairedCords:division.pairedCords,pinKeys:new Set()}))
+    f.strings=a.strings.map((_,j)=>sampleCord(models.profiles[division.profile],a,b,j,x,f.contacts[j]).map(vec))
     return [f,lo,x]
   }
   function show(t){
@@ -500,7 +500,7 @@ export function studio(container,models){
       if(division.surfacePlayback){
         const pose=Object.fromEntries(['body','L','R','balls','axes'].map(key=>
           [key,f[key].map(v=>v.toArray())]))
-        drawCord(f.strings.map((route,j)=>surfacePath(route.map(p=>p.toArray()),j,{...pose,foldKeys:f.foldKeys?.[j]},
+        drawCord(f.strings.map((route,j)=>surfacePath(route.map(p=>p.toArray()),j,{...pose,...f.contacts[j]},
           models.profiles[division.profile],mountAt(turns,j,idx,x)).map(vec)))
       }else drawCord(f.strings)
     }

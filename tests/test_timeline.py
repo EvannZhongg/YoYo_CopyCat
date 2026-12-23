@@ -7,8 +7,8 @@ from copycat.analysis.timeline import Timeline, compile_timeline, timelines
 from copycat.analysis.window import inspect_calibration
 from copycat.analysis.project import resolve, sources
 from copycat.editing import apply_edits, Patch, patch_data, patch_preview
-from copycat.motion import ROOT
 from copycat.physics.surface import match_wraps
+from calibration_projects import layered_projects
 
 
 def marks(count=8):
@@ -23,7 +23,7 @@ def marks(count=8):
 
 
 def support(joint="L7", along=.5):
-    return dict(type="support", joint=joint, along=along, side="front", evidence="折返随指移动")
+    return dict(type="support", joint=joint, along=along, side="front", layer=0, evidence="折返随指移动")
 
 
 def apply(data, *ops):
@@ -48,6 +48,20 @@ def timeline():
 
 
 class TimelineEdits(unittest.TestCase):
+    def test_correcting_a_layer_across_a_whole_visit_is_not_a_slide(self):
+        plan = marks()
+        plan["routes"] = [dict(startFrame=0, nodes=["R10",support(),"Y0",support(),"Y0"],
+                               ids=["tie","outer","mount","inner","end"])]
+        edit = dict(op="setSupport",start=0,end=7,id="outer",support=dict(support(),layer=1))
+        corrected = apply(plan,edit)
+        self.assertEqual([s["layer"] for s in CalibrationPlan(corrected).rope.supports[0]], [1,0])
+        with self.assertRaisesRegex(ValueError, "接触顺序"):
+            apply(plan,dict(edit,start=1))
+        view, = timelines(plan["routes"],0,7)
+        view["events"] = [dict(frame=1,action="slide",id="outer",ref=edit["support"])]
+        with self.assertRaisesRegex(ValueError, "滑动不能换层"):
+            compile_timeline(Timeline.model_validate(view))
+
     def test_repeat_visits_cannot_silently_swap_or_inherit_the_released_side(self):
         s = marks()
         first = dict(startFrame=0,nodes=["R10","L7","Y0","L7","Y0"],ids=["tie","a","m","b","end"])
@@ -148,8 +162,8 @@ class TimelineEdits(unittest.TestCase):
                 apply(s,op)
 
     def test_all_project_calibrations_roundtrip(self):
-        for p in (ROOT/"calibrations").glob("*/hypotheses.json"):
-            s, _ = resolve(sources(p.parent))
+        for project in layered_projects():
+            s, _ = resolve(sources(project))
             n = len(s["ball"])
             segments = timelines(s["routes"],0,n-1)
             keys = [r for window in segments for r in compile_timeline(Timeline.model_validate(window))]

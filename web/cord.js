@@ -1,5 +1,5 @@
 import manifest from '../models/manifest.json' with {type:'json'}
-import {avoidDigits,bones,pairedFolds,supportPoint,wristContacts,wristPoint} from './contact.js'
+import {avoidDigits,bones,pairedFolds,supportPins,supportStacks,wristContacts,wristPoint} from './contact.js'
 
 // String contacts change at keyframes. Between them, move the free strand
 // up to (or away from) the contact without replacing the whole polyline.
@@ -15,13 +15,15 @@ export function fingerContacts(strings, mirrored=false, english=false) {
   const pins=new Set()
   const lines=strings.map(path=>{
     const labels=[]
+    const stacked=new Set(supportStacks(path).flat())
     path.forEach((entry,node)=>{
       const key=entry.joint??entry
       if(typeof key!=='string'||!(/^[LR]([1-9]|1[0-9]|20)$/).test(key))return
       // Pins stay in source space. Only the display name follows the model.
       const left=(key[0]==='L')!==mirrored
       const name=(english?(left?'L ':'R '):(left?'左':'右'))+digits[Math.floor((Number(key.slice(1))-1)/4)]
-      labels.push(name+(english?(node===0?' tie':' support'):(node===0?'系绳':'托绳')))
+      const layer=stacked.has(entry) ? (english?' (layer '+(entry.layer+1)+')':'（第 '+(entry.layer+1)+' 层）') : ''
+      labels.push(name+(english?(node===0?' tie':' support'):(node===0?'系绳':'托绳'))+layer)
       if(node===0&&(entry==='R10'||entry==='L10'))pins.add(entry)
     })
     return labels.join(' · ')
@@ -164,43 +166,49 @@ function sourceCord(frame,index,paired) {
     next=i
   }
   const wrists=paired?wristContacts(frame.body,points,keys):undefined
-  const source={frame,paired,keys,points,foldPoints,wrists,length:arc(points).at(-1)}
+  const source={frame,paired,keys,points,foldPoints,wrists,stacks:supportStacks(route),length:arc(points).at(-1)}
   prepared.set(route,source)
   return source
 }
 
 function contactId(node){
-  if(node.joint)return node.joint[0]+'@'+Math.floor((Number(node.joint.slice(1))-1)/4)
+  if(node.joint)return node.joint[0]+'@'+Math.floor((Number(node.joint.slice(1))-1)/4)+':'+node.layer
   return typeof node==='string'?node:null
 }
 
-// Match common contacts in cord order, reserving both ends so that a new
-// intermediate axle visit can never steal the permanent attachment.
-function spans(a,b) {
+// Reserve permanent ends. A held free tip can become an interior support
+// when the next layer is picked up, so include it in the ordered matching.
+function spans(a,b,stacks) {
   const m=a.length-1,n=b.length-1
+  const tip=Number(Boolean(a[m].joint || b[n].joint))
+  const size=Math.max(m,n),stacked=new Set(stacks.flat())
   // A strand may slide along the same finger, including over a knuckle.
   const left=a.map(contactId),right=b.map(contactId)
   const station=node=>Number(node.joint.slice(1))+node.along
-  const score=Array.from({length:m+1},()=>new Float64Array(n+1))
-  for(let i=m-1;i>0;i--)for(let j=n-1;j>0;j--){
+  const score=Array.from({length:m+tip+1},()=>new Float64Array(n+tip+1))
+  for(let i=m+tip-1;i>0;i--)for(let j=n+tip-1;j>0;j--){
     const match=left[i]!==null && left[i]===right[j]
-    // Two visits can share a digit. Prefer retaining the same station
-    // and annotated wrap side over the mesh index of its central knot.
+    // Maximise ordered matches, then retained stack visits, then proximity.
+    // A moving stack can arrive at a released single strand's old station.
+    // The combined proximity cost stays below 1 (three bones, side, index)
+    // and at most size visits can earn the stack bonus.
     let cost=Math.abs(i/m-j/n)
+    let gain=size+1
     if(match && a[i].joint){
+      if(stacked.has(a[i]) && stacked.has(b[j]))gain++
       cost+=Math.abs(station(a[i])-station(b[j]))
       if(a[i].side!==b[j].side)cost++
     }
     score[i][j]=Math.max(score[i+1][j],score[i][j+1],
-      match ? 1+score[i+1][j+1]-cost/(5*Math.max(m,n)) : 0)
+      match ? gain+score[i+1][j+1]-cost/(5*size) : 0)
   }
   const result=[[0,0]]
-  for(let i=1,j=1;i<m && j<n;){
+  for(let i=1,j=1;i<m+tip && j<n+tip;){
     if(score[i][j]===score[i+1][j])i++
     else if(score[i][j]===score[i][j+1])j++
     else result.push([i++,j++])
   }
-  result.push([m,n])
+  if(result.at(-1)[0]!==m || result.at(-1)[1]!==n)result.push([m,n])
   return result
 }
 
@@ -344,6 +352,9 @@ function transport(a,b,x,adaptive) {
 // mesh changes, take the union of normalized arc coordinates so neither
 // end of the time interval loses even a short corner or loop.
 function correspond(a,b,adaptive,departure) {
+  // At the instant the end is held, the free tail has zero length.
+  if(a.length===1)return [b.map(()=>a[0]),b]
+  if(b.length===1)return [a,a.map(()=>b[0])]
   // Adaptive particles have no persistent indices. Match by image arc
   // even for equal counts, or a rotating straight span can kink mid-frame.
   if(a.length===b.length && (!adaptive || a.length===2))return [a,b]
@@ -374,21 +385,30 @@ function correspond(a,b,adaptive,departure) {
   return [left,right]
 }
 
-export function sampleCord(profile,from,to,index,x,foldKeys) {
+export function sampleCord(profile,from,to,index,x,{pairedCords=false,pinKeys}={}) {
   // The viewer converts these points to and from vectors before drawing.
   // Share exact keys with the surface fit, without editing source arrays.
-  const paired=!!foldKeys
-  foldKeys?.clear()
+  pinKeys?.clear()
   if(x<=0 || x>=1){
-    const {points,foldPoints}=sourceCord(x<=0?from:to,index,paired)
-    if(foldPoints)for(const p of foldPoints)foldKeys.add(p.join(','))
+    const {points,keys,foldPoints}=sourceCord(x<=0?from:to,index,pairedCords)
+    if(pinKeys)keys.forEach((key,i)=>{
+      if(key.joint||foldPoints?.has(points[i]))pinKeys.add(points[i].join(','))
+    })
     return points.slice()
   }
-  const {points:p,keys,length:before,foldPoints:fromFold,wrists:beforeWrist}=sourceCord(from,index,paired)
-  const {points:q,keys:nextKeys,length:after,foldPoints:toFold,wrists:afterWrist}=sourceCord(to,index,paired)
+  const {points:p,keys,length:before,foldPoints:fromFold,wrists:beforeWrist,stacks:left}=sourceCord(from,index,pairedCords)
+  const {points:q,keys:nextKeys,length:after,foldPoints:toFold,wrists:afterWrist,stacks:right}=sourceCord(to,index,pairedCords)
   const path=[mix(p[0],q[0],x)]
-  const contacts=spans(keys,nextKeys)
+  const contacts=spans(keys,nextKeys,[...left,...right])
   const digits=bones(from,to,index,x)
+  const pairs=new Map()
+  for(let k=1;k<contacts.length;k++){
+    const [i,j]=contacts[k]
+    if(i===contacts[k-1][0] || j===contacts[k-1][1])continue
+    const a=keys[i],b=nextKeys[j]
+    if(a.joint && b.joint && contactId(a)===contactId(b))pairs.set(a,b)
+  }
+  const supports=supportPins(from,to,pairs,left,right,x,digits)
   const pins=[0]
   const adaptive=from.unresolved?.[index]!=null && to.unresolved?.[index]!=null
   const constrained=adaptive || to.phase?.[index] || Math.abs(before-after)<.0001
@@ -413,7 +433,7 @@ export function sampleCord(profile,from,to,index,x,foldKeys) {
     // positions without forcing the two independent cords into contact.
     if(fromFold || toFold)for(let h=1;h<span.length;h++){
       if(!fromFold?.has(a[h]) && !toFold?.has(b[h]))continue
-      foldKeys.add(span[h].join(','))
+      pinKeys?.add(span[h].join(','))
       if(h<span.length-1)pins.push(path.length-1+h)
     }
     path.push(...span.slice(1))
@@ -422,8 +442,10 @@ export function sampleCord(profile,from,to,index,x,foldKeys) {
     if(beforeWrist?.has(key)&&afterWrist?.has(key)){
       path[path.length-1]=wristPoint(from,to,beforeWrist.get(key),afterWrist.get(key),x)
     }
-    if(key.joint && nextKeys[endB].joint && contactId(key)===contactId(nextKeys[endB])){
-      path[path.length-1]=supportPoint(from,to,key,nextKeys[endB],x,digits)
+    if(supports.has(key) && pairs.get(key)===nextKeys[endB]){
+      const point=supports.get(key)
+      path[path.length-1]=point
+      pinKeys?.add(point.join(','))
     }
     // Repeated material visits are tracked junctions. Pin both visits
     // before compensating for slack so bends do not pull the crossing.
@@ -437,7 +459,8 @@ export function sampleCord(profile,from,to,index,x,foldKeys) {
   // During pickup or release a coordinate tip is free to sweep around
   // fingers. Keep both measured endpoints exact at their source times.
   // A sustained support or a permanent bearing stays pinned throughout.
-  if(Array.isArray(keys.at(-1))||Array.isArray(nextKeys.at(-1)))pins.pop()
+  const a=keys.at(-1),b=nextKeys.at(-1)
+  if(Array.isArray(a)||Array.isArray(b)||((a.joint||b.joint)&&pairs.get(a)!==b))pins.pop()
   const limit=adaptive ? deployed+(1-x)*from.unresolved[index]+x*to.unresolved[index]
     : constrained ? deployed : Infinity
   const throat=profile.diameter*manifest.geometry.throatRatio/2000+manifest.geometry.grooveMarginMm/1000

@@ -1,6 +1,6 @@
 ---
 name: yoyo-analysis
-description: 分析、修订或校验 1A–5A 悠悠球视频与回放时使用。适用于从原片、工作台记录 ID 或 yoyo/3 动作文件生成、修订或检查 YoYo CopyCat 三维回放，标定球轴、追踪绳路，复核搭脱、滑移、身体绕行和穿插，处理双绳交叉与回旋、离绳抛接、自由绳尾及配重交接，以及发布回放。用户提到 $yoyo-analysis 或要求处理悠悠球招式时触发。
+description: 分析、修订或校验 1A–5A 悠悠球视频与回放时使用。适用于从原片、工作台记录 ID 或 yoyo/4 动作文件生成、修订或检查 YoYo CopyCat 三维回放，标定球轴、追踪绳路，复核搭脱、滑移、身体绕行和穿插，处理双绳交叉与回旋、离绳抛接、自由绳尾及配重交接，以及发布回放。用户提到 $yoyo-analysis 或要求处理悠悠球招式时触发。
 ---
 
 # 悠悠球招式分析
@@ -85,7 +85,7 @@ node yoyo.mjs summarize scratch/run-example/motion.json --geometry
 node yoyo.mjs inspect scratch/run-example/motion.json --frames 0:1 --fields balls,axes,strings,fingers,phase,wound,unresolved
 ```
 
-帧号从 0 起，区间含两端，可将帧窗口换成 `--time 1.5:2.0`。用 `segments[].orderedRefs` 和 `supports` 核对股序、指节与绕行侧，查 `cordLengthsM` 和 `maxUnresolvedM`，再按帧读 `unresolved` 定位余量。按需加入 `L,R` 或 `weight,weightConfidence`。
+帧号从 0 起，区间含两端，可将帧窗口换成 `--time 1.5:2.0`。用 `segments[].orderedRefs` 和 `supports` 核对股序、指节、绕行侧及 `layer`。重复搭指时分别核实沿指并排和径向叠放的依据。查 `cordLengthsM` 和 `maxUnresolvedM`，再按帧读 `unresolved` 定位余量。按需加入 `L,R` 或 `weight,weightConfidence`。
 
 有原片、匹配标定和相同采样时钟时执行原片复核。需三栏对照视频时追加 `-o scratch/run-example/projection.mp4`。
 

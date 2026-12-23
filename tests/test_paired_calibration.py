@@ -63,7 +63,7 @@ class PairedCalibration(unittest.TestCase):
             body[:,10-k] = hands[side][:,0]
             positions.append(np.array([[x,z-.65,.3] for z in wound[k]]))
         frames = reconstruct_pair(body,hands,times,PairedPlan(src),lambda p:p,positions)
-        clip = Motion(version="yoyo/3",division="2A",name="交替回旋",source="agent",fps=30,
+        clip = Motion(version="yoyo/4",division="2A",name="交替回旋",source="agent",fps=30,
                       duration=5/30,steps=[dict(t=0,title="回旋",note="两绳交替收放")],frames=frames)
         decoded = MotionFile.model_validate_json(motion_json(clip)).expanded
         for k in (0,1):
@@ -303,7 +303,7 @@ class PairedCalibration(unittest.TestCase):
             PairedPlan(src)
 
     def test_identity_and_material_errors(self):
-        support = dict(type="support", joint="L10", along=.5, side="auto", evidence="指面")
+        support = dict(type="support", joint="L10", along=.5, side="auto", layer=0, evidence="指面")
         for invalid in (
             dict(ball=[[0,0,1.]]*2),
             dict(guides={"~L7": [[0, 10, 20]]}),
@@ -335,7 +335,7 @@ class PairedCalibration(unittest.TestCase):
         frame = dict(demo.frames[0].model_dump(),strings=[["R10","Y0"],["L10","Y0","Y1"]],
                      balls=[[0,-.5,.45],[.35,-.6,.45]],axes=[[0,1,0],[1,0,0]],
                      phase=["normal","normal"],wound=[0,0],unresolved=[.01,.36])
-        clip = Motion(version="yoyo/3",division="3A",name="双球",source="agent",fps=30,duration=.1,
+        clip = Motion(version="yoyo/4",division="3A",name="双球",source="agent",fps=30,duration=.1,
                       steps=[demo.steps[0]],frames=[dict(frame,t=sample.time(i)) for i in range(3)])
         with TemporaryDirectory() as folder:
             root = Path(folder)

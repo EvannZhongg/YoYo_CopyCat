@@ -9,7 +9,7 @@ const sampleCord=sample.bind(null,manifest.profiles[manifest.divisions['1A'].pro
 const sampleWeightCord=sample.bind(null,manifest.profiles[manifest.divisions['5A'].profile])
 
 test('all grips are labeled in order but only a tied knuckle is highlighted',()=>{
-  const support=(joint,along=0)=>({joint,along,side:'auto',point:[0,0,.011]})
+  const support=(joint,along=0)=>({joint,along,side:'auto',layer:0,point:[0,0,.011]})
   const {pins,text}=fingerContacts([['R10',support('L1'),support('L7',.3),[0,0,0],'Y0',
     support('L7'),support('L12'),support('L16'),support('L20'),'Y0']])
   assert.equal(text,'右中指系绳 · 左拇指托绳 · 左食指托绳 · 左食指托绳 · 左中指托绳 · 左无名指托绳 · 左小指托绳')
@@ -18,6 +18,30 @@ test('all grips are labeled in order but only a tied knuckle is highlighted',()=
   assert.equal(freehand.text,'右中指托绳')
   assert.equal(freehand.pins.size,0)
   assert.equal(fingerContacts([['CW','Y0']]).text,'')
+})
+
+test('yoyo/4 preserves the radial order separately from the order along the cord',()=>{
+  const hand=Array(20).fill([0,0,0]),body=Array(17).fill([0,0,0])
+  const support=layer=>({joint:'L7',along:0,side:'front',layer,
+    point:[0,0,(manifest.geometry.fingerRadiiMm[1]+(.5+layer)*manifest.cordDiameterMm)/1000]})
+  const file=(...visits)=>({version:'yoyo/4',fps:30,frames:[
+    {body,L:hand,R:hand,axes:[[0,0,1]],strings:[['R10',...visits,'Y0']]}
+  ]})
+  const source=file(support(1),'Y0',support(0))
+  const {strings}=expandMotion(source).frames[0]
+  assert.deepEqual(strings,source.frames[0].strings)
+  assert.equal(fingerContacts(strings).text,'右中指系绳 · 左食指托绳（第 2 层） · 左食指托绳（第 1 层）')
+  assert.equal(fingerContacts(strings,true,true).text,'L middle tie · R index support (layer 2) · R index support (layer 1)')
+  assert.throws(()=>expandMotion({...source,version:'yoyo/3'}),/yoyo\/4/)
+  assert.throws(()=>expandMotion(file('L7')),/系绳端/)
+  for(const layer of [undefined,null,-1,.5,'1',true,2]){
+    assert.throws(()=>expandMotion(file(support(0),support(layer))),/layer/)
+  }
+  assert.throws(()=>expandMotion(file(support(1))),/layer/)
+  assert.throws(()=>expandMotion(file(support(0),support(1),support(1))),/layer/)
+  assert.throws(()=>expandMotion(file(support(0),{...support(1),along:.1})),/layer/)
+  const ordinary=file(support(0),{...support(0),side:'back'})
+  assert.equal(fingerContacts(expandMotion(ordinary).frames[0].strings).text,'右中指系绳 · 左食指托绳 · 左食指托绳')
 })
 
 const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]))
@@ -259,7 +283,7 @@ test('compact records restore wrists and tracks without inheriting confidence or
   const hand=Array.from({length:20},(_,i)=>[i+1,0,0])
   const body=Array.from({length:17},(_,i)=>[0,i,0])
   const base={L:hand,R:hand,body,strings:[['R10','Y0']]}
-  const file={version:'yoyo/3',fps:30,frames:[
+  const file={version:'yoyo/4',fps:30,frames:[
     {...base,axes:[[0,0,1]],wound:[0],confidence:[.8]},
     {...base,t:.035,phase:['return'],wound:[.01]},
     {...base}

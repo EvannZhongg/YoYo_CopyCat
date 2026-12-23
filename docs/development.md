@@ -56,7 +56,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 未标定时，`looping` 使 2A 保持从中指到本球的直连，球靠近另一只手时也不自动添加搭指或搭轴。双绳各自调用 `phase_schedule`，仅尝试识别片头出球和片尾回收。标定时由同一函数展开两组 `phases`，支持[连续回旋中的错拍收放](../skills/yoyo-analysis/references/DUAL.md#连续回旋)。
 
-2A、3A 的 `tracks[k].bodyWraps` 仅接受 [wrist 绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)。`WristWrap` 要求各关键帧的包角同号，绝对值大于零且小于一圈。`PairedPlan` 检查名称、时钟和展开后的节点数，并计算穿套点在展开后路线中的位置。`reconstruct_pair` 根据当前前臂姿态调用 `armcord.wrist_arc`，将路线中的名称替换为从入线到出线的三维折线。弧段计入本绳长度，动作文件沿用 `yoyo/3` 的 `strings`。后颈、肘部和大腿绕行保留在单绳分层标定中。
+2A、3A 的 `tracks[k].bodyWraps` 仅接受 [wrist 绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)。`WristWrap` 要求各关键帧的包角同号，绝对值大于零且小于一圈。`PairedPlan` 检查名称、时钟和展开后的节点数，并计算穿套点在展开后路线中的位置。`reconstruct_pair` 根据当前前臂姿态调用 `armcord.wrist_arc`，将路线中的名称替换为从入线到出线的三维折线。弧段计入本绳长度，动作文件沿用 `yoyo/4` 的 `strings`。后颈、肘部和大腿绕行保留在单绳分层标定中。
 
 单绳和双绳标定共用 `ArmPose` 的手掌转角 `handYaw` 和肘部观测 `elbows`。腕弧采样段数和手臂避让半径由清单的 `rig.wristSegments`、`rig.armGuardRadii` 提供。播放器按材料顺序匹配垂直于同侧前臂的完整圆弧，在移动的前臂截面上插值入绳角、包角和半径，避免换位时将弧线拉成穿过手腕的弦。
 
@@ -64,7 +64,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 播放器与离线采样共用 `groove.js`。`mountAt` 计算每绳各球的有向搭轴角及两绳共享球槽的程度。共享时两根绳分别使用球槽的轴向两侧，位移向杯缘逐渐减小，多圈的间隔在径向补偿。此分配是渲染估计，球心和协议绳长保持不变。`diagnose --substeps` 在 `ballSurface.pairs` 给出持续搭轴时的 `crossMountSamples`、`maxMountClearanceMm`、`worstMountAt`。用 `--at` 另查 `mountAnglesDeg` 和 `cordPair`。槽外的绳间碰撞仍需复核。
 
-`reconstruct_pair` 用同一副骨架拟合两手，`resolve_depth` 将 `depthOrder` 的 Y0 相对 Y1 前后约束与球体扫过区域的避让距离合并。无投影重叠时仍保留指定的球心间距。连续重叠区间内排序一致，显式顺序优先于初始深度。逐绳的 `guideDepthMm` 在本球最终深度上定位开放回股，未标注的折点按投影弧长插值。按 `interlocks` 生成两束正交的折返绳段，逐绳求解长度和指面后再检查球心顺序。回放仍为 `yoyo/3` 的三维折线。浏览器和离线播放器都从成对绳弯的接近方向及距离识别折返段，在插值及球槽补偿时保护这些点。相扣刚形成或正在解除时，保留折点在插值绳路上的位置。按画面重采样从中指引出的绳股时，先对齐两帧中离开系绳点的第一条自由边，再合并后续采样点。双绳 `validate-calibration` 从 `PairedPlan.interlocks` 汇总 `interlockGaps`，列出两段相扣之间所有穿套约束均为空的连续区间（零基帧号，含首尾）。这是复查提示，允许真实脱出后再次入套。用 `diagnose --substeps` 和 `--at` 覆盖这些区间及其边界，核对[双绳几何](finger-contact.md#如何复核)。
+`reconstruct_pair` 用同一副骨架拟合两手，`resolve_depth` 将 `depthOrder` 的 Y0 相对 Y1 前后约束与球体扫过区域的避让距离合并。无投影重叠时仍保留指定的球心间距。连续重叠区间内排序一致，显式顺序优先于初始深度。逐绳的 `guideDepthMm` 在本球最终深度上定位开放回股，未标注的折点按投影弧长插值。按 `interlocks` 生成两束正交的折返绳段，逐绳求解长度和指面后再检查球心顺序。回放仍为 `yoyo/4` 的三维折线。浏览器和离线播放器都从成对绳弯的接近方向及距离识别折返段，在插值及球槽补偿时保护这些点。相扣刚形成或正在解除时，保留折点在插值绳路上的位置。按画面重采样从中指引出的绳股时，先对齐两帧中离开系绳点的第一条自由边，再合并后续采样点。双绳 `validate-calibration` 从 `PairedPlan.interlocks` 汇总 `interlockGaps`，列出两段相扣之间所有穿套约束均为空的连续区间（零基帧号，含首尾）。这是复查提示，允许真实脱出后再次入套。用 `diagnose --substeps` 和 `--at` 覆盖这些区间及其边界，核对[双绳几何](finger-contact.md#如何复核)。
 
 ### 分层工程
 
@@ -74,7 +74,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 1. [候选轨迹](../skills/yoyo-analysis/references/CANDIDATES.md)与自动分析共用 extract_pixels。observe 加 `--candidates -d 1A` 时独立存放逐帧估计和待标观测。inspect-calibration 对观测表按原始字节、对标定目录按各层摘要和所选假设生成 baseSha256，支持查询观测表和标定目录。setObservations 允许逐段填表。compile-calibration 校验所选假设并将输入原样保存为新目录。仅采纳显式选中的候选轨迹，优先保留原片实测值，拒绝未审阅的 pending。
 2. [时间线](../skills/yoyo-analysis/references/EDITING.md#修改分层工程)将 visits、events 和 shape 编译为有序路线。显式 ids 区分同指和同轴的多次经过，指面求解在连续命名的帧间沿用同一次经过的绕行先验。未命名的分段窗口给出局部编号。绳形以实际经过之间的自由点表示。arm 在松圈展开时保留袖面锚点，不参与直股编号。apply-patch 使用完整基准摘要并校验整批修改，`--preview` 返回变化的存储键。补丁中 setTimeline 全区间替换，setSupport 和 setShape 只改指定经过或股，setTracks 覆盖轨迹行。关键帧之间会重新插值。
-3. depthOrder 将球与握点或配重的有据前后关系转成允许的深度范围，手部拟合完成后再次核实。编译器把 constraints.lines 和所选假设的 assignments 按帧号、线名合成内部 lineHints。只供复核的线不进入拟合。回放仍为 yoyo/3，不向播放器输出标注 id、证据或候选。
+3. depthOrder 将球与握点或配重的有据前后关系转成允许的深度范围，手部拟合完成后再次核实。编译器把 constraints.lines 和所选假设的 assignments 按帧号、线名合成内部 lineHints。只供复核的线不进入拟合。回放仍为 yoyo/4，不向播放器输出标注 id、证据或候选。
 4. [验收对照](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)将报告绑定到原片、采样轴、标定、观测和回放。compare-reviews 支持相同参考下的局部线位与整片几何比较。相邻帧的显示网格仍按播放器的接触匹配规则生成，指定股的源帧误差与播放器整绳误差分开报告。
 
 [4A 离绳](../skills/yoyo-analysis/references/CALIBRATION.md#自由端)按 `freeEnd` 区分绳尾和球轴。自动路径用 `offstring_contacts` 从连续独立曝光估计托绳及搭轴，沿用常态和零卷绕。标定的 `RopePlan` 把末端手指计入接触变化，`FREE` 仅指向松开的绳尾。重建时绳尾深度先沿用最后一个支点。标定和自动路径共用整绳预算与指面求解。绘制时根据中间 Y0 访问处理球槽，离绳后保留独立的球心轨迹。
@@ -96,6 +96,55 @@ node yoyo.mjs test -p test_arm_anchor.py
 node yoyo.mjs test -p test_skill_diagnose.py
 ```
 
+## 绳路因子图
+
+入口为 [cord.constrain](../copycat/physics/cord.py)。[FactorGraph](../copycat/physics/factors.py) 将每个可移动绳结点视为位置变量。固定端、已指定的经过顺序和已解算的指面支点由几何直接确定。重复的实测交点共享一列变量，锁定该交点会一起锁定所有经过。层号属于离散的标定假设，详见[同一根手指第二次搭线](finger-contact.md#同一根手指第二次搭线)。
+
+图中圆形表示当前帧的一组相邻可动结点，方框表示因子，虚线连接本次迭代已经确定的输入。实际一根绳只有一个总长约束，图中只画出三个结点。
+
+```mermaid
+flowchart LR
+    pixel(标线采样点) -.- image[线位]
+    history(前后帧同一材料位置) -.- time[惯性与重力]
+    shell(指骨或身体表面) -.- gap[净距]
+    pins(固定端、球轴与叠层切弧) -.- length[放出绳长]
+    image --- a((前一点))
+    image --- b((当前点))
+    time --- b
+    gap --- b
+    gap --- c((后一点))
+    a --- bend[弯曲]
+    b --- bend
+    c --- bend
+    length --- a
+    length --- b
+    length --- c
+```
+
+| 因子 | 连接的变量或已知量 |
+| --- | --- |
+| 线位与跟踪 | 观测点连接绳段两端，反向距离连接绳结点和最近标线。按股号限制匹配，留出线只参加复核 |
+| 惯性与重力 | 当前结点和前后两帧相同材料距离处的插值位置。只对三帧都已放出的部分生效 |
+| 弯曲、伸缩与折返 | 同股的连续三点、相邻两点或折弯两端，支点隔开弯曲约束 |
+| 指骨、掌面与身体 | 最近点所在绳段的两个端点和碰撞面的法线。已离开的接触不产生吸引力 |
+| 材料 | 同一帧同一根绳的全部可动结点。固定模式用等式，按画面模式只设上界 |
+
+每次迭代以米为单位求位移 Δ。普通因子最小化加权平方误差，接触因子只惩罚不足的净距。设 A 为结点系数，r 为待修偏差，J 为接触法线方向的导数，b 为所缺间隙。局部目标为
+
+```text
+min  Σ wᵢ ‖Aᵢ Δ − rᵢ‖² + Σ λⱼ max(0, bⱼ − Jⱼ Δ)²
+     L + ∇L · Δ = B    (fixed)
+     L + ∇L · Δ ≤ B    (adaptive)
+```
+
+L 是当前折线的三维弧长，B 是扣除卷绕后的放出预算。求解器通过舒尔补将各轴耦合，活动集法同时求接触反力和绳长乘子。位移后重新测量真实弧长和线段净距。绳长守恒、接触顺序、层间距仍需通过最终校验。
+
+图按帧和绳分块迭代。[dynamics](../copycat/physics/dynamics.py) 在固定深度下双向扫描，求当前帧时暂时固定邻帧。已明确绕臂方向及转搭的区间由三维阶段选择出口，避免二维最近面抢先改变绕向。[armcord](../copycat/physics/armcord.py) 结合身体、手指、材料和播放器扫掠结果重新线性化。[surface](../copycat/physics/surface.py) 加入指面切弧后重建变量映射。两固定点之间无法绕开障碍时，先增加绕行点再求解。相机观测、手势与球轨迹仍作为分块求解的输入，拓扑与握位候选在外层选择，未对整段人体、球和绳做一次全局优化。
+
+例如一条标线吸引两个绳结点靠近手指时，净距因子作用于同一对结点，绳长约束把位移分配到其余可动弯点。对已测量的交点，`cord.fit_trace` 只计算一次位置先验，材料长度仍计入每次经过。指面切线贴住手指后，其两端随切弧固定，避免后续改变入线方向。若连固定支点间的最短路径都超出预算，应复核标定的绳长、经过顺序和层号。
+
+运行 `node yoyo.mjs test -p test_factors.py` 可复核观测与惯性的权衡、单向接触、重复交点和实拍片段的局部叠层假设。
+
 ## 分析与回放
 
 播放器在按画面插值时对各组共用 `web/contact.js` 的腕部、掌面和拇指根部避让。源帧保留导入坐标，帧间修正受接触点和材料长度限制。绕腕段额外保护前臂弧线。
@@ -116,7 +165,7 @@ node yoyo.mjs test -p test_skill_diagnose.py
 - 头部用双耳中点处半径 121 毫米的球包住旋转后的头壳和耳部。球和 5A 配重按相邻帧的相对运动求投影最近点，重叠时沿镜头方向留出间隙。1A、4A、5A 标定求解把头部、颈部、胸壳、锁骨、肩头、双臂、腰臀、双腿和鞋放在同一次绳长投影中，按整条线段检查，固定挂点，并用播放器插值回查帧间。有限采样仍可能漏掉极短的穿插。
 - 头、颈、肩、锁骨半径及胸壳旋转轮廓由 `manifest.rig` 提供。胸壳的分离面包围整个椭圆截面，取每段两个端点对同一平面的较小净距，再选分离最远的平面。该保守值在长弦、腰部凹陷及锁骨端部可能低估间隙。球槽绘制补偿沿用同一组分离面，限制每个端点的可移动距离。
 - `armcord.body_gaps` 把腰臀、双腿和鞋归入 `LOWER_BODY`，与胸肩 `TORSO` 分开报告。腰部、骨盆和鞋用随姿态旋转的椭球，大腿和小腿沿骨轴分段包围，尺寸取自 `manifest.rig`。所有组别均可检查源帧、帧间和实际绘制绳。`lowerBodyFailedSeconds` 分别记录帧间中心线和实际绘制绳出现负净距的采样秒数。`ballSurface.lowerBodySweepReview` 在相邻绘制绳的弧长对应点与身体姿态的中间位置检查整段绳，按绳序、源帧区间和下半身部位保留最深项，沿用掌面换侧的一个绳径阈值。手与前臂按骨架侧独立复核，`subframes.handLowerBodyReviewSeconds` 每个负净距时刻只记录一次。
-- 单绳分层标定的 `bodyWraps` 按材料顺序展开为随姿态移动的三维弧线。投影时允许沿表面滑动。回放仍使用 yoyo/3 的点列和原有手指接触，不添加虚拟手指。可选的 `legLifts` 由 `rig.skeleton.lift_leg` 混合站姿和抬腿姿态，`armcord.thigh_arc` 根据髋膝轴和清单的 `rig.thighRadii` 构造大腿下方的半圆。核对绕行方向时结合后颈交点和[绘制路径诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)。
+- 单绳分层标定的 `bodyWraps` 按材料顺序展开为随姿态移动的三维弧线。投影时允许沿表面滑动。回放仍使用 yoyo/4 的点列和原有手指接触，不添加虚拟手指。可选的 `legLifts` 由 `rig.skeleton.lift_leg` 混合站姿和抬腿姿态，`armcord.thigh_arc` 根据髋膝轴和清单的 `rig.thighRadii` 构造大腿下方的半圆。核对绕行方向时结合后颈交点和[绘制路径诊断](../skills/yoyo-analysis/references/DIAGNOSTICS.md#身体绕行)。
 
 ### 姿态与绳路的联调
 
@@ -160,7 +209,9 @@ node yoyo.mjs quality before.json after.json
 | 4A | 1 | 中指 → 托绳指面或自由绳尾，球可作中间接触 | 支持 | 分层 | 支持 |
 | 5A | 1 | 配重 → 球轴 | 支持 | 分层 | 支持 |
 
-`count` 决定绳数与左右顺序，`counterweight` 和 `freeEnd` 决定特殊端点。上传设置、自动追踪和求解使用 `lengthSolver`。4A 离绳后，球心可以越过整绳所能触及的范围。`calibrationMode` 取 `layered` 或 `paired`。`defaultAxis` 给出未标定时的初始方向。`pairedCords` 标记跨轴和绳间穿套，渲染及帧间检查使用 `surfacePlayback`。1A、2A、3A 始终检查收放和接触变化，其他组别只要声明过 phase 就检查整段。5A 自动追踪需独立估计配重，不能套用固定系绳手的解码器。
+`count` 决定绳数与左右顺序，`counterweight` 和 `freeEnd` 决定特殊端点。上传设置、自动追踪和求解使用 `lengthSolver`。4A 离绳后，球心可以越过整绳所能触及的范围。`calibrationMode` 取 `layered` 或 `paired`。`defaultAxis` 给出未标定时的初始方向。`pairedCords` 标记跨轴和绳间穿套，渲染及帧间检查使用 `surfacePlayback`。5A 自动追踪需独立估计配重，不能套用固定系绳手的解码器。
+
+所有组别都逐绳检查相邻帧的接触顺序，每帧最多增加或移除一次接触。持续托绳可在同指同层滑动。启用 `lengthSolver` 的固定系绳、球轴结尾路线始终检查绳长和收放。其余路线只要任一帧声明 `phase`，就对整段执行绳长和收放检查。
 
 ## 运行和分发
 

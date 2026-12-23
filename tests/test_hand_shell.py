@@ -43,7 +43,7 @@ class HandShell(unittest.TestCase):
         hand[5:9] = [[.05,.09,0],[.05,.12,0],[.05,.15,0],[.05,.17,0]]
         hands = dict(body=np.zeros((17,3)),L=open_hand()+1,R=hand)
         support = [.038,.15,0]
-        path = ["L10",dict(joint="R7",point=support,along=0,side="left"),"Y1"]
+        path = ["L10",dict(joint="R7",point=support,along=0,side="left",layer=0),"Y1"]
         def route(z):
             return np.array([[0,.15,0],support,[.038,.15,z],[.08,.15,z]])
         first,last = route(.012),route(-.012)
@@ -148,7 +148,7 @@ class HandShell(unittest.TestCase):
             body[9:11] = left[0],right[0]
             frames.append(dict(t=i*.04,body=body.tolist(),L=left.tolist(),R=right.tolist(),
                                balls=[[.2,.06,.003]],axes=[[0,0,1]],strings=[["R10","Y0"]]))
-        clip = Motion(version="yoyo/3",name="掌面",division="1A",source="agent",fps=25,duration=.08,
+        clip = Motion(version="yoyo/4",name="掌面",division="1A",source="agent",fps=25,duration=.08,
                       frames=frames,steps=[dict(t=0,title="过掌",note="仅在帧间穿过掌面")])
         report = diagnose(clip,substeps=2,at=[.02])
         self.assertEqual(report["handShellReview"],[])

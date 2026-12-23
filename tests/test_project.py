@@ -64,7 +64,7 @@ class ExplanationBranches(unittest.TestCase):
         _, plan = resolve(files,"pickup")
         patch = dict(version="yoyo-patch/1",baseSha256=plan.provenance["calibrationSha256"],
                      operations=[dict(op="setSupport",start=1,end=1,id="index",
-                         support=dict(type="support",joint="L7",along=.5,side="front",evidence="近侧"))])
+                         support=dict(type="support",joint="L7",along=.5,side="front",layer=0,evidence="近侧"))])
         updated, _, _ = revise(files,patch,"pickup")
         for key in ("observations","constraints"):
             self.assertEqual(updated[key],files[key])

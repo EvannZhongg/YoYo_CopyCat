@@ -24,7 +24,7 @@ function toast(msg){
   notice=setTimeout(()=>$('#toast').hidden=true,3800)
 }
 async function api(path,options){
-  const response=await fetch('/api/'+path,options)
+  const response=await fetch('/api/'+path,{cache:'no-store',...options})
   if(!response.ok){
     const info=await response.json().catch(()=>({}))
     const d=info.detail

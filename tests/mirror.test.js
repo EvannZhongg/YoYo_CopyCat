@@ -23,7 +23,7 @@ test('mirror follows a hand close-up and reflects the CW without editing the sou
 })
 
 test('mirrored contact names follow the reflected hand, pins and cord order stay fixed',()=>{
-  const support={joint:'L7',side:'front',along:.3,point:[0,0,.0101]}
+  const support={joint:'L7',side:'front',along:.3,point:[0,0,.0101],layer:0}
   const paths=[['R10',support,'Y0'],['L10','Y1']]
   const original=fingerContacts(paths)
   const mirrored=fingerContacts(paths,true)

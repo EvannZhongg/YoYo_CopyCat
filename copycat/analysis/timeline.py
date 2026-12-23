@@ -93,10 +93,14 @@ def _gap(ids, pair, frame):
     return left
 
 
-def _slide(nodes, index, value, frame):
+def _set_support(nodes, index, value, frame, *, slide):
     a, b = visit_ref(nodes[index]), visit_ref(value)
     if index == 0 or a not in FINGERS or b not in FINGERS or contact_id(a) != contact_id(b):
         raise ValueError(f"第 {frame} 帧只能在原支撑指上滑动，换指须分帧搭脱")
+    # An edit may correct a whole visit's layer. A slide is a physical
+    # event within a continuing visit and cannot change its identity.
+    if slide and contact_id(nodes[index]) != contact_id(value):
+        raise ValueError(f"第 {frame} 帧滑动不能换层，请分帧搭脱")
     nodes[index] = value
 
 
@@ -149,7 +153,7 @@ def compile_timeline(plan):
                     changes_count += refs[pos] != "arm"
                     del ids[pos], refs[pos]
                 else:
-                    _slide(refs, pos, event.model_dump(mode="json")["ref"], frame)
+                    _set_support(refs, pos, event.model_dump(mode="json")["ref"], frame, slide=True)
         if changes_count > 1:
             raise ValueError(f"第 {frame} 帧每帧最多一次搭脱")
         for item in starts.get(frame, []):
@@ -173,7 +177,7 @@ def _layouts(routes, start, end):
             break
         positions = [i for i,n in enumerate(row["nodes"]) if visit_ref(n) is not None]
         refs = [row["nodes"][i] for i in positions]
-        signature = [contact_id(visit_ref(n)) for n in refs]
+        signature = [contact_id(n) for n in refs]
         ids = row.get("ids")
         if not ids:
             if signature != previous:
@@ -237,7 +241,7 @@ def edit_routes(routes, op, count):
             middle.append(row)
             if isinstance(op, SetSupport):
                 i = _position(ids, op.id, frame)
-                _slide(refs, i, op.support.model_dump(mode="json"), frame)
+                _set_support(refs, i, op.support.model_dump(mode="json"), frame, slide=False)
                 nodes[pos[i]] = refs[i]
             else:
                 i = _gap(ids, op.between, frame)

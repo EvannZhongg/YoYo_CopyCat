@@ -1,6 +1,7 @@
 """Swept cord clearance against the articulated body."""
 import numpy as np
 from copycat.physics.cord import anchor, arc
+from copycat.physics.factors import FactorGraph
 from copycat.playback import sample
 from copycat.physics.torso import chest_frame, chest_gaps
 from copycat.motion import CORD_RADIUS, GEOMETRY, RIG
@@ -271,7 +272,7 @@ class BodyProjectionError(ValueError):
     """No length-preserving clearance solution was found for these pins."""
 
 
-def _wrap_gaps(body,p,hands,path):
+def environment_gaps(body,p,hands,path):
     gaps,u,normal = body_gaps(body,p)
     if hands is None:
         return gaps,u,normal
@@ -288,79 +289,79 @@ def _wrap_gaps(body,p,hands,path):
 
 
 def project(frame, locked=(), side=None, padding=.003, corrections=(), *, index=0, budget=None):
-    """Distribute a contact reaction and enforce exact length or an upper bound."""
+    """Solve body, finger, sweep and material factors on the same 3-D knots."""
+    from copycat.physics.dynamics import digits
+    from copycat.physics.fingers import RADIUS, contacts, finger_distances, finger_factors
+    from copycat.physics.reach import ArmAnchor
+
     path = frame["strings"][index]
     body = np.asarray(frame["body"])
     p = np.array([anchor(frame,k) for k in path],float)
-    from copycat.physics.reach import ArmAnchor
     hands = frame if any(isinstance(k,ArmAnchor) for k in path) else None
-    gaps,u,_ = _wrap_gaps(body,p,hands,path)
-    if not corrections and gaps.min()>=padding:
-        return
-    target = arc(p)[-1] if budget is None else budget
     free = np.array([not isinstance(k,(str,dict)) and j not in locked for j,k in enumerate(path)])
-    if not free.any():
-        if gaps.min()<0:
-            raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过身体，请检查标定')
-        return
-    eye = np.eye(len(p))
-    bend = np.diff(eye,n=2,axis=0)[free[1:-1]]
-    stretch = np.diff(eye,axis=0)
-    smooth = eye+12*bend.T@bend+2*stretch.T@stretch
-    mobility = np.zeros_like(smooth)
-    mobility[np.ix_(free,free)] = np.linalg.inv(smooth[np.ix_(free,free)])
-
-    def push(j,fraction,delta):
-        h = (1-fraction)*eye[j]+fraction*eye[j+1]
-        w = mobility@h
-        if w@h<1e-12 or np.linalg.norm(delta)<1e-12:
-            raise BodyProjectionError(f'{frame["t"]:.3f} 秒碰撞处缺少可移动节点或避让方向')
-        p[:] += np.outer(w,delta)/(w@h)
-
-    # Deep intersections have two possible exits. Use the annotated side
-    # of the limb to avoid switching sides between consecutive exposures.
-    arms = gaps[:len(LIMBS)]
-    if side is not None and arms.min()<-.005:
-        arm,j = np.unravel_index(arms.argmin(),arms.shape)
-        push(j,u[arm,j],np.asarray(side)*(padding-gaps[arm,j]+.012))
-    for fraction,delta in corrections:
-        s = arc(p)
-        j = np.argmin(np.where(free,abs(s-s[-1]*fraction),np.inf))
-        p += np.outer(mobility[:,j]/mobility[j,j],delta)
-
-    for _ in range(150):
-        gaps,u,normal = _wrap_gaps(body,p,hands,path)
-        if gaps.min()<padding-.00001:
-            arm,j = np.unravel_index(gaps.argmin(),gaps.shape)
-            push(j,u[arm,j],normal[arm,j]*(padding-gaps[arm,j]))
-            continue
-        edges = np.diff(p,axis=0)
-        lens = np.linalg.norm(edges,axis=1)
-        error = target-lens.sum()
-        if abs(error)<1e-7 or (budget is not None and error>=0):
-            frame["strings"][index] = [v.round(7).tolist() if movable else k
-                                       for v,movable,k in zip(p,free,path)]
+    target = arc(p)[-1] if budget is None else budget
+    # Before articulation, loaded digits still contain centre-line placeholders.
+    # Their exact geometry enters with the surface mesh. Do not displace an
+    # already solved wrist or sleeve to improve a preliminary finger prior.
+    guard = None
+    if free.any() and all(len(frame[k])==21 for k in "LR") and not corrections:
+        bound = contacts(path)
+        other = np.repeat([j not in bound for j in range(10)],3)
+        guard = tuple(bones[other] for bones in digits(frame))
+    for iteration in range(150):
+        gaps,u,normal = environment_gaps(body,p,hands,path)
+        if not free.any():
+            if gaps.min()<0:
+                raise BodyProjectionError(f'{frame["t"]:.3f} 秒固定绳段穿过身体，请检查标定')
             return
-        unit = edges/np.maximum(lens[:,None],1e-10)
-        gradient = stretch.T@unit
-        w = mobility@gradient
-        # A taut wrap cannot shorten through the obstacle. Remove inward
-        # motion at active edges before taking the length step, allowing
-        # material to slide tangentially instead of cycling between pushes.
-        rows,cols = np.nonzero(gaps < padding+.0001)
-        if budget is not None and len(rows):
-            t = u[rows,cols,None]
-            h = (1-t)*eye[cols]+t*eye[cols+1]
-            normals = normal[rows,cols]
-            rate = ((h@w)*normals).sum(1)
-            inward = rate*error<0
-            if inward.any():
-                h,normals = h[inward],normals[inward]
-                response = mobility@h.T
-                system = (h@response)*(normals@normals.T)
-                reaction = np.linalg.solve(system+1e-8*np.eye(len(h)),rate[inward])
-                w -= response@(reaction[:,None]*normals)
-        p += w*(error/max(1e-12,(gradient*w).sum()))
+        graph = FactorGraph(p,free)
+        if guard is not None:
+            distances = finger_distances(p,guard,np.full(len(guard[0]),RADIUS+.001),None)
+            finger_factors(graph,distances,weight=40.,margin=.0001)
+        # Unloaded fingers may themselves move later. Their soft clearance
+        # must never invalidate a feasible material or body constraint.
+        finger_loss = graph.loss.get("finger",0.)
+        error = arc(p)[-1]-target
+        feasible = gaps.min()>=padding-.00001 and (error if budget is not None else abs(error))<1e-7
+        if feasible and (iteration or not corrections):
+            if not iteration and not finger_loss:
+                return
+            if iteration or not graph.planes:
+                frame["strings"][index] = [v.round(7).tolist() if movable else k
+                                           for v,movable,k in zip(p,free,path)]
+                return
+        graph.regularize(free,bend=12.,stretch=2.)
+        if iteration==0:
+            # A deep contact has two exits. Initialise the branch using
+            # the authored direction, then relinearise at the chosen side.
+            arms = gaps[:len(LIMBS)]
+            if side is not None and arms.min()<-.005:
+                arm,j = np.unravel_index(arms.argmin(),arms.shape)
+                t = u[arm,j]
+                row = (1-t)*graph.nodes[j]+t*graph.nodes[j+1]
+                graph.add("exit",row[None],np.asarray(side)[None]*(padding-gaps[arm,j]+.012),1e8)
+                p += graph.step(None,True)
+                continue
+            if corrections:
+                # A swept crossing may require the opposite exit even
+                # when both source frames clear the obstacle. Initialise
+                # that branch before choosing the new contact planes.
+                s = arc(p)
+                for fraction,delta in corrections:
+                    j = np.argmin(np.where(free,abs(s-s[-1]*fraction),np.inf))
+                    graph.add("sweep",graph.nodes[j:j+1],delta[None],1e6)
+                p += graph.step(None,True)
+                continue
+        row,col = np.nonzero(gaps<padding+.0001)
+        graph.contacts("body",col,u[row,col],normal[row,col],padding-gaps[row,col],weight=1e8)
+        step = graph.step(target,budget is not None)
+        maximum = np.linalg.norm(step,axis=1).max()
+        if maximum<1e-12:
+            break
+        p += step/max(1.,maximum/(.004 if feasible and not corrections else .03))
+        # Condition on the new finger estimate on subsequent iterations.
+        # Hard contact planes and the length multiplier remain active.
+        guard = None
     raise BodyProjectionError(f'{frame["t"]:.3f} 秒身体避让与绳长约束未收敛，请复核绳路')
 
 

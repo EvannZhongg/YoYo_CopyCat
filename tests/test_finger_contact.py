@@ -43,7 +43,7 @@ def frame(t, path):
 
 
 def front(along=0.):
-    return dict(joint="L7",along=along,side="front",point=[.2,.019*along,.0103])
+    return dict(joint="L7",along=along,side="front",layer=0,point=[.2,.019*along,.0103])
 
 
 class FingerContact(unittest.TestCase):

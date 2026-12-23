@@ -75,7 +75,7 @@ class AutoOffstring(unittest.TestCase):
         frames = lift(points,np.ones((4,133)),[(track,np.ones(4))],[100]*4,
                       [0,.04,.08,.12],"4A","R",[{tuple(p):(1.,1.,1.)} for p in track],
                       cord_lengths=[1.1])
-        clip = Motion(version="yoyo/3",division="4A",name="test",fps=25,duration=.16,
+        clip = Motion(version="yoyo/4",division="4A",name="test",fps=25,duration=.16,
                       frames=frames,steps=chapters(frames,25),source="estimate")
         for i,frame in enumerate(clip.frames):
             self.assertEqual(frame.strings[0].count("Y0"),int(i>=2))

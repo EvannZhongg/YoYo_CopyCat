@@ -3094,6 +3094,7 @@
             "R10",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "back",
@@ -3110,6 +3111,7 @@
             "under",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "back",
@@ -3127,6 +3129,7 @@
             "under",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -3135,6 +3138,7 @@
             "returning",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.55,
               "side": "auto",
@@ -3154,6 +3158,7 @@
             "returning",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.55,
               "side": "auto",
@@ -3172,6 +3177,7 @@
             "returning",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.55,
               "side": "auto",
@@ -3188,6 +3194,7 @@
             "middle",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.55,
               "side": "auto",
@@ -3205,6 +3212,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.55,
               "side": "auto",
@@ -3221,6 +3229,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.27,
               "side": "auto",
@@ -3238,6 +3247,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.27,
               "side": "auto",
@@ -3254,6 +3264,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.27,
               "side": "auto",
@@ -3271,6 +3282,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.27,
               "side": "auto",
@@ -3289,6 +3301,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.27,
               "side": "auto",
@@ -3306,6 +3319,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.27,
               "side": "auto",
@@ -3322,6 +3336,7 @@
             "Y1",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.27,
               "side": "auto",
@@ -3395,6 +3410,7 @@
             "lead",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "down",
@@ -3412,6 +3428,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.8,
               "side": "auto",
@@ -5570,6 +5587,7 @@
             "middle",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5587,6 +5605,7 @@
             "Y1",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5603,6 +5622,7 @@
             "middle",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5627,6 +5647,7 @@
             "L10",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.82,
               "side": "auto",
@@ -5642,6 +5663,7 @@
             "L10",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.82,
               "side": "auto",
@@ -5649,6 +5671,7 @@
             },
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5664,6 +5687,7 @@
             "L10",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.82,
               "side": "auto",
@@ -5672,6 +5696,7 @@
             "Y1",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5687,6 +5712,7 @@
             "L10",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.82,
               "side": "auto",
@@ -5694,6 +5720,7 @@
             },
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5711,6 +5738,7 @@
             "bend",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5729,6 +5757,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5745,6 +5774,7 @@
             "Y0",
             {
               "type": "support",
+              "layer": 0,
               "joint": "L7",
               "along": 0.55,
               "side": "auto",
@@ -5796,6 +5826,7 @@
             "L10",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.55,
               "side": "down",
@@ -5812,6 +5843,7 @@
             "Y1",
             {
               "type": "support",
+              "layer": 0,
               "joint": "R7",
               "along": 0.55,
               "side": "auto",
