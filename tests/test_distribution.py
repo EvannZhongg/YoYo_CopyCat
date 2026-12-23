@@ -34,7 +34,7 @@ class Distribution(unittest.TestCase):
     def test_agent_entry_point_handles_paths_without_shell_expansion(self):
         with TemporaryDirectory() as folder:
             output = Path(folder) / "中文 & (1) 摘要.json"
-            cmd = ["node", ROOT/"yoyo.mjs", "summarize", "motion.json", "-o", output]
+            cmd = ["node", ROOT/"yoyo.mjs", "summarize", "tests/fixtures/motion.json", "-o", output]
             subprocess.run(cmd, cwd=folder, check=True, capture_output=True)
             self.assertEqual(json.loads(output.read_bytes())["division"], "1A")
             self.assertNotEqual(subprocess.run(cmd, cwd=folder, capture_output=True).returncode, 0)

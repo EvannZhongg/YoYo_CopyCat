@@ -87,9 +87,9 @@
 先运行 `node yoyo.mjs scratch`，用返回目录替换 `scratch/run-example`。替换动作文件和帧号后运行以下命令，适用于全部组别。
 
 ```text
-node yoyo.mjs validate motion.json
-node yoyo.mjs inspect motion.json --frames 45:46 --fields fingers,strings
-node yoyo.mjs diagnose motion.json --substeps 32 --report scratch/run-example/geometry.json
+node yoyo.mjs validate tests/fixtures/motion.json
+node yoyo.mjs inspect tests/fixtures/motion.json --frames 45:46 --fields fingers,strings
+node yoyo.mjs diagnose tests/fixtures/motion.json --substeps 32 --report scratch/run-example/geometry.json
 ```
 
 查 `penetrationReview`、`subframes.penetrations` 和 `ballSurface.penetrations`，分别覆盖源帧、帧间材料绳路和绕球槽后的绘制路径。帧间报告按区间、绳序和手指保留最深的一次穿透。有限采样可能漏过短暂穿插。
@@ -106,7 +106,7 @@ node yoyo.mjs diagnose motion.json --substeps 32 --report scratch/run-example/ge
 
 ## 验证
 
-对[绕臂、铁塔与三角](../motion.json)使用同一视频和 1.16 米严格守恒模式，按当前胶囊半径检查完整绳段，系绳端只豁免局部出线。
+对[绕臂、铁塔与三角](../tests/fixtures/motion.json)使用同一视频和 1.16 米严格守恒模式，按当前胶囊半径检查完整绳段，系绳端只豁免局部出线。
 
 | 检查项 | 结果 |
 | --- | --- |

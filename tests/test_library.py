@@ -14,7 +14,7 @@ from copycat.motion import MotionFile, ROOT
 class Library(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        data = json.loads((ROOT / "motion.json").read_bytes())
+        data = json.loads((ROOT / "tests/fixtures/motion.json").read_bytes())
         cls.clip = MotionFile.model_validate(dict(data, frames=data["frames"][:3])).expanded
 
     def setUp(self):

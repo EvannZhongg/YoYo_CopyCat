@@ -76,7 +76,7 @@ test('slack correction preserves both visits to a moving measured junction',()=>
   }
 })
 
-const file=new URL('../motion.json',import.meta.url)
+const file=new URL('./fixtures/motion.json',import.meta.url)
 test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',
   {skip:!existsSync(file)},()=>{
   const {frames}=expandMotion(JSON.parse(readFileSync(file,'utf8')))
