@@ -45,6 +45,8 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 `node yoyo.mjs start` 会自动重新构建缺失或过期的页面，并支持 `--no-browser` 和 `--port`。更多细节见[开发与打包](docs/development.md)。
 
+从动作 JSON 预览 360° 画面或导出带球面标记的 MP4，见[源码全景工具](docs/development.md#全景预览与视频导出)。
+
 ## 练习和对照
 
 1. 点击「上传视频」，选择组别即可。系统按原片方向解析。视频最长 120 秒，最大 256 MB。建议固定正面机位，让双手、球和绳都清晰入画。可填写整根绳长（米，包含轴上卷绕部分）；2A 和 3A 的左右绳长可分别设置。绳长模式见[绳长与直股](docs/rope-reconstruction.md)。

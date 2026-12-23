@@ -14,6 +14,7 @@ const english = {
   '按绳序列出当前帧标记的接触，遮挡处为推断':'Finger contacts in string order. Hidden contacts are inferred.',
   '自由':'Free', '正面':'Front', '侧面':'Side', '背面':'Back', '俯视':'Top', '镜像':'Mirror',
   '模型镜像':'Mirror model', '左右翻转三维模型，原片与步骤保持原方向':'Flip the model only. Video and steps stay in source orientation.',
+  '全景预览':'Panorama preview', '动作 JSON':'Motion JSON',
   '拖动旋转 · 滚轮缩放':'Drag to rotate · Scroll to zoom', '聚焦双手':'Focus on hands',
   '放大':'Zoom in', '缩小':'Zoom out', '重置视角':'Reset view', '时间轴':'Timeline',
   '上一帧 (←)':'Previous frame (←)', '播放或暂停 (空格)':'Play or pause (Space)', '下一帧 (→)':'Next frame (→)',

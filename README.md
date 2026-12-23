@@ -45,6 +45,8 @@ Alternatively download the extracted `end2end.onnx` from the [Hugging Face mirro
 
 `node yoyo.mjs start` rebuilds missing or outdated pages and supports `--no-browser` and `--port`. See [Development and packaging](docs/development.md) for the project structure, solver internals, packaging and updates.
 
+For a 360° preview or a spherical MP4 export from a replay JSON, see the [source development commands](docs/development.md#全景预览与视频导出).
+
 ## Using the workbench
 
 1. Click "Upload video" and choose a division. The video is analyzed in its decoded orientation. Limits: 120 seconds and 256 MB. A fixed front-facing camera with both hands, yo-yos and strings in frame works best. Optionally enter the total string length in meters, including the part wound on the axle; for 2A and 3A the right and left strings can be set separately. See [Rope length and straight strands](docs/rope-reconstruction.md) for the length modes.

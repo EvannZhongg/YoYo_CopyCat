@@ -47,6 +47,10 @@ function main() {
     return
   }
   if (command === 'build') return build()
+  if (command === 'panorama-preview') {
+    setupFrontend()
+    return run(process.execPath, [vite, 'web', '--host', '127.0.0.1', ...args])
+  }
   setupPython(command === 'setup')
   const py = (...argv) => run(python, ['-X', 'utf8', ...argv])
   switch (command) {
@@ -73,6 +77,15 @@ function main() {
     case 'verify-package':
       py('tests/verify_release.py', ...(windows ? ['--inno'] : []), ...args)
       break
+    case 'panorama':
+      if (!args.some(arg => arg === '--help' || arg === '-h')) {
+        setupFrontend()
+        mkdirSync('scratch', {recursive: true})
+      }
+      run(python, ['-X', 'utf8', 'yoyo.py', command, ...args], {
+        env: {...process.env, YOYO_PANORAMA_NODE: process.execPath}
+      })
+      break
     case 'package':
       build()
       run('uv', ['pip', 'install', '--python', python, '-r', 'requirements-build.txt'])
@@ -82,7 +95,7 @@ function main() {
       break
     default:
       if (!command || command === '--help') {
-        console.log('node yoyo.mjs setup | start | build | test | package | verify-package | scratch')
+        console.log('node yoyo.mjs setup | start | build | test | package | verify-package | scratch | panorama-preview | panorama')
       }
       py('yoyo.py', command ?? '--help', ...args)
   }

@@ -33,6 +33,9 @@ def parser():
     sub.add_parser("scratch")
     sub.add_parser("status")
     sub.add_parser("stop")
+    if not runtime.FROZEN:
+        from scripts.export_panorama import add_arguments
+        add_arguments(sub.add_parser("panorama", help="导出三维回放的 360° 全景视频"))
     setup = sub.add_parser("configure")
     setup.add_argument("--agent", choices=("codex", "claude", "local"), required=True)
     setup.add_argument("--workspace", type=Path)
@@ -131,6 +134,9 @@ def run(args):
         return start(args.port, not args.no_browser, args.tray)
     if command == "stop":
         return emit(runtime.stop())
+    if command == "panorama":
+        from scripts.export_panorama import export
+        return export(args)
     if command == "scratch":
         path = runtime.workspace() / "scratch"
         path.mkdir(parents=True, exist_ok=True)

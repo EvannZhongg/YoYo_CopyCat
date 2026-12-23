@@ -141,6 +141,7 @@ function makeCord(group) {
 
 function makeBody(root,lettering) {
   const chest=new T.Group(), head=new T.Group()
+  const eyes=new T.Vector3()
   root.add(chest,head)
   const rig=manifest.rig
   const shell=mesh(chest,turn(rig.chestProfile),white)
@@ -206,7 +207,7 @@ function makeBody(root,lettering) {
       shoe.position.set(0,0,rig.shoeOffsetZ).applyQuaternion(shoe.quaternion).add(body[15+i])
     })
   }
-  return body=>{
+  function pose(body){
     chest.position.lerpVectors(body[5],body[6],.5)
     const across=body[5].clone().sub(body[6]).normalize()
     pelvis.position.lerpVectors(body[11],body[12],.5)
@@ -222,7 +223,8 @@ function makeBody(root,lettering) {
     const headX=body[3].clone().sub(body[4]).normalize()
     // The fitted eyes are 6 mm above the ears, the nose 28 mm below.
     // Their weighted mean gives the head's forward axis without ball tracking.
-    const gaze=body[1].clone().lerp(body[2],.5).lerp(body[0],6/34).sub(head.position)
+    eyes.lerpVectors(body[1],body[2],.5)
+    const gaze=eyes.clone().lerp(body[0],6/34).sub(head.position)
     const headUp=gaze.clone().cross(headX)
     if(headUp.lengthSq()>.001){
       headUp.normalize()
@@ -233,12 +235,14 @@ function makeBody(root,lettering) {
       head.position.copy(chest.position).add(vec([0,.173,.025]).applyQuaternion(chest.quaternion))
       head.quaternion.copy(chest.quaternion)
       head.rotateX(.27)
+      eyes.copy(head.position)
     }
     between(neck,chest.position,head.position,manifest.rig.neckRadius)
     neck.scale.y*=.64
     neck.scale.z*=.9
     segments.forEach(update=>update(body,across))
   }
+  return {pose,head,eyes}
 }
 
 function yoyo(spec,index) {
@@ -310,11 +314,83 @@ export function cordView(frame,camera){
   return {target,distance}
 }
 
-export function studio(container,models){
+function panoramaRenderer(scene,renderer,near,far,head,eyes){
+  const gl=renderer.getContext()
+  const [maxW,maxH]=gl.getParameter(gl.MAX_VIEWPORT_DIMS)
+  const maxFace=gl.getParameter(gl.MAX_CUBE_MAP_TEXTURE_SIZE)
+  const type=renderer.extensions.has('EXT_color_buffer_float')?T.HalfFloatType:T.UnsignedByteType
+  const projection=new T.Scene(), camera=new T.Camera()
+  const material=new T.ShaderMaterial({
+    depthTest:false,depthWrite:false,
+    uniforms:{faces:{value:null},yaw:{value:0}},
+    vertexShader:`
+      varying vec2 vUv;
+      void main(){
+        vUv=uv;
+        gl_Position=vec4(position.xy,0.0,1.0);
+      }`,
+    fragmentShader:`
+      uniform samplerCube faces;
+      uniform float yaw;
+      varying vec2 vUv;
+      void main(){
+        float longitude=(vUv.x-.5)*6.28318530718+yaw;
+        float latitude=(vUv.y-.5)*3.14159265359;
+        float radius=cos(latitude);
+        vec3 direction=vec3(sin(longitude)*radius,sin(latitude),-cos(longitude)*radius);
+        gl_FragColor=vec4(textureCube(faces,direction).rgb,1.0);
+        #include <colorspace_fragment>
+      }`
+  })
+  const quad=new T.Mesh(new T.PlaneGeometry(2,2),material)
+  quad.frustumCulled=false
+  projection.add(quad)
+  // The rig faces local +Z and the centre of the panorama samples local -Z.
+  const faceForward=new T.Quaternion().setFromAxisAngle(up,Math.PI)
+  let target,cube
+  return (w,h,{position=[0,-.2,1.5],yaw=0,firstPerson=false}={})=>{
+    if(!Number.isInteger(h)||h<1||w!==2*h)throw Error('全景画面须为 2:1')
+    if(position?.length!==3||!position.every(Number.isFinite)||!Number.isFinite(yaw)){
+      throw Error('全景机位须为有限的 XYZ 坐标和偏航角')
+    }
+    const size=Math.ceil(w/Math.PI)
+    if(w>maxW||h>maxH||size>maxFace){
+      throw Error('全景分辨率超出 WebGL 上限')
+    }
+    if(target?.width!==size){
+      target?.dispose()
+      target=new T.WebGLCubeRenderTarget(size,{type})
+      cube=new T.CubeCamera(near,far,target)
+      material.uniforms.faces.value=target.texture
+    }
+    const canvas=renderer.domElement
+    if(canvas.width!==w||canvas.height!==h)renderer.setSize(w,h,false)
+    if(firstPerson){
+      head.parent.localToWorld(cube.position.copy(eyes))
+      head.getWorldQuaternion(cube.quaternion).multiply(faceForward)
+    }else{
+      cube.position.fromArray(position)
+      cube.quaternion.identity()
+    }
+    material.uniforms.yaw.value=T.MathUtils.degToRad(yaw)
+    const headVisible=head.visible
+    if(firstPerson)head.visible=false
+    renderer.shadowMap.needsUpdate=true
+    try{
+      cube.update(renderer,scene)
+    }finally{
+      head.visible=headVisible
+    }
+    renderer.render(projection,camera)
+    return canvas
+  }
+}
+
+export function studio(container,models,{panorama=false}={}){
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(32,1,.01,32)
   const renderer=new T.WebGLRenderer({antialias:true,alpha:true})
   container.prepend(renderer.domElement)
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,2))
+  renderer.setPixelRatio(panorama?1:Math.min(window.devicePixelRatio,2))
   renderer.shadowMap.enabled=true
   renderer.shadowMap.type=T.PCFShadowMap
   const env=new RoomEnvironment(), gen=new T.PMREMGenerator(renderer)
@@ -334,6 +410,10 @@ export function studio(container,models){
   grid.position.y=-1.405
   grid.material.transparent=true; grid.material.opacity=.32
   scene.fog=new T.FogExp2(0xeff4f9,.11)
+  if(panorama){
+    scene.background=scene.fog.color
+    renderer.shadowMap.autoUpdate=false
+  }
   scene.add(grid)
   const model=new T.Group()
   scene.add(model)
@@ -341,16 +421,23 @@ export function studio(container,models){
   model.add(body,hands)
   const lettering=new T.MeshStandardMaterial({color:black.color,roughness:.55,transparent:true,visible:false,
     depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})
+  let resolveLettering,rejectLettering
+  const ready=panorama?new Promise((resolve,reject)=>{
+    resolveLettering=resolve
+    rejectLettering=reject
+  }):undefined
   const printMap=new T.TextureLoader().load(new URL('./chest-lettering.png',import.meta.url).href,()=>{
     lettering.visible=true
     draw()
-  })
+    resolveLettering?.()
+  },undefined,rejectLettering)
   printMap.colorSpace=T.SRGBColorSpace
   // Centre the visible lettering within the transparent image margins.
   printMap.center.set(.5,.5)
   printMap.offset.set(1049.5/1986-.5,.5-517.5/1116)
   lettering.map=printMap
-  const poseBody=makeBody(body,lettering), poseLeftHand=makeHand(hands,0), poseRightHand=makeHand(hands,1)
+  const {pose:poseBody,head,eyes}=makeBody(body,lettering)
+  const poseLeftHand=makeHand(hands,0), poseRightHand=makeHand(hands,1)
   // Geometry starts at the origin. Keep it hidden until all joints have poses.
   body.visible=hands.visible=false
   const balls=new T.Group(), cords=new T.Group(), trails=new T.Group()
@@ -364,11 +451,13 @@ export function studio(container,models){
     pool[profile]=[0,1].map(i=>yoyo(models.profiles[profile],i))
   const settings={rig:true,trail:true,cord:true,grid:true}
   const controls=new OrbitControls(camera,renderer.domElement)
+  controls.enabled=!panorama
   controls.minDistance=.15;controls.maxDistance=6
   controls.zoomSpeed=.85;controls.enableDamping=false
   controls.addEventListener('change',draw)
   const axis=container.querySelector('.axis')
   function draw(){
+    if(panorama)return
     renderer.render(scene,camera)
     if(axis){
       const ctx=axis.getContext('2d')
@@ -435,8 +524,10 @@ export function studio(container,models){
     camera.aspect=w/h;camera.updateProjectionMatrix()
     renderer.setSize(w,h,false);draw()
   }
-  new ResizeObserver(resize).observe(container)
-  resize();view()
+  if(!panorama){
+    new ResizeObserver(resize).observe(container)
+    resize();view()
+  }
   const trailMats=Array.from({length:32},(_,i)=>new T.MeshBasicMaterial({color:0x2565ff,transparent:true,opacity:(32-i)*.031}))
   let turns
   const fingers=container.querySelector('#fingerState')
@@ -481,7 +572,7 @@ export function studio(container,models){
     const active=settings.cord ? fingerContacts(clip.frames[idx].strings,model.scale.x<0,en) : null
     if(fingers && fingers.textContent!==(active?.text||''))fingers.textContent=active?.text||''
     body.visible=settings.rig
-    if(body.visible)poseBody(f.body)
+    if(body.visible||panorama)poseBody(f.body)
     poseLeftHand(f.L,f.body,active?.pins)
     poseRightHand(f.R,f.body,active?.pins)
     hands.visible=true
@@ -525,7 +616,8 @@ export function studio(container,models){
     for(;used<trails.children.length;used++)trails.children[used].visible=false
     draw()
   }
-  return {settings,show,view,
+  return {settings,show,view,ready,
+    renderPanorama:panorama?panoramaRenderer(scene,renderer,camera.near,camera.far,head,eyes):undefined,
     mirror(enabled){
       printMap.repeat.x=enabled?-1:1
       mirrorModel(model,camera,controls,enabled)
@@ -541,7 +633,8 @@ export function studio(container,models){
       const {profile,count}=division
       balls.clear()
       balls.add(...pool[profile].slice(0,count))
-      show(t);view()
+      show(t)
+      if(!panorama)view()
     }
   }
 }

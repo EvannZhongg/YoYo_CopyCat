@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>全景预览</title>
+  <style>
+    body { margin: 0; background: #eff4f9; color: #202c42; font: 1rem system-ui, sans-serif; }
+    main { max-width: 72rem; margin: auto; padding: 1.5rem; }
+    h1 { margin: 0 0 1rem; font-size: 1.5rem; }
+    #preview { aspect-ratio: 2 / 1; margin: 1rem 0; background: #dce5f0; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #timeline { display: flex; align-items: center; gap: .75rem; }
+    #timeline[hidden] { display: none; }
+    #time { flex: 1; min-width: 0; }
+    output { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>全景预览</h1>
+  <label>动作 JSON <input type="file" id="motion" accept=".json,application/json"></label>
+  <p id="status" role="status" hidden></p>
+  <div id="preview"></div>
+  <label id="timeline" hidden>时间轴 <input type="range" id="time" min="0" step="any"><output for="time">0.000 s</output></label>
+</main>
+<script type="module" src="./panorama.js"></script>
+</body>
+</html>

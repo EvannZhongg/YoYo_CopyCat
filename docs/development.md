@@ -38,6 +38,26 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。源码入口把工作目录设为项目根目录，发行版 CLI 按调用方工作目录解析参数，外部文件可用绝对路径。
 
+## 全景预览与视频导出
+
+`web/main.js` 将动作交给 `expandMotion()` 和 `studio()`。全景页调用同一套姿态、绳路插值和网格绘制。`studio(..., {panorama:true})` 提供 `renderPanorama(w, h, viewpoint)`，在当前机位采集六个方位，再投影成覆盖 360° × 180° 的等距柱状画面。固定机位的画面中心默认朝向 −Z，+X 朝右，+Y 朝上。载入动作并调用 `show(t)` 后，用 `renderPanorama` 获取绘制好的 canvas。`viewpoint` 接受 `{position: [x, y, z], yaw}` 或 `{firstPerson: true, yaw}`。
+
+运行 `node yoyo.mjs panorama-preview`，在终端显示的 Vite 地址后打开 `/panorama.html`，选择一个 `yoyo/4` 动作 JSON 并拖动时间轴。用 `/panorama.html?lang=en` 查看英文界面。全景页由源码开发服务提供。
+
+```text
+node yoyo.mjs panorama resources/examples/5A.json -o scratch/panorama.mp4
+node yoyo.mjs panorama resources/examples/5A.json -o scratch/preview.mp4 --width 1280 --fps 30 --start 1 --end 2
+node yoyo.mjs panorama resources/examples/3A.json -o scratch/3A-first-person.mp4 --first-person
+```
+
+`yoyo.py` 负责参数解析和动作校验。导出脚本用独立的本地 Vite 服务打开全景页，通过 Chrome 或 Edge 的无头 WebGL 渲染，并将逐帧画面送入项目自带的 FFmpeg。`--browser msedge` 可显式选择 Edge。默认输出 3840×1920、30 fps 的静音单目 H.264 MP4，像素格式为 `yuv420p`。`--width` 须为 4 的倍数以获得偶数的宽高，按 2:1 计算高度。`--viewpoint X Y Z` 用米设置机位，默认为 `[0, -0.2, 1.5]`。`--yaw` 用角度向右转动画面中心。导出逐帧采样，时刻为 `start + i/fps`，采样至 `end` 之前，新文件写入 `-o` 指定的路径。
+
+`--first-person` 将机位放在双眼中点，画面中心跟随重建的头部朝向。缺少有效面部点时使用随躯干拟合的头部位置和朝向。导出时隐藏头壳以免遮挡视线，并保留双手、躯干、球和绳。此模式下 `--yaw` 在头部坐标系中旋转画面中心。
+
+B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为前方，左右边缘在后方相接。带 Spatial Media 元数据的 MP4 或 MOV 可被识别为全景视频，稿件编辑页可调整全景开关。导出器按完整球面生成 2:1 的 MP4，投稿后可在播放器验证全景模式。[B 站帮助中心](https://www.bilibili.com/blackboard/help.html#/?qid=297) · [全景播放指南](https://www.bilibili.com/video/BV1m14y1V7iZ/)
+
+导出器写入两版球面元数据，以便投稿工具和本地播放器读取。[Spatial Media V1](https://github.com/google/spatial-media/blob/master/docs/spherical-video-rfc.md) · [Spatial Media V2](https://github.com/google/spatial-media/blob/master/docs/spherical-video-v2-rfc.md)
+
 ## Agent 标注与验证
 
 ### 共用的标定流程
