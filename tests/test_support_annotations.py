@@ -4,11 +4,15 @@ import json
 from math import dist
 import unittest
 
+import numpy as np
+
 from copycat.analysis.calibration_spec import CalibrationPlan, compact_routes
 from copycat.editing import inspect_frames, apply_edits, checked_patch, summary
-from copycat.motion import CORD_RADIUS, Motion, MotionFile, motion_json
-from copycat.physics.fingers import contact_timeline
-from copycat.physics.surface import solve_surfaces
+from copycat.motion import CORD_RADIUS, RIG, Motion, MotionFile, motion_json
+from copycat.physics.armcord import body_gaps
+from copycat.physics.cord import anchor, arc
+from copycat.physics.fingers import contact_timeline, finger_report
+from copycat.physics.surface import register, solve_surfaces
 
 
 def support(**edits):
@@ -29,6 +33,28 @@ def calibration(*routes):
 
 
 class SupportAnnotations(unittest.TestCase):
+    def test_registration_uses_available_length_to_clear_the_head(self):
+        spec = CalibrationPlan(calibration(route(0,support())))
+        body = np.tile([0.,-1.,0.],(17,1))
+        body[3:5] = [.09,-RIG["headRadius"]-CORD_RADIUS+.001,0.]
+        left,right = [[1.,1.,1.]]*21,[[-1.,1.,1.]]*21
+        left[5:9] = [[.3,y,0.] for y in (-.065,-.025,0.,.02)]
+        right[9:13] = [[0.,y,0.] for y in (-.045,0.,.029,.05)]
+        f = dict(body=body.tolist(),L=left,R=right,balls=[[.55,0.,0.]],
+                 strings=[["R10",[.04,0.,0.],[.14,0.,0.],"L7","Y0"]])
+        guides = np.array(f["strings"][0][1:3])
+        self.assertAlmostEqual(body_gaps(body,guides)[0].min(),-.001)
+        budget = spec.rope.budgets[0]
+        register(f,0,spec.rope.supports[0],{},budget,True,spec,0)
+        path = f["strings"][0]
+        points = np.array([anchor(f,k) for k in path])
+        self.assertGreater(points[1:3,1].mean(),0.)
+        self.assertGreaterEqual(body_gaps(body,points)[0].min(),0.)
+        self.assertLess(arc(points)[-1],budget)
+        self.assertFalse(finger_report(f)["penetrations"])
+        self.assertEqual([k["joint"] for k in path if isinstance(k,dict)],["L7"])
+        np.testing.assert_array_equal(f["body"],body)
+
     def test_visits_do_not_merge_and_release_is_free(self):
         spec = calibration(route(0, support(), "Y0", support(along=.75,side="back")),
                            route(1, "L7", "Y0", {"type":"releaseGuide", "anchor":"L7"}))

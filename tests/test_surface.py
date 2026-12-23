@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 import numpy as np
 
+from copycat.motion import CORD_RADIUS, RIG
+from copycat.physics.armcord import body_gaps
 from copycat.physics.cord import anchor, arc
 from copycat.physics.fingers import DISPLAY, closest_pairs, finger_report, sampled_penetrations
 from copycat.physics.surface import project, register, reserve_folds, solve_surfaces, transport_normal
@@ -145,6 +147,32 @@ class Surface(unittest.TestCase):
         _, fitted = self.solve(f, budget=budget, adaptive=False, locked=(3,))
         np.testing.assert_array_equal(fitted[[1,3]], [junction,junction])
         self.assertAlmostEqual(arc(fitted)[-1],budget,delta=1e-7)
+
+    def test_body_clearance_even_when_length_is_already_feasible(self):
+        # Only the middle of the horizontal edge clips the head by 1 mm.
+        # The normal has a Z component. With measured depth locked,
+        # fixed length requires compensating for the downward move in X.
+        f = frame(["R10",[-.08,.07,0.],[.08,.07,0.],"Y0"])
+        body = np.tile([0.,1.,0.],(17,1))
+        body[3:5] = [0.,.07,0.] + (RIG["headRadius"]+CORD_RADIUS-.001)*np.array([0.,.8,.6])
+        f["body"] = body.tolist()
+        _, initial = self.solve(f)
+        length = arc(initial)[-1]
+        self.assertAlmostEqual(body_gaps(body,initial)[0].min(),-.001)
+        for budget,adaptive in ((length,False),(length,True),(length+.01,True),(None,True)):
+            with self.subTest(budget=budget,adaptive=adaptive):
+                _, solved = self.solve(f,budget=budget,adaptive=adaptive,body_constraint=True,
+                                       preserve_depth=not adaptive)
+                self.assertGreaterEqual(body_gaps(body,solved)[0].min(),0.)
+                np.testing.assert_array_equal(solved[[0,-1]],initial[[0,-1]])
+                if adaptive:
+                    self.assertLess(arc(solved)[-1],length)
+                    self.assertLess(solved[1:3,2].mean(),0.)
+                else:
+                    self.assertAlmostEqual(arc(solved)[-1],length,delta=2e-8)
+                    np.testing.assert_array_equal(solved[:,2],initial[:,2])
+        with self.assertRaisesRegex(ValueError,"身体"):
+            project(f,0,budget=length,body_constraint=True,locked=(1,2))
 
     def test_unmarked_crossing_gets_a_detour_without_a_pickup(self):
         f = frame(["R10", "Y0"])

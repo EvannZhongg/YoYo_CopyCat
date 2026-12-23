@@ -98,6 +98,8 @@
 
 ### 身体绕行
 
+单绳标定提示“指面绕行后绳与身体间隙不足”时，按报错帧检查整段绳，尤其是端点都在体外的长边。求解器已在绳长约束下尝试调整可动绳点。优先复核两端的固定支点、导向点深度与绕行侧，不能只凭穿透量增加整绳长。
+
 双手交错时看 `handPairReview`、`subframes.handPairReviewSeconds` 和 `subframes.minHandPairClearanceMm`。源帧和指定时刻的 `handPairClearanceMm` 是两手腕部、掌壳、拇指根和指节间的保守净距。负值需要复核。双绳绕腕会尝试调整双手掌向，仍需对照原片遮挡顺序，独立检查绳与手的接触。
 
 检查手臂自身是否穿进躯干时，先看 `armTorsoReview` 中的源帧号和 `subframes.armTorsoReviewSeconds` 中的插值秒数。`sourceFrames[]` 与 `player[]` 的 `armTorsoClearanceMm` 按 L、R 给出上臂和前臂到胸壳的较小净距，`subframes.minArmTorsoClearanceMm` 是各侧帧间最小值。负值表示手臂保护范围与躯干可能相交，缺少肩髋朝向时为 null。另查 `armClearanceMm` 判断绳子与手臂的距离。

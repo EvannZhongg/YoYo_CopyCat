@@ -10,11 +10,12 @@ from typing import NamedTuple
 import numpy as np
 
 from copycat.motion import CORD_RADIUS, contact_id, reference, support_stacks
+from copycat.physics.armcord import body_gaps
 from copycat.physics.cord import anchor, arc, transfer_pins
 from copycat.physics.dynamics import digits
 from copycat.physics.factors import FactorGraph
-from copycat.physics.fingers import (DISPLAY, closest_pairs, finger_distances, finger_factors,
-                                     incident_edges, segment_pairs, visits)
+from copycat.physics.fingers import (DISPLAY, TOLERANCE, closest_pairs, finger_distances,
+                                     finger_factors, incident_edges, segment_pairs, visits)
 from copycat.physics.torso import arm_torso_gap
 
 DIRECTIONS = dict(front=(0,0,1), back=(0,0,-1), right=(1,0,0),
@@ -401,13 +402,25 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
               for j,p in enumerate(xyz)]
     pinned = {label for label,lock in zip(source,fixed) if lock}
     fixed = [label in pinned for label in source]
+    body = np.asarray(frame["body"]) if body_constraint else None
+
+    def violations(points):
+        error = 0. if budget is None else arc(points)[-1]-budget
+        length_error = max(0.,error) if adaptive else abs(error)
+        if body is None:
+            return length_error,0.,None
+        contacts = body_gaps(body,points)
+        penetration = max(0.,-float(contacts[0].min()))
+        return length_error,penetration,contacts
+
+    pending = None
     split_edges = set()
     for iteration in range(100):
         gap,diff,near = finger_distances(xyz,bones,RADII,tie)
         depth = -float(gap.min())
         if depth<=1e-7:
-            residual = 0. if budget is None else arc(xyz)[-1]-budget
-            if (max(0.,residual) if adaptive else abs(residual))<2e-8:
+            residual,penetration,contacts = pending or violations(xyz)
+            if residual<2e-8 and not penetration:
                 return [k if isinstance(k,(str,dict,ArmAnchor)) else p.round(9).tolist()
                         for k,p in zip(path,xyz)],state
             # Tangent chords belong to the contact mesh. Moving just one
@@ -421,23 +434,30 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
                 break
             graph.add("tracking",graph.nodes,np.zeros((len(xyz),graph.dims)))
             finger_factors(graph,(gap,diff,near),weight=1e8,margin=.003)
-            if body_constraint:
-                from copycat.physics.armcord import body_gaps
-                gaps,u,normal = body_gaps(np.asarray(frame["body"]),xyz)
+            if contacts is not None:
+                gaps,u,normal = contacts
                 r,c = np.nonzero(gaps<.003)
-                graph.contacts("body",c,u[r,c],normal[r,c],-gaps[r,c],weight=1e8)
+                # Leave room for finite contact stiffness and export rounding.
+                graph.contacts("body",c,u[r,c],normal[r,c],TOLERANCE-gaps[r,c],weight=1e8)
             step = graph.step(budget,adaptive)
+            if not step.any():
+                break
             step /= max(1.,np.linalg.norm(step,axis=1).max()/.003)
-            # Backtrack on nonlinear length. Rebuild the mesh at the new
-            # closest pairs before assembling the next system.
+            # A first-order length-preserving escape can introduce a small
+            # second-order length error. Test both actual violations in metres.
+            merit = residual**2+penetration**2
             for _ in range(12):
-                if abs(arc(xyz+step)[-1]-budget)<abs(residual):
-                    xyz += step
+                trial = xyz+step
+                candidate = violations(trial)
+                if candidate[0]**2+candidate[1]**2<merit:
+                    xyz,pending = trial,candidate
                     break
                 step *= .5
             else:
                 break
             continue
+        # A mesh edit invalidates the closest pairs from the accepted step.
+        pending = None
         bone,j = np.unravel_index(gap.argmin(),gap.shape)
         edge = xyz[j+1]-xyz[j]
         t = np.clip((near[bone,j]-xyz[j])@edge/max(1e-15,edge@edge),0,1)
@@ -493,6 +513,10 @@ def project(frame, index, marks=None, prior=None, *, budget=None, adaptive=True,
         else:
             raise ValueError(f"指骨 {bone} 与不可移动绳段 {j} 重叠 {depth*1000:.2f} mm")
     actual = arc(xyz)[-1]
+    if body is not None:
+        _,penetration,_ = pending or violations(xyz)
+        if penetration:
+            raise ValueError(f"指面绕行后绳与身体间隙不足，穿透 {penetration*1000:.3f} mm，绳长 {actual:.5f} m，预算 {budget}")
     raise ValueError(f"指面绕行后绳长 {actual:.5f} m，预算 {budget}，穿透 {depth*1000:.3f} mm")
 
 
@@ -661,7 +685,6 @@ def crossing_penalty(points):
 def register(frame,index,marks,prior,budget,adaptive,spec,i,previous=None):
     """Find an exterior route within the measured length and line tolerance."""
     from copycat.checks.linecheck import compare_lines, distances, line_targets, projection, samples
-    from copycat.physics.armcord import body_gaps
     from copycat.physics.fingers import hand_shell_penetrations
 
     row = spec.fit_observations[i] if spec else {}
@@ -791,7 +814,7 @@ def solve_surfaces(frames,index,budgets=None,*,calibration=None,adaptive=True,su
 
 def recheck_arms(frames,spec,budgets,*,index=0):
     """A new wrap changes the material correspondence over a moving sleeve."""
-    from copycat.physics.armcord import BodyProjectionError, body_gaps, clear_body
+    from copycat.physics.armcord import BodyProjectionError, clear_body
     from copycat.physics.fingers import hand_shell_penetrations, sampled_penetrations
     from copycat.physics.reach import ArmAnchor
     # A hand correction also moves the elbow. Check the complete swept
