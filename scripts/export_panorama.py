@@ -21,8 +21,9 @@ def add_arguments(parser):
     parser.add_argument("--end", type=float, help="结束秒数，默认到回放结尾")
     camera = parser.add_mutually_exclusive_group()
     camera.add_argument("--viewpoint", type=float, nargs=3, metavar=("X", "Y", "Z"), help="固定机位坐标（米）")
-    camera.add_argument("--first-person", action="store_true", help="机位跟随双眼和头部朝向")
+    camera.add_argument("--first-person", action="store_true", help="机位跟随双眼，画面默认下倾 45°")
     parser.add_argument("--yaw", type=float, default=0, help="向右旋转全景中心的角度")
+    parser.add_argument("--pitch", type=float, help="画面中心相对水平线的角度，负值向下")
     parser.add_argument("--browser", choices=("chrome", "msedge"), help="默认优先使用 Chrome，其次 Edge")
 
 
@@ -132,6 +133,8 @@ def export(args):
         raise ValueError("--fps 须为正整数")
     if not all(map(math.isfinite, [*(args.viewpoint or ()), args.yaw])):
         raise ValueError("--viewpoint 和 --yaw 须为有限数值")
+    if args.pitch is not None and not -90 <= args.pitch <= 90:
+        raise ValueError("--pitch 须在 −90° 到 90° 之间")
     raw = args.motion.read_bytes()
     motion = MotionFile.model_validate_json(raw)
     end = motion.duration if args.end is None else args.end
@@ -140,7 +143,8 @@ def export(args):
     frame_count = max(1, math.ceil((end - args.start) * args.fps - 1e-9))
     payload = json.dumps(dict(motion=json.loads(raw), width=args.width, fps=args.fps,
                               start=args.start, frameCount=frame_count, position=args.viewpoint,
-                              yaw=args.yaw, firstPerson=args.first_person, browser=args.browser)).encode("utf8")
+                              yaw=args.yaw, pitch=args.pitch, firstPerson=args.first_person,
+                              browser=args.browser)).encode("utf8")
     with tempfile.NamedTemporaryFile(dir=ROOT / "scratch", prefix="panorama-", suffix=".mp4",
                                      delete_on_close=False) as temporary:
         temporary.close()

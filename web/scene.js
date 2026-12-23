@@ -322,7 +322,7 @@ function panoramaRenderer(scene,renderer,near,far,head,eyes){
   const projection=new T.Scene(), camera=new T.Camera()
   const material=new T.ShaderMaterial({
     depthTest:false,depthWrite:false,
-    uniforms:{faces:{value:null},yaw:{value:0}},
+    uniforms:{faces:{value:null}},
     vertexShader:`
       varying vec2 vUv;
       void main(){
@@ -331,10 +331,9 @@ function panoramaRenderer(scene,renderer,near,far,head,eyes){
       }`,
     fragmentShader:`
       uniform samplerCube faces;
-      uniform float yaw;
       varying vec2 vUv;
       void main(){
-        float longitude=(vUv.x-.5)*6.28318530718+yaw;
+        float longitude=(vUv.x-.5)*6.28318530718;
         float latitude=(vUv.y-.5)*3.14159265359;
         float radius=cos(latitude);
         vec3 direction=vec3(sin(longitude)*radius,sin(latitude),-cos(longitude)*radius);
@@ -345,14 +344,14 @@ function panoramaRenderer(scene,renderer,near,far,head,eyes){
   const quad=new T.Mesh(new T.PlaneGeometry(2,2),material)
   quad.frustumCulled=false
   projection.add(quad)
-  // The rig faces local +Z and the centre of the panorama samples local -Z.
-  const faceForward=new T.Quaternion().setFromAxisAngle(up,Math.PI)
+  const cameraAngles=new T.Euler(0,0,0,'YXZ'), forward=new T.Vector3()
   let target,cube
-  return (w,h,{position=[0,-.2,1.5],yaw=0,firstPerson=false}={})=>{
+  return (w,h,{position=[0,-.2,1.5],yaw=0,firstPerson=false,pitch=firstPerson?-45:0}={})=>{
     if(!Number.isInteger(h)||h<1||w!==2*h)throw Error('全景画面须为 2:1')
     if(position?.length!==3||!position.every(Number.isFinite)||!Number.isFinite(yaw)){
       throw Error('全景机位须为有限的 XYZ 坐标和偏航角')
     }
+    if(!Number.isFinite(pitch)||Math.abs(pitch)>90)throw Error('全景俯仰角须在 −90° 到 90° 之间')
     const size=Math.ceil(w/Math.PI)
     if(w>maxW||h>maxH||size>maxFace){
       throw Error('全景分辨率超出 WebGL 上限')
@@ -365,14 +364,21 @@ function panoramaRenderer(scene,renderer,near,far,head,eyes){
     }
     const canvas=renderer.domElement
     if(canvas.width!==w||canvas.height!==h)renderer.setSize(w,h,false)
+    let heading=-T.MathUtils.degToRad(yaw)
     if(firstPerson){
       head.parent.localToWorld(cube.position.copy(eyes))
-      head.getWorldQuaternion(cube.quaternion).multiply(faceForward)
+      head.getWorldQuaternion(cube.quaternion)
+      // The rig looks along local +Z. Keep its horizontal heading and use
+      // a level camera roll so the viewer can hold a steady viewport.
+      forward.set(0,0,1).applyQuaternion(cube.quaternion)
+      if(Math.hypot(forward.x,forward.z)<1e-4){
+        forward.copy(lateral).applyQuaternion(cube.quaternion).cross(up)
+      }
+      heading+=Math.atan2(-forward.x,-forward.z)
     }else{
       cube.position.fromArray(position)
-      cube.quaternion.identity()
     }
-    material.uniforms.yaw.value=T.MathUtils.degToRad(yaw)
+    cube.quaternion.setFromEuler(cameraAngles.set(T.MathUtils.degToRad(pitch),heading,0))
     const headVisible=head.visible
     if(firstPerson)head.visible=false
     renderer.shadowMap.needsUpdate=true

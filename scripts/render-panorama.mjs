@@ -16,7 +16,7 @@ async function launch(preferred){
   throw Error(errors.join('\n'))
 }
 
-async function* frames({motion,width,fps,start,frameCount,position,yaw,firstPerson,browser:channel}){
+async function* frames({motion,width,fps,start,frameCount,position,yaw,pitch,firstPerson,browser:channel}){
   const server=await createServer({
     root:'web',configFile:false,logLevel:'error',appType:'mpa',
     optimizeDeps:{noDiscovery:true},
@@ -31,6 +31,7 @@ async function* frames({motion,width,fps,start,frameCount,position,yaw,firstPers
     await page.goto(new URL('/panorama.html',server.resolvedUrls.local[0]).href)
     await page.waitForFunction(()=>window.panorama)
     await page.evaluate(data=>window.panorama.load(data),motion)
+    const viewpoint={position:position??undefined,yaw,pitch:pitch??undefined,firstPerson}
     for(let i=0;i<frameCount;i++){
       const png=await page.evaluate(({time,width,viewpoint})=>{
         const canvas=window.panorama.render(time,width,width/2,viewpoint)
@@ -38,7 +39,7 @@ async function* frames({motion,width,fps,start,frameCount,position,yaw,firstPers
         const image=canvas.toDataURL('image/png')
         if(!image.startsWith('data:image/png;base64,'))throw Error('无法读取全景画面')
         return image.slice('data:image/png;base64,'.length)
-      },{time:start+i/fps,width,viewpoint:{position:position??undefined,yaw,firstPerson}})
+      },{time:start+i/fps,width,viewpoint})
       yield Buffer.from(png,'base64')
       if((i+1)%fps===0)console.error(`已渲染 ${i+1}/${frameCount} 帧`)
     }
