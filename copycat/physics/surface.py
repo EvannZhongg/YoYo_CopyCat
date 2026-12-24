@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from copycat.motion import CORD_RADIUS, contact_id, reference, support_stacks
+from copycat.motion import CORD_RADIUS, contact_id, inserted_contacts, reference, support_stacks
 from copycat.physics.armcord import body_gaps
 from copycat.physics.cord import anchor, arc, transfer_pins
 from copycat.physics.dynamics import digits
@@ -286,7 +286,7 @@ def pickup_normal(previous, index, route, i, mark, axis, annotations):
     before = [contact_id(path[j]) for j in pins]
     after = [contact_id(annotations.get(j,key)) for j,key in enumerate(route) if isinstance(key,str)]
     pos = sum(isinstance(key,str) for key in route[:i])
-    if before!=after[:pos]+after[pos+1:] or not 0<pos<len(pins):
+    if not 0<pos<len(pins) or pos not in inserted_contacts(before,after):
         return None
     a,b = pins[pos-1:pos+1]
     xyz = np.array([anchor(previous,node) for node in path[a:b+1]])

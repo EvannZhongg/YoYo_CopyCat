@@ -45,6 +45,7 @@
 
 1. 用 `review` 复核时先查 `supportAudit.mismatchedFrames`。如有差异，对照 `supportAudit.mismatches` 的 `expected` 与 `actual`，检查是否选错标定、修改路线后漏了解算。这里比较整绳支点的顺序和指面标注，几何与原片仍需分别复核。
 2. 查看 `fingerTimeline.digits` 各指的接触区间。`events` 记录 `pickup`、`slide`、`release`。逐次核对搭、滑、脱。同一指多次经过按材料次序查 `sourceFrames[].fingers.contacts`，`arcMm` 是距离绳头的弧长，`point` 是绳芯坐标（米），`offsetMm` 是相对标注骨段位置的三轴偏移（毫米）。对照 `side`、前后曝光出线口和实际偏移确认绕行面。改变指姿时不要误把世界坐标的前后当作掌心和掌背。
+   对能唯一定位来股的内部搭脱，查看事件中的 `freeGapMm`、`spanDeltaMm` 和按画面模式下的 `unresolvedDeltaMm`。第一项为搭指前或脱指后那一股到目标指位的间隙，已扣除分层支撑半径，最小为零。后两项分别是相邻持续支点间弧长和整绳未解释余量，均取后一帧减前一帧，单位毫米。间隙大且局部弧长突增时，回看事件前后至少五帧，检查来股能否随运动扫过手指，以及长度突变是否挪到了别的帧。没有字段或没有穿插都不代表搭脱已核实。
 3. 查整条绳的穿透，按下表分开记录。找到异常帧后用 `inspect --fields fingers,strings,L,R` 检查具体的指骨和绳段。只豁免本绳系绳端出线的局部段。其余支点自身、两侧绳股、再次回到系绳指的绳段都检查。
 
 | 检查位置 | 字段 | 解释 |

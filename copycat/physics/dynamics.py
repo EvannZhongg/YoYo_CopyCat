@@ -266,6 +266,9 @@ def settle(frames,index,budgets,locks,calibration,*,groove: Groove):
              if i not in directed and mobile[i].any()}
     if len(frames)>=3 and joint:
         _refine_windows(frames,index,budgets,joint,groove)
+    if calibration and joint and frames[0].get("unresolved") is not None:
+        from copycat.physics.transition import fit_transitions
+        fit_transitions(frames,index,budgets,calibration,records,groove)
 
 
 def simulate(frames, i, index, ridges, budget, free, *,

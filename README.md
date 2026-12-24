@@ -62,6 +62,8 @@ In 2A and 3A replays, the orange string runs from the right middle finger R10 to
 
 Replays now use `yoyo/4`. Each finger visit records a radial `layer`. Two strands can sit side by side or stack at one point, one string diameter apart. The player numbers layers from 1, starting at the finger. Earlier replay files must be regenerated. See [finger contact](docs/finger-contact.md) and the [cord factor graph](docs/development.md#绳路因子图).
 
+Adaptive reconstruction from a layered calibration checks how a strand approaches or leaves a finger and limits abrupt changes in unexplained length around the event. In a review report, inspect `fingerTimeline.events` for the free strand gap and length changes. A small gap alone cannot confirm which strand the finger caught.
+
 ## Analyze with an Agent
 
 Configure the Agent from the first-run guide or "Guide" to load the [yoyo-analysis](skills/yoyo-analysis/SKILL.md) Skill. Keep intermediate results in the workspace `scratch/` or `replays/`. After validation and review, the Agent publishes the source video and final motion with `publish`; the workbench switches to the new replay when idle.

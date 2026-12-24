@@ -62,6 +62,8 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 回放使用 `yoyo/4`。每次托绳都记录径向层号 `layer`。两股绳可以沿指并排，也可以在同一位置叠放，绳芯相隔一个绳径。界面从贴指的第 1 层开始显示。旧版动作需要重新生成。详见[指面接触](docs/finger-contact.md)和[绳路因子图](docs/development.md#绳路因子图)。
 
+分层标定的按画面模式会检查绳股怎样接近或离开手指，并在搭脱附近抑制未解释绳长突变。复核时可在 `fingerTimeline.events` 查看自由股间隙和长度变化。间隙小仍需对照原片确认是哪一股搭上手指。
+
 ## 用 Agent 分析
 
 在首次引导或「使用指南」中完成配置，加载 [yoyo-analysis](skills/yoyo-analysis/SKILL.md)。中间结果放在工作区的 `scratch/` 或 `replays/`。通过校验与复核后，Agent 用 `publish` 直接发布原片和最终动作，无需再次确认。工作台空闲时会切换到新回放。

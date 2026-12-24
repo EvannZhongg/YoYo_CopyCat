@@ -34,6 +34,7 @@ def contacts(path):
 
 def contact_timeline(frames):
     """Inclusive runs of the exact named contacts. Resampling cannot create events."""
+    from copycat.physics.transition import transition_metrics
     ranges = {name:[] for name in NAMES}
     events = []
     previous = defaultdict(list)
@@ -73,6 +74,9 @@ def contact_timeline(frames):
                                  role=role,joint=joint,along=along,count=1)
                     if role=="support":
                         event["layer"] = layer
+                        if action!="slide":
+                            free,held = (frames[i-1],f) if action=="pickup" else (f,frames[i-1])
+                            transition_metrics(free,held,cord,event)
                     if action=="slide":
                         event.update(fromJoint=old[0],fromAlong=old[1])
                     events.append(event)

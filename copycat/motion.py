@@ -73,6 +73,13 @@ def contact_id(node):
     return key
 
 
+def inserted_contacts(before,after):
+    """Possible indices of one new visit, in ordered contact-id sequences."""
+    if len(after)!=len(before)+1:
+        return []
+    return [i for i in range(len(after)) if after[:i]+after[i+1:]==before]
+
+
 def one_contact_change(a,b):
     """One pickup or one release, preserving the order of all other contacts."""
     a,b = list(map(contact_id,a)),list(map(contact_id,b))
@@ -80,7 +87,7 @@ def one_contact_change(a,b):
         return True
     if len(a)>len(b):
         a,b = b,a
-    return len(b)==len(a)+1 and any(b[:i]+b[i+1:]==a for i in range(len(b)))
+    return bool(inserted_contacts(a,b))
 
 
 def cross_mount_runs(paths):
