@@ -36,6 +36,8 @@ node yoyo.mjs test
 node yoyo.mjs start
 ```
 
+用 `node yoyo.mjs test --durations` 查看慢项。可用 `--jobs` 调整并发数、`--timeout` 调整每组测试的限时（秒），或用 `-p` 定向运行 Python 测试文件。
+
 视频推理和打包需要与[模型清单](models/manifest.json)匹配的 RTMW WholeBody 133（256×192）ONNX 模型，权重不随 Git 仓库提交。下载 OpenMMLab 的 ONNX SDK 包并保存为 `models/rtmw.zip`：
 
 ```text

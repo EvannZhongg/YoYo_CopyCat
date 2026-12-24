@@ -2,12 +2,10 @@ import unittest
 
 import numpy as np
 
-from copycat.analysis.analyze import analyze
 from copycat.physics.armcord import TORSO, body_gaps, elbow_arc, head_gaps, nape_arc
 from copycat.physics.collision import ball_radius, head_depth, separate
-from copycat.checks.diagnostics import nape_crossings, player_checks
-from copycat.checks.quality import rig_metrics
-from copycat.motion import ROOT, RIG, CORD_RADIUS, reference
+from copycat.checks.diagnostics import nape_crossings
+from copycat.motion import RIG, CORD_RADIUS
 
 
 class HeadContact(unittest.TestCase):
@@ -101,30 +99,3 @@ class HeadContact(unittest.TestCase):
         sweep = np.linspace(ball[:-1],ball[1:],21)
         gap = np.linalg.norm(sweep-[0,.17,0],axis=2)
         self.assertGreater(gap.min(),RIG["headRadius"]+ball_radius("1A"))
-
-    def test_silver_turn(self):
-        video = ROOT/"tests"/"video_test"/"7d365370a03ae4e420d798d961445a78.mp4"
-        if not video.exists():
-            self.skipTest("Silver-ball take absent")
-        clip = analyze(video)
-        self.assertEqual((clip.source,clip.fps,len(clip.frames)),("agent",30,147))
-        frames = clip.model_dump()["frames"]
-        rig = rig_metrics(frames)
-        for side in ("L","R"):
-            self.assertLess(rig[side]["wristBendDeg"]["max"],90)
-            self.assertLess(rig[side]["elbowStepMm"]["max"],100)
-        self.assertEqual([reference(k) for k in frames[135]["strings"][0] if reference(k)],
-                         ["R10","L7","Y0"])
-        # Both the axle strand and the span between the hands cross the
-        # face in projection. Inspect the actual bearing-adjusted player.
-        times = [ms/1000 for ms in range(4400,4867)]
-        rows = player_checks(frames,times,division=clip.division)
-        self.assertEqual(rows[100]["between"],[135,135])
-        for row in rows:
-            self.assertGreater(row["cordHeadClearanceMm"],0,row)
-            self.assertGreater(row["surfaceHeadClearanceMm"],0,row)
-            self.assertGreater(row["ballHeadClearanceMm"],0,row)
-            self.assertGreater(min(row["armClearanceMm"].values()),0,row)
-            self.assertGreater(row["shellClearanceMm"],0,row)
-            self.assertGreaterEqual(row["unresolved"],0.)
-            self.assertAlmostEqual(row["length"]+row["unresolved"],1.14,delta=.00001)

@@ -6,9 +6,9 @@ from pydantic import ValidationError
 from copycat.analysis.cups import compare_cups, cup_pair
 from copycat.physics.axle import AxlePlan, audit_axes, fixed_axes
 from copycat.physics.cord import Groove
-from copycat.demo import demonstration
 from copycat.physics.dynamics import guide_rim
 from copycat.motion import Motion
+from motion_fixtures import opening_motion
 
 
 class AxleTests(unittest.TestCase):
@@ -60,8 +60,7 @@ class AxleTests(unittest.TestCase):
                 track(**bad)
 
     def test_mandatory_unit_axes(self):
-        clip = demonstration().model_dump()
-        clip["frames"] = clip["frames"][:2]
+        clip = opening_motion().model_dump()
         for axes in (None,[],[[0,0,2]],[[0,0,-1]],[[0,0,1],[0,0,1]]):
             clip["frames"][1]["axes"] = axes
             with self.subTest(axes=axes),self.assertRaises(ValidationError):

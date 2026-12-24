@@ -2,6 +2,7 @@
 import {spawnSync} from 'node:child_process'
 import {existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync} from 'node:fs'
 import {join, relative} from 'node:path'
+import {runTests, testOptions} from './tests/run.mjs'
 
 const root = import.meta.dirname
 const windows = process.platform === 'win32'
@@ -40,7 +41,7 @@ function build() {
   run(process.execPath, [vite, 'build', 'web', '--outDir', '../dist', '--emptyOutDir'])
 }
 
-function main() {
+async function main() {
   if (command === 'scratch') {
     mkdirSync('scratch', {recursive: true})
     console.log(relative(root, mkdtempSync('scratch/run-')).replaceAll('\\', '/'))
@@ -50,6 +51,14 @@ function main() {
   if (command === 'panorama-preview') {
     setupFrontend()
     return run(process.execPath, [vite, 'web', '--host', '127.0.0.1', ...args])
+  }
+  if (command === 'test') {
+    const options = testOptions(args)
+    if (!options) return
+    setupPython()
+    if (options.pattern === undefined) setupFrontend()
+    process.exitCode = await runTests(python, options)
+    return
   }
   setupPython(command === 'setup')
   const py = (...argv) => run(python, ['-X', 'utf8', ...argv])
@@ -63,16 +72,6 @@ function main() {
       ])) build()
       if (!existsSync('dist/index.html')) throw Error('缺少 dist/index.html，请从源码重新构建')
       py('yoyo.py', 'start', ...args)
-      break
-    case 'test':
-      if (args.length === 2 && args[0] === '-p') {
-        py('-m', 'unittest', 'discover', '-s', 'tests', ...args)
-        break
-      }
-      if (args.length) throw Error('指定 Python 测试文件请使用 test -p test_name.py')
-      setupFrontend()
-      py('-m', 'unittest', 'discover', '-s', 'tests')
-      run(process.execPath, ['--test', ...readdirSync('tests').filter(f => f.endsWith('.test.js')).map(f => join('tests', f))])
       break
     case 'verify-package':
       py('tests/verify_release.py', ...(windows ? ['--inno'] : []), ...args)
@@ -103,7 +102,7 @@ function main() {
 
 process.chdir(root)
 try {
-  main()
+  await main()
 } catch (error) {
   console.error(error.message)
   process.exitCode = 1

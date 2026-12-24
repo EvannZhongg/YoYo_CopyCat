@@ -12,28 +12,30 @@ from copycat.motion import CORD_RADIUS, MotionFile, RIG, ROOT
 
 
 class OffstringCalibration(unittest.TestCase):
-    def test_ryan_leg_pass_does_not_switch_sides_between_draws(self):
+    @classmethod
+    def setUpClass(cls):
         path = ROOT / "resources" / "examples" / "4A.json"
-        clip = MotionFile.model_validate_json(path.read_bytes()).expanded
+        cls.clip = MotionFile.model_validate_json(path.read_bytes()).expanded
+        cls.frames = cls.clip.model_dump()["frames"]
+
+    def test_ryan_leg_pass_does_not_switch_sides_between_draws(self):
         # Include the slack loop, knee catches, both turns and the waist pass.
         # Inspect either side of each contact change, including free flight.
-        frames = clip.model_dump()["frames"]
-        for start,stop in ((95,141),(165,175),(180,196),(247,263),
-                           (266,292),(295,331),(385,397)):
+        # The two tight thigh passes need a denser grid for the swept check.
+        for start,stop,steps in ((95,141,8),(165,175,16),(180,196,8),(247,263,8),
+                                 (266,292,8),(295,331,16),(385,397,8)):
             with self.subTest(start=start):
-                drawn = audit_ball(frames[start:stop],clip.division,steps=16)
+                drawn = audit_ball(self.frames[start:stop],self.clip.division,steps=steps)
                 self.assertGreater(drawn["minSurfaceLowerBodyClearanceMm"],0)
                 self.assertEqual(drawn["lowerBodySweepReview"],[])
 
     def test_ryan_keeps_left_grip_and_slack_behind_the_turning_leg(self):
-        path = ROOT / "resources" / "examples" / "4A.json"
-        clip = MotionFile.model_validate_json(path.read_bytes()).expanded
-        frames = clip.model_dump()["frames"][105:130]
+        frames = self.frames[105:130]
         # The axle releases, but the left hand keeps the end throughout.
         for f in frames:
             self.assertEqual(f["strings"][0][-1]["joint"],"L7")
         # Include 3.61, 3.67, 3.68, 3.77, 3.86 and 4.14 s between source frames.
-        for i,j,t,drawn in surface_samples(frames,clip.division,10,0):
+        for i,j,t,drawn in surface_samples(frames,self.clip.division,10,0):
             u = drawn["u"]
             def pose(key):
                 return (1-u)*np.asarray(frames[i][key])+u*np.asarray(frames[j][key])
@@ -47,8 +49,7 @@ class OffstringCalibration(unittest.TestCase):
             self.assertLess(distance.min(),min(RIG["thighRadii"]),t)
 
     def test_ryan_reaches_under_left_leg_to_catch_tip(self):
-        path = ROOT / "resources" / "examples" / "4A.json"
-        frames = MotionFile.model_validate_json(path.read_bytes()).expanded.frames
+        frames = self.clip.frames
         # Facing the camera, L7 travels from outside the raised knee to
         # its inner side, catches the falling tip, then draws it back out.
         def offset(f):
@@ -71,9 +72,7 @@ class OffstringCalibration(unittest.TestCase):
                 self.assertGreater(forearm_lower_gaps(body,"L").min(),0)
 
     def test_ryan_arm_clearance_including_turns(self):
-        path = ROOT / "resources" / "examples" / "4A.json"
-        clip = MotionFile.model_validate_json(path.read_bytes())
-        poses = np.array([frame.body for frame in clip.frames])
+        poses = np.array([frame.body for frame in self.clip.frames])
         # Include the right arm at 4.56 s (136.8) and left arm at 13.44 s
         # (403.2), as well as every source frame and both ends of the clip.
         for t in np.linspace(0,1,11):

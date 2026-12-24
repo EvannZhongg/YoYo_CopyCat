@@ -35,9 +35,9 @@ class Distribution(unittest.TestCase):
         with TemporaryDirectory() as folder:
             output = Path(folder) / "中文 & (1) 摘要.json"
             cmd = ["node", ROOT/"yoyo.mjs", "summarize", "tests/fixtures/motion.json", "-o", output]
-            subprocess.run(cmd, cwd=folder, check=True, capture_output=True)
+            subprocess.run(cmd, cwd=folder, check=True, capture_output=True, timeout=60)
             self.assertEqual(json.loads(output.read_bytes())["division"], "1A")
-            self.assertNotEqual(subprocess.run(cmd, cwd=folder, capture_output=True).returncode, 0)
+            self.assertNotEqual(subprocess.run(cmd, cwd=folder, capture_output=True, timeout=60).returncode, 0)
 
     def test_offline_bundle_whitelist(self):
         names = {file.relative_to(ROOT).as_posix() for file in package_release.runtime_files()}

@@ -8,9 +8,9 @@ import unittest
 
 import numpy as np
 
-from copycat.checks.diagnostics import cord_pair, support_offsets, support_turns
-from copycat.demo import demonstration
+from copycat.checks.diagnostics import cord_pair, diagnose, support_offsets, support_turns
 from copycat.motion import CORD_RADIUS, ROOT, Motion, motion_json
+from motion_fixtures import opening_motion
 
 
 class SupportDiagnostics(unittest.TestCase):
@@ -92,10 +92,10 @@ class RenderedCordPair(unittest.TestCase):
 class GeometryCheck(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        demo = demonstration()
-        cls.frames = demo.model_dump()["frames"][:3]
+        opening = opening_motion()
+        cls.frames = opening.model_dump()["frames"]
         cls.data = dict(version="yoyo/4", name="短片", division="1A", source="estimate",
-                        fps=60, duration=.05, steps=[demo.steps[0].model_dump()])
+                        fps=opening.fps, duration=opening.duration, steps=opening.steps)
 
     def setUp(self):
         folder = TemporaryDirectory()
@@ -107,7 +107,7 @@ class GeometryCheck(unittest.TestCase):
     def run_cli(self, *args):
         script = ROOT / "yoyo.py"
         return subprocess.run([sys.executable, script, "diagnose", self.motion, "--report", self.report, *args],
-                              capture_output=True, encoding="utf8", cwd=self.motion.parent)
+                              capture_output=True, encoding="utf8", cwd=self.motion.parent, timeout=30)
 
     def test_source_and_interpolation(self):
         end = self.frames[1]["t"]
@@ -134,10 +134,7 @@ class GeometryCheck(unittest.TestCase):
                      balls=[[0,-.5,.45],[.35,-.6,.45]], axes=[[0,0,1],[1,0,0]],
                      phase=["normal","normal"], wound=[0,0], unresolved=[.01,.36])
         clip = Motion(**dict(self.data, division="3A"), frames=[frame,dict(frame,t=.04)])
-        self.motion.write_text(motion_json(clip), encoding="utf8")
-        result = self.run_cli("--substeps", "4", "--at", ".02", ".04")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(self.report.read_text("utf8"))
+        report = diagnose(clip, substeps=4, at=[.02, .04])
         self.assertEqual(report["subframes"]["samples"], 6)
         self.assertLess(report["subframes"]["maxLengthErrorMm"], 1e-5)
         self.assertEqual(report["ballSweep"]["reviewIntervals"], [])
@@ -160,7 +157,9 @@ class GeometryCheck(unittest.TestCase):
         for row in report["player"]:
             c = row["cord"]
             self.assertAlmostEqual(row["exposed"], clip.frames[0].cord_length(c))
-            self.assertAlmostEqual(row["unresolved"], frame["unresolved"][c])
+            self.assertAlmostEqual(row["length"] + row["unresolved"], row["exposed"])
+            if row["between"] == [1,1]:
+                self.assertAlmostEqual(row["unresolved"], frame["unresolved"][c])
             self.assertEqual([p["bearingClearanceMm"] for p in row["ballClearances"]],
                              [pairs[c,0], pairs[c,1]])
 
@@ -174,10 +173,7 @@ class GeometryCheck(unittest.TestCase):
             frame[side][10] = [x,-.2,z]
         end = dict(frame,t=.04,balls=frame["balls"][::-1])
         clip = Motion(**dict(self.data,division="3A"),frames=[frame,end])
-        self.motion.write_text(motion_json(clip), encoding="utf8")
-        result = self.run_cli()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        sweep = json.loads(self.report.read_text("utf8"))["ballSweep"]
+        sweep = diagnose(clip)["ballSweep"]
         self.assertEqual(sweep["reviewIntervals"], [0])
         self.assertEqual(sweep["fraction"], .5)
         self.assertLess(sweep["minClearanceMm"], 0)

@@ -11,7 +11,6 @@ import numpy as np
 
 from copycat import assets
 from copycat.analysis.calibration_spec import CalibrationPlan, CalibrationSpec, compact_routes
-from copycat.demo import demonstration
 from copycat.checks.diagnostics import diagnose
 from copycat.analysis.project import resolve, sources, write_project
 from copycat.editing import apply_edits, Patch, inspect_frames, normalize_axes, patch_data, summary
@@ -19,6 +18,7 @@ from copycat.motion import Motion, MotionFile, encode_motion, motion_json
 from copycat.checks.review import compare, line_coverage
 from copycat.analysis.sampling import SamplingPlan, open_video, presentation_rate
 from calibration_projects import layered_projects
+from motion_fixtures import opening_motion
 
 
 def route(i, refs="R10 Y0"):
@@ -135,8 +135,7 @@ class CalibrationWorkflow(unittest.TestCase):
 class MotionWorkflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        data = demonstration().model_dump(mode="json", exclude_none=True)
-        cls.data = dict(data, frames=data["frames"][:3], steps=data["steps"][:1], duration=.05)
+        cls.data = opening_motion().model_dump(mode="json", exclude_none=True)
 
     def test_weight_sweep_and_persistence(self):
         data = copy.deepcopy(self.data)
@@ -275,19 +274,11 @@ class MotionWorkflow(unittest.TestCase):
             self.assertFalse((server.folder(child["id"])/"preview.mp4").exists())
             self.assertEqual(len(server.clips()), 3)
 
-    def test_compact_roundtrip(self):
-        clip = demonstration()
-        stored = encode_motion(clip)
-        self.assertEqual(len(stored["frames"][0]["L"]),20)
-        self.assertNotIn("axes", stored["frames"][1])
-        self.assertEqual(MotionFile.model_validate(stored).expanded,clip)
-        stored["frames"][0].pop("axes")
-        with self.assertRaisesRegex(ValueError,"首帧"):
-            MotionFile.model_validate(stored)
-
-    def test_sparse_fields_and_explicit_time(self):
+    def test_compact_roundtrip_with_sparse_fields_and_explicit_time(self):
         data = encode_motion(Motion.model_validate(self.data))
         frames = data["frames"]
+        self.assertEqual(len(frames[0]["L"]),20)
+        self.assertNotIn("axes",frames[1])
         frames[1]["t"] = .02
         frames[1]["axes"] = [[1,0,0]]
         frames[0]["confidence"] = [0]
@@ -296,5 +287,8 @@ class MotionWorkflow(unittest.TestCase):
         self.assertEqual(clip.frames[1].t, .02)
         self.assertIsNone(clip.frames[1].confidence)
         self.assertEqual(MotionFile.model_validate(encode_motion(clip)).expanded, clip)
+        frames[0].pop("axes")
+        with self.assertRaisesRegex(ValueError,"首帧"):
+            MotionFile.model_validate(data)
         with self.assertRaises(ValueError):
             MotionFile.model_validate(self.data)

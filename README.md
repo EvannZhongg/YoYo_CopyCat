@@ -36,6 +36,8 @@ node yoyo.mjs test
 node yoyo.mjs start
 ```
 
+Use `node yoyo.mjs test --durations` to see slow test groups. Adjust parallelism with `--jobs`, the per-group time limit with `--timeout` (seconds), or select Python files with `-p`.
+
 Video inference and packaging need the RTMW WholeBody 133 (256×192) ONNX model matching [models/manifest.json](models/manifest.json); weights are not committed to Git. Download the OpenMMLab ONNX SDK archive and save it as `models/rtmw.zip`:
 
 ```text

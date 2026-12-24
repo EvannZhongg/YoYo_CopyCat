@@ -18,7 +18,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 源码默认在终端运行。用 `node yoyo.mjs start --tray` 测试托盘，`--no-browser` 可禁止自动打开浏览器。安装版默认启用托盘，无桌面环境用 `--no-tray`。用 `node yoyo.mjs status` 查看运行状态、托盘和地址，用 `node yoyo.mjs stop` 停止当前安装的服务。关闭网页不结束进程。
 
-修改 `web/` 后重新构建并刷新页面。修改 Python 后重启本地服务。已保存的动作保留生成时的骨架和绳路，需要用原视频重新求解才会更新。测试会在缺少对应实拍素材时跳过相关回归用例。
+修改 `web/` 后重新构建并刷新页面。修改 Python 后重启本地服务。已保存的动作保留生成时的骨架和绳路，需要用原视频重新求解才会更新。实拍回归使用仓库中的原片、对应标定和发行回放。
 
 ## 项目结构
 
@@ -101,7 +101,10 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 
 下列命令可查看结构和定向运行 Python 测试。提交前仍运行完整 `node yoyo.mjs test`，包含 JavaScript 契约。
 
+默认同时运行最多四组测试，受可用逻辑核数限制。实拍标定与自动估计开场共用一个 Python 进程和模型会话。每组默认限时 600 秒，Python 超时时会打印线程堆栈，其他测试组继续运行。`-p` 接受 Python 文件名或模式。`--jobs 1` 可串行复现，`--durations` 会显示 Python 慢用例和最慢测试组。
+
 ```text
+node yoyo.mjs test --jobs 2 --timeout 900 --durations
 node yoyo.mjs calibration-schema --layer constraints
 node yoyo.mjs timeline-schema
 node yoyo.mjs patch-schema
@@ -206,7 +209,7 @@ L 是当前折线的三维弧长，B 是扣除卷绕后的放出预算。求解�
 
 ### 姿态与绳路的联调
 
-持续绕指时，同时检查穿透和两股的绕行方向。单绳标定求解会先为折返弧预留空间，必要时调整同手未托绳的邻指。红球 3.20 秒的[回归用例](../tests/test_red_motion.py)逐毫秒检查材料绳路和球槽绘制路径。
+持续绕指时，同时检查穿透和两股的绕行方向。单绳标定求解会先为折返弧预留空间，必要时调整同手未托绳的邻指。[绕指折返回归](../tests/test_finger_return.py)在两帧之间检查指面间隙、双股间距和球槽绘制路径。
 
 分析时先按关节置信度补齐缺失观测，再做时间平滑。自动路径从双肩的水平投影和鼻尖相对肩中心的偏移估计转向。一段连续转身共用一个方向，缺少可靠面部线索时回退到正面。标定路径使用肩转角、握点和深度关键帧。自动估计难以区分连续整圈转身和原路转回。
 

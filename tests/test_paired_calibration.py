@@ -14,13 +14,13 @@ from copycat.analysis.sampling import SamplingPlan
 from copycat.assets import digest
 from copycat.checks.diagnostics import cord_pair
 from copycat.checks.review import compare, compare_reports
-from copycat.demo import demonstration
 from copycat.physics.collision import ball_radius, check_depth_order, resolve_depth
 from copycat.physics.cord import constrain, interlock
 from copycat.physics.fingers import closest_pairs, sampled_penetrations
 from copycat.physics.length import path_length
 from copycat.motion import CORD_RADIUS, GEOMETRY, ROOT, Motion, MotionFile, motion_json
 from copycat.playback import sample
+from motion_fixtures import opening_motion
 
 
 def marks():
@@ -331,12 +331,12 @@ class PairedCalibration(unittest.TestCase):
             track["axle"]["axis"] = [0,1,0]
         src["tracks"][1]["routes"][0]["nodes"].insert(1,"Y0")
         src["crossMounts"] = [dict(start=0,end=2,evidence="对侧搭轴")]
-        demo = demonstration()
-        frame = dict(demo.frames[0].model_dump(),strings=[["R10","Y0"],["L10","Y0","Y1"]],
+        opening = opening_motion()
+        frame = dict(opening.frames[0].model_dump(),strings=[["R10","Y0"],["L10","Y0","Y1"]],
                      balls=[[0,-.5,.45],[.35,-.6,.45]],axes=[[0,1,0],[1,0,0]],
                      phase=["normal","normal"],wound=[0,0],unresolved=[.01,.36])
         clip = Motion(version="yoyo/4",division="3A",name="双球",source="agent",fps=30,duration=.1,
-                      steps=[demo.steps[0]],frames=[dict(frame,t=sample.time(i)) for i in range(3)])
+                      steps=opening.steps,frames=[dict(frame,t=sample.time(i)) for i in range(3)])
         with TemporaryDirectory() as folder:
             root = Path(folder)
             video, motion, report = (root/name for name in ("input.video","motion.json","review.json"))

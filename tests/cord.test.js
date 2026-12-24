@@ -1,7 +1,7 @@
 import {expandMotion} from '../web/motion.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {existsSync,readFileSync} from 'node:fs'
+import {readFileSync} from 'node:fs'
 import manifest from '../models/manifest.json' with {type:'json'}
 import {sampleCord as sample,fingerContacts} from '../web/cord.js'
 
@@ -77,9 +77,9 @@ test('slack correction preserves both visits to a moving measured junction',()=>
 })
 
 const file=new URL('./fixtures/motion.json',import.meta.url)
-test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',
-  {skip:!existsSync(file)},()=>{
-  const {frames}=expandMotion(JSON.parse(readFileSync(file,'utf8')))
+const {frames:recorded}=expandMotion(JSON.parse(readFileSync(file,'utf8')))
+test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',()=>{
+  const frames=recorded
   const a=frames[91],b=frames[92]
   const p=sampleCord(a,b,0,(3.05-a.t)/(b.t-a.t))
   const xy=p.map(([x,y])=>[227+338*(x-p.at(-1)[0]),643-338*(y-p.at(-1)[1])])
@@ -100,9 +100,8 @@ test('3.05 s keeps the two tower junctions and the unjoined diagonal crossing',
   }
 })
 
-test('4.36 s retains the branch, two long sides and the short closing edge',
-  {skip:!existsSync(file)},()=>{
-  const {frames}=expandMotion(JSON.parse(readFileSync(file,'utf8')))
+test('4.36 s retains the branch, two long sides and the short closing edge',()=>{
+  const frames=recorded
   const a=frames[130],b=frames[131]
   const p=sampleCord(a,b,0,(4.36-a.t)/(b.t-a.t))
   const xy=p.map(([x,y])=>[318.8+338*(x-p.at(-1)[0]),665-338*(y-p.at(-1)[1])])
@@ -116,24 +115,25 @@ test('4.36 s retains the branch, two long sides and the short closing edge',
   assert.ok(Math.abs(length(p)-1.16)<1e-5)
 })
 
-test('no boundary jump in the corrected recording',{skip:!existsSync(file)},()=>{
-  const {frames}=expandMotion(JSON.parse(readFileSync(file,'utf8')))
+test('no boundary jump in the corrected recording',()=>{
+  const frames=recorded
+  const pad=(2*Math.max(...manifest.geometry.fingerRadiiMm)+manifest.cordDiameterMm)/1000
   for(let i=1;i<frames.length;i++){
     const a=frames[i-1],b=frames[i]
+    const ends=[sampleCord(a,b,0,0),sampleCord(a,b,0,1)]
+    const depths=ends.flat().map(p=>p[2])
+    const low=Math.min(...depths),high=Math.max(...depths)
+    assert.equal(a.strings.length,1)
     for(let h=0;h<=8;h++){
-      const curve=sampleCord(a,b,0,h/8)
+      const curve=h===0?ends[0]:h===8?ends[1]:sampleCord(a,b,0,h/8)
       assert.ok(Math.abs(length(curve)-1.16)<.00001,'length drift at '+i)
-      const depths=[...sampleCord(a,b,0,0),...sampleCord(a,b,0,1)].map(p=>p[2])
-      const low=Math.min(...depths),high=Math.max(...depths)
       // A roll can sweep outside the depth range of the two exposed
       // surfaces. The correction remains local to one inflated diameter.
-      const pad=(2*Math.max(...manifest.geometry.fingerRadiiMm)+manifest.cordDiameterMm)/1000
       assert.ok(curve.every(p=>p[2]>=low-pad && p[2]<=high+pad))
-      assert.equal(a.strings.length,1)
     }
     for(const t of [0,1]){
       const limit=sampleCord(a,b,0,t===0?1e-8:1-1e-8)
-      const pose=sampleCord(a,b,0,t)
+      const pose=ends[t]
       assert.ok(Math.abs(length(pose)-length(limit))<1e-6,'length jump at '+i)
       for(const p of pose)assert.ok(limit.some(q=>distance(p,q)<1e-6),'corner lost at '+i)
     }

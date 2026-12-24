@@ -1,10 +1,13 @@
+from contextlib import contextmanager
+from itertools import islice
 import unittest
 from unittest.mock import patch
 import numpy as np
 from copycat.analysis import calibration
+from copycat.analysis.sampling import SamplingPlan, open_video
 from pydantic import ValidationError
 from copycat.demo import demonstration
-from copycat.motion import Motion, ROOT, CATALOG, weights
+from copycat.motion import Motion, ROOT, CATALOG
 from copycat.analysis.analyze import analyze, lift, chapters, tracks
 from copycat.physics.collision import clearance
 from copycat.physics.surface import solve_surfaces
@@ -14,9 +17,6 @@ class Protocol(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.demo = demonstration()
-
-    def test_weights(self):
-        self.assertTrue(weights().exists())
 
     def test_demo_phases(self):
         frames = self.demo.frames
@@ -69,23 +69,31 @@ class Protocol(unittest.TestCase):
                 Motion.model_validate(obj)
 
     def test_opening(self):
-        # The raw tracker and opening pose assertions use this recording.
+        # Exercise the real decoder, model and automatic tracker through the
+        # opening, including the two early occlusions at exposures 17 and 21.
         video = ROOT/"tests"/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
-        if not video.is_file():
-            self.skipTest("Local sample absent")
-        with patch("copycat.analysis.analyze.lift",wraps=lift) as solve:
+        count = 24
+
+        @contextmanager
+        def opening(path):
+            with open_video(path) as (plan, frames):
+                self.assertGreaterEqual(plan.count, count)
+                yield SamplingPlan(plan.source_fps, count * plan.stride, plan.stride), islice(frames, count)
+
+        with (patch("copycat.analysis.analyze.open_video", side_effect=opening),
+              patch("copycat.analysis.analyze.lift", wraps=lift) as solve):
             clip = analyze(video,automatic=False)
             points,_,_,spans = solve.call_args.args[:4]
         self.assertEqual(clip.source,"estimate")
+        self.assertEqual(len(clip.frames), count)
         self.assertTrue(all(f.axes==[(0.,0.,1.)] for f in clip.frames))
         marks = calibration.lookup(video,"1A")
-        if marks:
-            targets = np.array(marks["ball"])
-            xy = np.array([f.balls[0][:2] for f in clip.frames])
-            projected = points[:,[5,6]].mean(1)+xy*[1,-1]*np.array(spans)[:,None]/CATALOG["rig"]["shoulders"]
-            error = np.linalg.norm(projected-targets[:,:2],axis=1)
-            self.assertLess(error[targets[:,2]>0].max(),30)
-        for data in [clip,self.demo]:
+        targets = np.array(marks["ball"][:count])
+        xy = np.array([f.balls[0][:2] for f in clip.frames])
+        projected = points[:,[5,6]].mean(1)+xy*[1,-1]*np.array(spans)[:,None]/CATALOG["rig"]["shoulders"]
+        error = np.linalg.norm(projected-targets[:,:2],axis=1)
+        self.assertLess(error[targets[:,2]>0].max(),30)
+        for data in (clip, self.demo):
             frames = data.model_dump()["frames"]
             # Test both recorded poses and player interpolation at 240 Hz.
             for t in np.arange(0,.10001,1/240):

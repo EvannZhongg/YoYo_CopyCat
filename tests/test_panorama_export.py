@@ -14,11 +14,11 @@ class PanoramaExport(unittest.TestCase):
         with TemporaryDirectory() as folder:
             movie = Path(folder) / "panorama.mp4"
             subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x32:rate=10",
-                            "-frames:v", "3", "-c:v", "libx264", str(movie)], check=True)
+                            "-frames:v", "3", "-c:v", "libx264", str(movie)], check=True, timeout=30)
             decode = [ffmpeg, "-hide_banner", "-i", str(movie), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-            original = subprocess.run(decode, capture_output=True, check=True).stdout
+            original = subprocess.run(decode, capture_output=True, check=True, timeout=30).stdout
             _tag_spherical(movie)
-            result = subprocess.run(decode, capture_output=True, check=True)
+            result = subprocess.run(decode, capture_output=True, check=True, timeout=30)
             self.assertEqual(len(original), 64 * 32 * 3 * 3)
             self.assertEqual(result.stdout, original)
             self.assertRegex(result.stderr, rb"(?im)^\s+spherical(?: mapping)?:\s+equirectangular")

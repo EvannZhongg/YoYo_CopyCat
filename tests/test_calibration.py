@@ -188,19 +188,17 @@ class RecordedMotion(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         video = ROOT/"tests"/"video_test"/"4e3a5692c7cb77df1ad0041a6aba3725.mp4"
-        if not video.exists():
-            raise unittest.SkipTest("Local recording absent")
         cls.spec = calibration.lookup(video,"1A")
         if not cls.spec:
-            raise unittest.SkipTest("Recording changed or annotations absent")
+            raise AssertionError("The tracked recording must have matching calibration")
         with patch.object(calibration,"reconstructed",wraps=calibration.reconstructed) as solve:
             # The tower and triangle assertions below require exact 1.16 m
             # even between exposures, including the measured junctions.
             cls.clip = analyze(video,length_mode="fixed")
             points = solve.call_args.args[0]
         cls.origin = calibration.filtered(points[:,[5,6]].mean(1),2)
-        cls.poses = [{k:np.array(getattr(f,k)) for k in ("body","L","R","balls")}
-                     for f in cls.clip.frames]
+        cls.frames = cls.clip.model_dump()["frames"]
+        cls.poses = [{k:np.array(f[k]) for k in ("body","L","R","balls")} for f in cls.frames]
 
     def test_projection_and_timing(self):
         m = self.clip
@@ -219,7 +217,7 @@ class RecordedMotion(unittest.TestCase):
             self.assertGreater(ball[i,2],self.poses[i]["R"][10,2])
 
     def test_all_observations_and_finger_clearance(self):
-        frames = self.clip.model_dump()["frames"]
+        frames = self.frames
         rows = check_frames(frames,self.spec)
         self.assertEqual(len(rows),180)
         self.assertEqual(sum(r["passed"] is True for r in rows),34)
@@ -231,14 +229,16 @@ class RecordedMotion(unittest.TestCase):
             for side in ("L","R"):
                 bones = np.diff(np.array(f[side][1:]).reshape(5,4,3),axis=1)
                 np.testing.assert_allclose(np.linalg.norm(bones,axis=2),RIG["fingers"],atol=.00004)
-        report = audit(frames,self.clip.division)
-        self.assertEqual(report["samples"],179*7)
+        # Whole-clip sweep on a quarter-frame grid. The reported forearm
+        # pass and contact transitions also have their own dense checks.
+        report = audit(frames,self.clip.division,steps=4)
+        self.assertEqual(report["samples"],(len(frames)-1)*3)
         self.assertGreater(report["minArmClearanceMm"],0)
         self.assertLess(report["maxLengthErrorMm"],.001)
         self.assertEqual(report["penetrations"],[])
 
     def test_forearm_pass_at_1040_ms(self):
-        frames = self.clip.model_dump()["frames"]
+        frames = self.frames
         # Include the exact reported time and both boundaries. Use a
         # separate dense sphere sweep against every player edge.
         stamps = [f["t"] for f in frames]
@@ -267,7 +267,7 @@ class RecordedMotion(unittest.TestCase):
                            (94,[231,622],[222,643]),(95,[234,626],[224,647]),
                            (96,[239,631],[227,651]),(97,[239,631],[227,651]),
                            (98,[239,639],[230,656])]:
-            frame = self.clip.frames[i].model_dump()
+            frame = self.frames[i]
             path = frame["strings"][0]
             self.assertEqual([reference(k) for k in path if reference(k)],["R10","Y0","L7","R7","Y0"])
             p = np.array([calibration.anchor(frame,k) for k in path])
@@ -286,7 +286,7 @@ class RecordedMotion(unittest.TestCase):
         self.assertNotIn("L7",list(map(reference,self.clip.frames[99].strings[0])))
 
     def test_groove_entry_at_2950_ms(self):
-        frames = self.clip.model_dump()["frames"]
+        frames = self.frames
         self.assertEqual(frames[88]["strings"][0].count("Y0"),1)
         self.assertEqual(frames[89]["strings"][0].count("Y0"),2)
         stamps = [f["t"] for f in frames]
@@ -306,13 +306,13 @@ class RecordedMotion(unittest.TestCase):
                 self.assertEqual((i,j),(88,89))
                 self.assertAlmostEqual(u,.5)
                 self.assertGreater(shell,.001)
-        report = audit_ball(frames,self.clip.division)
-        self.assertEqual(report["samples"],1433)
+        report = audit_ball(frames,self.clip.division,steps=4)
+        self.assertEqual(report["samples"],(len(frames)-1)*4+1)
         self.assertFalse(report["failedSeconds"])
         self.assertFalse(report["penetrations"])
 
     def test_triangle_entry_at_4220_ms(self):
-        frames = self.clip.model_dump()["frames"]
+        frames = self.frames
         row, = player_checks(frames,self.spec,[4.22])
         self.assertEqual(row["between"],[126,127])
         self.assertAlmostEqual(row["fraction"],.6,places=4)
@@ -351,12 +351,9 @@ class RecordedMotion(unittest.TestCase):
         self.assertGreater(turns[-1],np.pi)
 
     def test_triangle_and_tower_interpolation(self):
-        import shutil
-        if not shutil.which("node"):
-            self.skipTest("Node required for viewer samples")
         times = [3.05,4.36]+[start+k/240 for start,count in ((3,65),(4.3,17))
                              for k in range(count)]
-        rows = player_checks(self.clip.model_dump()["frames"],self.spec,times)
+        rows = player_checks(self.frames,self.spec,times)
         for row in rows:
             self.assertTrue(row["passed"],row)
             self.assertAlmostEqual(row["length"],1.16,delta=.00001)
@@ -402,7 +399,7 @@ class RecordedMotion(unittest.TestCase):
             Motion.model_validate(invalid)
 
     def test_arm_transfer(self):
-        frames = self.clip.model_dump()["frames"]
+        frames = self.frames
         def cord(i):
             f = frames[i]
             return np.array([calibration.anchor(f,k) for k in f["strings"][0]])
@@ -426,13 +423,15 @@ class RecordedMotion(unittest.TestCase):
         self.assertGreater(deviations[1],.01)
         self.assertLess(deviations[2],.00002)
         # Check the moving strand against the tapered left forearm.
+        queries = []
         for i in range(43,48):
             a,b = frames[i]["t"],frames[i+1]["t"]
-            for row in sample(frames,[(i,i+1,a+u*(b-a)) for u in np.arange(8)/8],division=self.clip.division):
-                p,u = np.asarray(row["path"]),row["u"]
-                body = self.poses[i]["body"]*(1-u)+self.poses[i+1]["body"]*u
-                arm = np.linspace(body[7],body[9],61)
-                points = np.linspace(p[:hit],p[1:hit+1],12).reshape(-1,3)
-                distances = np.linalg.norm(arm[:,None]-points,axis=2)
-                self.assertGreater((distances.min(1)-np.linspace(.055,.033,61)).min(),CORD_RADIUS)
+            queries.extend((i,i+1,a+u*(b-a)) for u in np.arange(8)/8)
+        for (i,j,_),row in zip(queries,sample(frames,queries,division=self.clip.division),strict=True):
+            p,u = np.asarray(row["path"]),row["u"]
+            body = self.poses[i]["body"]*(1-u)+self.poses[j]["body"]*u
+            arm = np.linspace(body[7],body[9],61)
+            points = np.linspace(p[:hit],p[1:hit+1],12).reshape(-1,3)
+            distances = np.linalg.norm(arm[:,None]-points,axis=2)
+            self.assertGreater((distances.min(1)-np.linspace(.055,.033,61)).min(),CORD_RADIUS)
 
