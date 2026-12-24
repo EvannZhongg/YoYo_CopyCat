@@ -16,7 +16,7 @@ from copycat.physics.torso import arm_torso_gap
 from copycat.checks.ballcheck import audit_ball, clearance, inspect_surface
 from copycat.playback import sample
 from copycat.checks.review import player_checks
-from calibration_projects import layered_projects
+from calibration_projects import layered_projects, single_plan
 
 
 def depth_bounds(frame, behind, radius):
@@ -45,6 +45,14 @@ def depth_bounds(frame, behind, radius):
         else:
             lo = max(lo,(z+dz).max())
     return lo,hi
+
+
+def line_plan(rows):
+    return single_plan(dict(division="1A",name="test",fps=30,sha256="a"*64,
+        ball=[[0,0,1]]*2,pixelsPerMeter=1,observations=rows,cordLength=1.,
+        depth=[dict(frame=0,shoulderYawDeg=0,rightZ=0,leftZ=0,ballZ=[0])],
+        grips=[[0,0,0,0,0]],steps=[dict(startFrame=0,title="test",note="test")],
+        axle=dict(axis=[0,0,1],evidence="test",turns=[]),routes=[dict(startFrame=0,nodes=["R10","Y0"])]))
 
 
 class Tracking(unittest.TestCase):
@@ -77,7 +85,7 @@ class Tracking(unittest.TestCase):
         spec = dict(ball=[[0,0,1]]*2,pixelsPerMeter=1,observations=marks)
         f = dict(t=0,balls=[[0,0,0]],strings=[[[20,0,0],[0,0,0]]])
         validate_observations(spec,2)
-        rows = check_frames([f,f],spec)
+        rows = check_frames([f,f],line_plan(marks))
         self.assertEqual(rows[0]["edges"],[20])
         self.assertIsNone(rows[0]["passed"])
         self.assertNotIn("extra",rows[0])
@@ -121,8 +129,8 @@ class Tracking(unittest.TestCase):
         self.assertAlmostEqual(extra,19)
         f = dict(t=0,balls=[a+[0]],strings=[[a+[0],b+[0],[50,-19,0],a+[0]]])
         with self.assertRaisesRegex(ValueError,"线位超限"):
-            enforce([f],dict(ball=[[0,0,1]],pixelsPerMeter=1,observations=[
-                dict(frame=0,status="visible",limit=3,lines=[[a,b]],masks=[])]))
+            enforce([f,f],line_plan([dict(frame=i,status="visible",limit=3,lines=[[a,b]],masks=[])
+                                      for i in range(2)]))
 
     def test_review_queue_tracks_missing_contrast(self):
         image = np.zeros((60,120),np.uint8)
@@ -207,7 +215,7 @@ class RecordedMotion(unittest.TestCase):
         np.testing.assert_allclose([f.t for f in m.frames],np.arange(180)/30,atol=1e-6)
         ball = np.array([f.balls[0] for f in m.frames])
         xy = self.origin+ball[:,:2]*[1,-1]*self.spec["pixelsPerMeter"]
-        np.testing.assert_allclose(xy,np.asarray(self.spec["ball"])[:,:2],atol=.005)
+        np.testing.assert_allclose(xy,np.asarray(self.spec.ropes[0]["ball"])[:,:2],atol=.005)
         self.assertEqual([i for i,f in enumerate(m.frames) if not f.confidence[0]],[17,21,46])
         self.assertLess(abs(np.diff(ball[:,2])).max(),.05)
         self.assertLess(np.linalg.norm(np.diff(ball,axis=0),axis=1).max(),.22)
@@ -362,7 +370,7 @@ class RecordedMotion(unittest.TestCase):
 
     def test_rig_and_clearance(self):
         visibility = [set() for _ in self.poses]
-        for start,stop,side in self.spec["behind"]:
+        for start,stop,side in self.spec.ropes[0]["behind"]:
             for row in visibility[start:stop+1]:
                 row.add(side)
         for i,a in enumerate(self.poses):
@@ -386,7 +394,7 @@ class RecordedMotion(unittest.TestCase):
             self.assertEqual(f.wound,[0.])
             self.assertEqual(len(f.strings),1)
             self.assertEqual((f.strings[0][0],f.strings[0][-1]),("R10","Y0"))
-            self.assertAlmostEqual(f.cord_length(0),self.spec["cordLength"],delta=.00001)
+            self.assertAlmostEqual(f.cord_length(0),self.spec.ropes[0]["cordLength"],delta=.00001)
         invalid = self.clip.model_dump()
         invalid["frames"][46]["strings"][0].insert(2,(.4,-.4,.6))
         with self.assertRaisesRegex(ValueError,"总长不守恒"):

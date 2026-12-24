@@ -84,26 +84,28 @@ class OffstringCalibration(unittest.TestCase):
 
     def plan(self, paths, **options):
         ledger = dict(sha256="a"*64, fps=30, observations=[
-            dict(frame=i, status="uncertain", lines={}, ball=[120,140,.8])
+            dict(frame=i, status="uncertain", lines={}, balls=[[120,140,.8]])
             for i in range(len(paths))])
-        marks = dict(division="4A", name="离绳试算", observationsSha256="b"*64,
+        marks = dict(version="yoyo-calibration/2",division="4A", name="离绳试算", observationsSha256="b"*64,
                      cases={"free":dict(evidence="对照球槽进出")}, grips=[[0,10,20,100,80]],
-                     depth=[dict(frame=0, shoulderYawDeg=0, rightZ=.2, leftZ=.2, ballZ=.3)],
+                     depth=[dict(frame=0, shoulderYawDeg=0, rightZ=.2, leftZ=.2, ballZ=[.3])],
                      steps=[dict(startFrame=0, title="抛球", note="托指保持绳尾")],
-                     axle=dict(axis=[0,0,1], turns=[], evidence="正面圆杯"),
+                     tracks=[dict(axle=dict(axis=[0,0,1], turns=[], evidence="正面圆杯"),
                      guides={"FREE":[[0,120,180]]},
-                     routes=[dict(startFrame=i, nodes=path) for i,path in enumerate(paths)])
-        return compile_calibration(ledger, marks | options, dict(pixelsPerMeter=300, cordLength=1.))[2]
+                     routes=[dict(startFrame=i, nodes=path) for i,path in enumerate(paths)])])
+        for k,v in options.items():
+            (marks if k in ("division","legLifts") else marks["tracks"][0])[k] = v
+        return compile_calibration(ledger, marks, dict(pixelsPerMeter=300, tracks=[dict(cordLength=1.)]))[2]
 
     def test_flight_catch_and_release(self):
         tip = dict(type="support", joint="L7", along=.5, side="auto", layer=0, evidence="绳从指尖引出")
         plan = self.plan([["R10","FREE"], ["R10",tip], ["R10","Y0",tip],
                           ["R10","Y0","FREE"], ["R10","FREE"]])
-        self.assertEqual(plan.rope.routes[2], ["R10","Y0","L7"])
-        self.assertEqual(plan.rope.supports[1], [dict(joint="L7", along=.5, side="auto", layer=0)])
-        self.assertEqual(plan.rope.supports[3], [])
-        self.assertEqual(plan.rope.tags, ["normal"]*5)
-        np.testing.assert_allclose(plan.rope.wound, 0)
+        self.assertEqual(plan.ropes[0].routes[2], ["R10","Y0","L7"])
+        self.assertEqual(plan.ropes[0].supports[1], [dict(joint="L7", along=.5, side="auto", layer=0)])
+        self.assertEqual(plan.ropes[0].supports[3], [])
+        self.assertEqual(plan.ropes[0].tags, ["normal"]*5)
+        np.testing.assert_allclose(plan.ropes[0].wound, 0)
 
     def test_tip_depth_survives_axle_release_only_where_marked(self):
         paths = [["R10","Y0","FREE"],["R10","FREE"],["R10","FREE"]]

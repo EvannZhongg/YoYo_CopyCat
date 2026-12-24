@@ -1,6 +1,5 @@
 """Temporal behaviour of the free span at a finger pickup or release."""
 from copy import deepcopy
-from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -33,7 +32,7 @@ def example():
     # The other leg already explains the horizontal observation.
     row = dict(lines=[[[120,100],[240,100]]],status="partial")
     class Spec(dict):
-        rope = SimpleNamespace(supports=marks)
+        supports = marks
         fit_observations = [row]*6
     spec = Spec(pixelsPerMeter=500,ball=[[240,100,1]]*6)
     return frames,spec,records
@@ -118,7 +117,7 @@ class TestTransition(unittest.TestCase):
         backward = deepcopy(frames[::-1])
         groove = Groove.for_division("1A")
         fit_transitions(frames,0,[1.4]*6,spec,records,groove)
-        spec.rope.supports.reverse()
+        spec.supports.reverse()
         for i,f in enumerate(backward):
             f["t"] = i/30
         fit_transitions(backward,0,[1.4]*6,spec,{5-i:v for i,v in records.items()},groove)

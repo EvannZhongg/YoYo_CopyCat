@@ -26,7 +26,7 @@ def runtime_files():
         yield motion
         yield video
         project = ROOT / "calibrations" / digest(video)
-        for layer in ("observations", "hypotheses", "constraints", "candidates", "paired"):
+        for layer in ("observations", "hypotheses", "constraints", "candidates"):
             path = project / (layer + ".json")
             if path.is_file():
                 yield path

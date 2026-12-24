@@ -1,6 +1,6 @@
 # 诊断与验收
 
-按[校验与抽查](../SKILL.md#校验与抽查)生成报告。`diagnose` 只读动作。`review` 使用相同原片、标定、采样时钟和回放，增加逐球轴向与支点审计。高帧率原片按分析步长抽帧。三栏视频依次为原片、观测和回投，双绳则为原片和两条绳各自的回投。
+按[校验与抽查](../SKILL.md#校验与抽查)生成报告。`diagnose` 只读动作。`review` 使用相同原片、标定、采样时钟和回放，增加逐球轴向与支点审计。高帧率原片按分析步长抽帧。三栏视频依次为原片、观测和回投，双绳则为原片、观测和两条绳各自的回投。
 
 两种报告共用 `sourceFrames`、`ropes` 和几何指标。`--substeps` 取 2–128。`--at` 可列多个秒数，需配合 `--report`，时间不能超过 `frames[-1].t`。`player[].between` 和 `fraction` 给出相邻帧号和插值比例。先查对应能力，再[按顺序定位问题](#按顺序定位问题)。
 
@@ -15,9 +15,11 @@
 3. 配重接近手腕时，从 CW 追到首个支点，结合前后出线检查[掌面](#掌面与手腕)及[手指](#手指与绳股)。`ballSurface.handSweepReview` 与 `fingerSweepReview` 检查的是绘制绳。报告不提供手与配重的数值净距，需对照原片与侧视回放核实夹持、放开和接回，遮挡时标为未确认。
 4. 中间搭轴和绳尾都可能经过 Y0。逐股查搭线到轴承的距离与脱轴前后的出线，整绳最小净距不能证明中途搭轴。核对绕手方向时按同一视角跟踪球心相对支点的运动，槽内转角不能代表绕手角或配重自旋。
 
+源帧的 `strandReview` 列出中心线仍有重叠的帧。查看 `sourceFrames[].strandOverlaps` 中的绳号对、边号对和重叠毫米数。绳号相同表示自碰撞。两处最近点恰好引用同一球轴时，`sharedAxle` 给出球号。共轴等有意共点可能触发提示，结合实际绘制路径判断。
+
 ## 双绳检查
 
-双绳报告的 `coverage.verificationStatus` 为 `unavailable`，原因是 `noLineObservations`。逐绳目检回投，不能用 `compare-reviews`。在[双球分析](DUAL.md)中，`player` 每个时刻有两行，按 `cord` 区分。核对 `ballSweep` 及 `ballSurface.pairs` 四种组合。样本数包含两根绳，不能当作视频帧数。对 [连续回旋](DUAL.md#连续回旋)，在每次换向前后比对两条绳各自的 `phase`、`wound` 和 `unresolved`。
+双绳也可用 `compare-reviews`。按 cord、lineId 和 span 复核，缺少可验收的描线时为 unchecked。在[双球分析](DUAL.md)中，`player` 每个时刻有两行，按 `cord` 区分。核对 `ballSweep` 及 `ballSurface.pairs` 四种组合。样本数包含两根绳，不能当作视频帧数。对 [连续回旋](DUAL.md#连续回旋)，在每次换向前后比对两条绳各自的 `phase`、`wound` 和 `unresolved`。
 
 对照 `validate-calibration` 与 `diagnose` 的 `crossMountRuns`。每段 `startFrame` 至 `endFrame` 含首尾，`cords` 列出经过对方球轴的绳序，0 对应 R10，1 对应 L10，空数组表示该段没有跨轴。检查两段之间的空帧及换股时是否有一根绳持续搭轴。与 `interlockGaps` 分开读，只拿到动作文件时也能查跨轴。
 
@@ -82,7 +84,7 @@
 
 ### 定位直股扭曲
 
-仅分层。先看 `review` 的 `straight.review`，按帧和从绳头起的股序查找，均从 0 开始。即使一条线落在另一股附近，也要看同股的结果。
+先看 `review` 的 `straight.review`，按帧和从绳头起的股序查找，均从 0 开始。即使一条线落在另一股附近，也要看同股的结果。
 
 | 观察结果 | 复核方向 |
 | --- | --- |
@@ -144,7 +146,7 @@
 
 ## 比较两版原片验收报告
 
-仅分层工程。compare-reviews 的两个输入都必须是 `review --report` 写出的完整报告。直接传入动作 JSON、diagnose 几何报告或对照视频会失败。两份动作须对应同一原片、组别和时间轴。核对支点时用各自的假设，建议两版使用相同的 --substeps。
+compare-reviews 的两个输入都必须是 `review --report` 写出的完整报告。直接传入动作 JSON、diagnose 几何报告或对照视频会失败。两份动作须对应同一原片、组别和时间轴。核对支点时用各自的假设，建议两版使用相同的 --substeps。
 
 按[双假设示例](CANDIDATES.md#同一份观测两种解释)用相同参数分别生成两份分层报告后执行。
 

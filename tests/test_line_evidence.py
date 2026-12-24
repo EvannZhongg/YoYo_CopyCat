@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from copycat.analysis.calibration_spec import CalibrationPlan
+from calibration_projects import single_plan
 from copycat.checks.linecheck import check_frames, enforce
 from copycat.checks.review import audit_supports, line_annotation, line_coverage
 from copycat.checks.straight import check_straight, match_straight
@@ -21,11 +21,11 @@ def plan(lines, hints=None, *, visible=False, route=("R10","L7","Y0"), division=
         row.update(status="visible", limit=2, masks=[])
     if hints is not None:
         row["lineHints"] = hints
-    return CalibrationPlan(dict(
+    return single_plan(dict(
         division=division, name="sample", sha256="a"*64, fps=30, pixelsPerMeter=100,
         cordLength=3, ball=[[100,200,1]]*2, grips=[[0,0,100,100,100]],
         steps=[dict(startFrame=0,title="sample",note="sample")],
-        depth=[dict(frame=0,shoulderYawDeg=0,rightZ=0,leftZ=0,ballZ=0)],
+        depth=[dict(frame=0,shoulderYawDeg=0,rightZ=0,leftZ=0,ballZ=[0])],
         axle=dict(axis=[0,0,1],evidence="front",turns=[]),
         routes=[dict(startFrame=0,nodes=route)],
         observations=[dict(row,frame=i) for i in range(2)], **geometry))
@@ -49,7 +49,7 @@ class LineEvidence(unittest.TestCase):
         wrong = [[10,100],[10,180]]
         spec = plan([HORIZONTAL,wrong],[dict(use="review")]*2,visible=True)
         frames = [frame(),frame()]
-        self.assertFalse(match_straight(frames[0],spec,0))
+        self.assertFalse(match_straight(frames[0],spec.ropes[0],0))
         enforce(frames,spec)
         row = check_frames(frames,spec)[0]
         self.assertFalse(row["passed"])
@@ -81,7 +81,7 @@ class LineEvidence(unittest.TestCase):
     def test_player_without_visit_indices_does_not_certify_span_assignment(self):
         hints = [dict(use="review",span=1,evidence="second leg"),{}]
         spec = plan([HORIZONTAL,VERTICAL],hints,visible=True)
-        row = dict(between=[0,0],fraction=0.)
+        row = dict(cord=0,between=[0,0],fraction=0.)
         line_annotation(spec)(row,np.array([[0.,0.,0.],[1.,0.,0.],[1.,-1.,0.]]),[1.,-1.,0.])
         self.assertTrue(row["pathPassed"])
         self.assertIsNone(row["passed"])
@@ -95,18 +95,18 @@ class LineEvidence(unittest.TestCase):
         row = check_frames([f,f],spec)[0]
         self.assertTrue(row["passed"])
         self.assertEqual(row["lineEvidence"][0]["spanErrorPx"],0)
-        self.assertEqual(set(match_straight(f,spec,0)),{0})
+        self.assertEqual(set(match_straight(f,spec.ropes[0],0)),{0})
         span, = check_straight([f],spec)["review"]
         self.assertEqual((span["from"],span["to"],span["reason"]),("R10","FREE","matched"))
-        self.assertEqual(audit_supports([f,f],spec.rope,0),[])
+        self.assertEqual(audit_supports([f,f],spec.ropes[0],0),[])
         stale = frame("R10","L7")
         self.assertFalse(check_frames([f,stale],spec)[1]["passed"])
-        self.assertEqual(audit_supports([f,stale],spec.rope,0)[0]["frame"],1)
+        self.assertEqual(audit_supports([f,stale],spec.ropes[0],0)[0]["frame"],1)
 
     def test_offstring_player_projects_from_moving_ball_instead_of_held_tip(self):
         spec = plan([HORIZONTAL],division="4A",visible=True,route=["R10","L7"],paired=[[0,1]])
-        spec["ball"][1] = [140,160,1]
-        row = dict(between=[0,1],fraction=.5)
+        spec.ropes[0]["ball"][1] = [140,160,1]
+        row = dict(cord=0,between=[0,1],fraction=.5)
         line_annotation(spec)(row,np.array([[0.,0.,0.],[1.,0.,0.]]),[1.2,-.8,.1])
         self.assertTrue(row["passed"])
         self.assertEqual(row["pixels"],HORIZONTAL)
@@ -114,10 +114,10 @@ class LineEvidence(unittest.TestCase):
     def test_free_flight_does_not_pull_a_marked_strand_with_the_ball(self):
         def solve(dy):
             spec = plan([[[20,90],[80,90]]],division="4A",route=["R10","L7"])
-            spec["ball"][0][1] -= 100*dy
+            spec.ropes[0]["ball"][0][1] -= 100*dy
             f = frame("R10",[.5,0.,0.],"L7")
             f["balls"][0][1] += dy
-            settle([f],0,[3.],{0:set()},spec,groove=Groove.for_division(spec["division"]))
+            settle([f],0,[3.],{0:set()},spec.ropes[0],groove=Groove.for_division(spec["division"]))
             return f["strings"][0][1][1]
         self.assertGreater(solve(0.),.01)
         self.assertAlmostEqual(solve(0.),solve(.5))
@@ -125,7 +125,7 @@ class LineEvidence(unittest.TestCase):
     def test_repeated_visits_disambiguated_only_by_confirmed_line(self):
         route = ["R10","Y0","L7","Y0"]
         def locked(hint):
-            return set(match_straight(frame(*route),plan([VERTICAL],[hint],route=route),0))
+            return set(match_straight(frame(*route),plan([VERTICAL],[hint],route=route).ropes[0],0))
         second = dict(span=2,evidence="return leg")
         self.assertEqual(locked({}),set())
         self.assertEqual(locked(second),{2})
@@ -138,7 +138,7 @@ class LineEvidence(unittest.TestCase):
             f = frame("R10",[.5,0.,0.],"L7",[.5,0.,0.],"Y0")
             f["balls"][0] = [0.,0.,0.]
             spec = plan([[[120,190],[180,190]]],[hint])
-            settle([f],0,[3.],{0:set()},spec,groove=Groove.for_division(spec["division"]))
+            settle([f],0,[3.],{0:set()},spec.ropes[0],groove=Groove.for_division(spec["division"]))
             return [f["strings"][0][j][1] for j in (1,3)]
         leg = dict(span=1,evidence="return")
         self.assertEqual(solve(dict(leg,use="review")),[0.,0.])

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from copycat.analysis.calibration_spec import CalibrationPlan
+from calibration_projects import single_plan
 from copycat.physics.cord import Groove, anchor, arc, constrain, fit_slack, fit_trace
 from copycat.physics.armcord import arm_gaps, project
 from copycat.physics.surface import recheck_arms
@@ -53,22 +53,22 @@ class RopeDynamics(unittest.TestCase):
                   for t,y in zip((0.,.04,.1),(.1,-.1,.1))]
         budgets = [arc(positions(f))[-1] for f in frames]
         marks = dict(status="partial",lines=[[[0,200],[100,150],[200,200]]])
-        spec = CalibrationPlan(dict(
+        spec = single_plan(dict(
             sha256="a"*64,division="1A",fps=30,name="bend",pixelsPerMeter=500,
             cordLength=budgets[0],lengthMode="fixed",ball=[[200,200,1]]*3,
             grips=[[0,0,200,200,0]],axle=dict(axis=[0,0,1],evidence="front",turns=[]),
             observations=[dict(marks,frame=0),dict(frame=1,status="not_visible",lines=[]),
                           dict(marks,frame=2)],
-            depth=[dict(frame=0,shoulderYawDeg=0,rightZ=0,leftZ=0,ballZ=0)],
+            depth=[dict(frame=0,shoulderYawDeg=0,rightZ=0,leftZ=0,ballZ=[0])],
             steps=[dict(startFrame=0,title="test",note="test")],
             routes=[dict(startFrame=0,nodes=["R10","Y0"])]))
         locks = {i:set() for i in range(3)}
         groove = Groove.for_division("1A")
         seed = copy.deepcopy(frames)
         with patch("copycat.physics.dynamics._refine_windows"):
-            settle(seed,0,budgets,locks,spec,groove=groove)
+            settle(seed,0,budgets,locks,spec.ropes[0],groove=groove)
         self.assertLess(positions(seed[1])[1,1],0.)
-        settle(frames,0,budgets,locks,spec,groove=groove)
+        settle(frames,0,budgets,locks,spec.ropes[0],groove=groove)
         for f,budget in zip(frames,budgets):
             self.assertGreater(positions(f)[1,1],.09)
             self.assertAlmostEqual(arc(positions(f))[-1],budget,delta=1e-6)

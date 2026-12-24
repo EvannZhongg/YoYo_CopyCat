@@ -181,6 +181,23 @@ LEG_SHELLS = np.vstack((LEG_RADII[:,[0,0]],LEG_RADII))
 LOWER_PARTS = ("LThigh","RThigh","LShin","RShin")*2+("LShoe","RShoe","pelvis","waist")
 LOWER_BODY = slice(len(LIMBS),len(LIMBS)+len(LOWER_PARTS))
 TORSO = slice(LOWER_BODY.stop,-2)
+_ELLIPSOID_RATIO = min(min(r)/max(r) for r in (RIG["shoeRadii"],RIG["pelvisRadii"],RIG["waistRadii"]))
+
+
+def body_step_limits(gaps,margin):
+    """Per-knot displacement that cannot change any active contact plane.
+
+    Every point on an edge moves at most as far as its faster endpoint.
+    Capsule distances and chest plane margins can decrease by at most that
+    amount. For an ellipsoid, bound the scaled closest distance using the
+    longest axis, then convert back conservatively using the shortest.
+    An edge already inside the margin may only reuse its planes at rest.
+    """
+    safe = gaps.min(axis=0)
+    shells = gaps[LOWER_BODY.start+len(LEG_SHELLS):LOWER_BODY.stop].min(axis=0)
+    safe = np.minimum(safe,(shells+CORD_RADIUS)*_ELLIPSOID_RATIO-CORD_RADIUS)
+    safe = np.maximum(0.,safe-margin-1e-8)
+    return np.minimum(np.r_[np.inf,safe],np.r_[safe,np.inf])
 
 
 def _ellipsoid_gap(center,axes,radii,p):

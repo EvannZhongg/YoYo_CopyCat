@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from math import isclose
 from typing import Annotated, Literal
 
-from pydantic import TypeAdapter, Field, StrictFloat, StrictInt, model_validator
+from pydantic import Field, StrictFloat, StrictInt, model_validator
 
 from copycat.physics.armcord import WRAP_SEGMENTS, WRIST_SEGMENTS
 from copycat.physics.cord import INTERLOCK_PROFILE
@@ -13,9 +13,6 @@ from copycat.motion import (DIVISIONS, FingerJoint, LengthMode, MotionName, Phas
                             one_contact_change, support_parameters, support_stacks)
 
 CALIBRATED = tuple(k for k,v in DIVISIONS.items() if v["calibrationMode"])
-LAYERED = tuple(k for k in CALIBRATED if DIVISIONS[k]["calibrationMode"] == "layered")
-PAIRED = tuple(k for k in CALIBRATED if DIVISIONS[k]["calibrationMode"] == "paired")
-
 Index = Annotated[StrictInt, Field(ge=0)]
 Number = StrictFloat
 Positive = Annotated[Number, Field(gt=0)]
@@ -31,7 +28,8 @@ GripSample = tuple[Index, Number, Number, Number, Number]
 Evidence = Annotated[str, Field(pattern=r"\S")]
 VisitId = Annotated[str, Field(pattern=r"^\S{1,64}$")]
 FINGERS = {f"{side}{i}" for side in "LR" for i in range(1,21)}
-PINS = FINGERS | {"Y0"}
+AXLES = {f"Y{k}" for k in range(max(d["count"] for d in DIVISIONS.values()))}
+PINS = FINGERS | AXLES
 RELEASE_ANCHORS = PINS | {"L0", "R0"}
 
 
@@ -41,6 +39,7 @@ class FitPolicy(Record):
 
 
 class LineHint(FitPolicy):
+    cord: Index = 0
     between: tuple[VisitId, VisitId] | None = None
     span: Index | None = Field(None, description="从绳头起零基物理股序，不确定时省略")
     evidence: Evidence | None = None
@@ -69,7 +68,7 @@ class Observation(Record):
 
 class ReleaseGuide(Record):
     type: Literal["releaseGuide"]
-    anchor: str = Field(pattern=r"^([LR]([0-9]|1[0-9]|20)|Y0)$")
+    anchor: str = Field(pattern=r"^([LR]([0-9]|1[0-9]|20)|Y[0-9]+)$")
 
 
 class FingerSupport(Record):
@@ -101,6 +100,7 @@ def visit_ref(node):
 
 
 class RouteKey(Record):
+    evidence: Evidence | None = None
     startFrame: Index
     ids: list[VisitId] | None = Field(None, description="按材料顺序标识端点、手指、球轴和 arm 的每次经过")
     nodes: list[RouteNode] = Field(min_length=2, max_length=64,
@@ -121,19 +121,17 @@ class DepthKey(Record):
     shoulderYawDeg: Number
     rightZ: Number
     leftZ: Number
-    ballZ: Number
+    ballZ: list[Number] = Field(min_length=1, description="按 Y0、Y1 顺序的球心深度（米）")
+    weightZ: Number | None = None
 
 
-class DepthOrder[Reference](Record):
+class DepthOrder(Record):
     start: Index
     end: Index
-    relativeTo: Reference = Field(description="Y0 的深度参照物，按标定模式选用握点、配重或 Y1")
+    relativeTo: Literal["L","R","CW","Y1"] = Field(description="Y0 的深度参照物，按组别能力选用握点、配重或 Y1")
     side: Literal["front", "back"] = Field(description="球心相对参照物的深度，front 朝镜头（+Z）")
     minGapMm: Positive = Field(1., description="两点沿 Z 轴的最小间距，单位毫米")
     evidence: Evidence
-
-
-GripDepthOrder = DepthOrder[Literal["L", "R", "CW"]]
 
 
 class StepKey(Record):
@@ -230,87 +228,87 @@ class Occlusion(Record):
     behind: list[tuple[Index, Index, Literal["L", "R", "head"]]] = []
 
 
-class Kinematics(ArmPose, Occlusion):
+class WristWrap(Record):
+    type: Literal["wrist"]
+    side: Side
+    keys: list[tuple[Index, TrackScore, Number, Number]] = Field(min_length=1,
+        description="[帧, 从腕到肘的比例, 入绳角, 出绳角]。上方向叉乘肘至腕向量为零度，绕肘至腕轴按右手定则连续展开角度")
+    evidence: Evidence
+
+    @model_validator(mode="after")
+    def check_sweep(self):
+        direction = self.keys[0][3]-self.keys[0][2]
+        for i,_,a,b in self.keys:
+            if not 0 < abs(b-a) < 360 or direction*(b-a)<=0:
+                raise ValueError(f"第 {i} 帧绕腕包角须同向且大于零、小于一圈")
+        return self
+
+
+class Interlock(Record):
+    name: VisitId
+    pixels: GuideTrack = Field(
+        min_length=1, description="每行给帧号和两绳共同折返点的像素坐标。首末帧之间连续相扣，中间缺少观测或局部脱指时仍保持相扣")
+    upperFront: Side = Field(description="上侧交点靠镜头的绳，按系绳手 R 或 L 标识")
+    evidence: Evidence = Field(description="说明入套、保持及脱出的依据，注明遮挡期间的估计")
+
+
+class CrossMount(Record):
+    start: Index = Field(description="球间跨轴短股首次成立的帧，含本帧")
+    end: Index = Field(description="仍有跨轴短股的末帧，含本帧")
+    evidence: Evidence = Field(description="说明两球间短股的形成、保持、换股及脱出依据，注明遮挡和推断")
+
+
+class Kinematics(ArmPose):
     name: MotionName
-    axle: AxlePlan
     steps: Steps
-    guides: dict[VisitId, GuideTrack] = {}
-    bodyWraps: dict[VisitId, Annotated[NeckWrap | ElbowWrap | ThighWrap, Field(discriminator="type")]] = {}
     legLifts: dict[Side, LegLift] = {}
-    curves: list[str] = []
+    fingerPoses: list[FingerPose] = []
+    depth: list[DepthKey] = Field(min_length=1)
 
 
 class MaterialSettings(Record):
     pixelsPerMeter: Positive
-    cordLength: Positive = Field(le=5, description="整根材料长度（米），包括卷绕量")
     lengthMode: LengthMode = "adaptive"
     paired: list[tuple[Index, Index]] = []
 
 
-class CommonSpec(VideoClock, Kinematics, MaterialSettings):
-    straightSpans: list[StraightSpan] = []
-    depthOrder: list[GripDepthOrder] = []
-    observations: list[Observation]
-    ball: BallTrack
-    grips: list[GripSample] = Field(
-        min_length=1, description="[帧, 右 x, 右 y, 左 x, 左 y]，单位像素")
-    phases: list[PhaseKey] = Field(default_factory=lambda: [PhaseKey(endFrame=0, phase="normal", woundM=0)], min_length=1)
-
-    def solver_input(self):
-        data = self.model_dump(mode="json", exclude_none=True)
-        data["depth"] = [[r.frame, r.shoulderYawDeg, r.rightZ, r.leftZ, r.ballZ] for r in self.depth]
-        return data
+class Relations(Record):
+    depthOrder: list[DepthOrder] = []
+    interlocks: list[Interlock] = []
+    crossMounts: list[CrossMount] = []
 
 
-class TiedGeometry(Record):
+class Geometry(Occlusion):
+    axle: AxlePlan
+    guides: dict[VisitId, GuideTrack] = {}
+    bodyWraps: dict[VisitId, Annotated[NeckWrap | ElbowWrap | ThighWrap | WristWrap, Field(discriminator="type")]] = {}
+    curves: list[VisitId] = []
     guideDepthMm: list[tuple[Index, dict[str, Number]]] = Field(
-        default_factory=list, description="逐帧相对球心的深度差（毫米，正值朝镜头）。实测区间标内部折点，非实测区间仅可标自由绳尾 FREE")
+        default_factory=list, description="逐帧相对球心的深度差（毫米，正值朝镜头）。实测区间标内部折点，非实测区间可标双绳局部导向点或自由绳尾 FREE")
     armContact: list[tuple[Index, Annotated[Number, Field(ge=0, le=1)], Number]] | None = None
     armTransfers: list[ArmTransfer] = []
     fingerReturns: list[FingerReturn] = []
-    fingerPoses: list[FingerPose] = []
 
 
-class TiedLimits(Record):
+class Material(Record):
+    cordLength: Positive = Field(le=5)
     traced: list[tuple[Index, Index, Positive]] = []
     armSide: list[tuple[Index, Index, XYZ, Number]] = []
 
 
-class CalibrationSpec(CommonSpec, TiedGeometry, TiedLimits):
-    division: Literal[tuple(k for k in LAYERED if not DIVISIONS[k]["counterweight"])]
-    depth: list[DepthKey] = Field(min_length=1)
-    routes: list[RouteKey] = Field(min_length=1, description="按原片标注，全片以同一个 R10 或 L10 起绳")
-
-    def solver_input(self):
-        data = super().solver_input()
-        root = self.routes[0].nodes[0]
-        if root not in ("R10", "L10"):
-            raise ValueError("首帧绳路须从 R10 或 L10 开始")
-        data["hand"] = root[0]
-        return data
+class Track(Geometry, Material):
+    ball: BallTrack
+    routes: list[RouteKey] = Field(min_length=1)
+    phases: list[PhaseKey] = Field(default_factory=lambda: [PhaseKey(endFrame=0, phase="normal", woundM=0)], min_length=1)
+    straightSpans: list[StraightSpan] = []
 
 
-class FreehandDepth(DepthKey):
-    weightZ: Number
-
-
-class FreehandSpec(CommonSpec):
-    division: Literal[tuple(k for k in LAYERED if DIVISIONS[k]["counterweight"])]
-    depth: list[FreehandDepth] = Field(min_length=1)
-    routes: list[RouteKey] = Field(min_length=1, description="从 CW 到 Y0，手指均为可释放支点")
-    weight: list[TrackSample] = Field(
-        min_length=2, max_length=18001, description="逐帧配重 [x 像素, y 像素, 置信度]，遮挡估计为 0")
-
-    def solver_input(self):
-        if len(self.weight) != len(self.ball):
-            raise ValueError("5A 配重与球心必须逐帧对应")
-        data = super().solver_input()
-        for row, key in zip(data["depth"], self.depth):
-            row.append(key.weightZ)
-        return data
-
-
-CALIBRATIONS = TypeAdapter(Annotated[CalibrationSpec | FreehandSpec, Field(discriminator="division")])
+class CalibrationSpec(VideoClock, Kinematics, MaterialSettings, Relations):
+    division: Literal[CALIBRATED]
+    tracks: list[Track] = Field(min_length=1)
+    observations: list[Observation]
+    grips: list[GripSample] = Field(min_length=1)
+    weight: BallTrack | None = None
 
 
 def check_keys(name, rows, count, *, from_zero=False):
@@ -324,7 +322,7 @@ def check_keys(name, rows, count, *, from_zero=False):
 
 
 def check_guide_name(name):
-    if (not name or name.startswith("~") or name in RELEASE_ANCHORS | {"Y1", "CW", "arm"}
+    if (not name or name.startswith("~") or name in RELEASE_ANCHORS | {"CW", "arm"}
             or any(c.isspace() for c in name)):
         raise ValueError(f"导向点名称无效或与保留节点冲突 {name}")
 
@@ -358,10 +356,13 @@ def split_route(nodes):
     return route, supports
 
 
-class RopePlan:
+class RopePlan(dict):
+    """A material path and its own observations, in the shared rig's coordinates."""
     def __init__(self, spec, count, roots, index, *, free_end):
         from copycat.physics.cord import phase_schedule
 
+        super().__init__(spec)
+        self.index = index
         for name, rows in spec["guides"].items():
             check_guide_name(name)
             check_keys(f"guides.{name}", rows, count)
@@ -376,8 +377,7 @@ class RopePlan:
         known = pins | spec["guides"].keys() | spec.get("bodyWraps", {}).keys()
         if "armContact" in spec:
             known.add("arm")
-        if "observations" in spec:
-            known.update("~"+key for key in RELEASE_ANCHORS)
+        known.update("~"+key for key in pins | {"L0", "R0"})
         prior = None
         check_keys("routes", spec["routes"], count, from_zero=True)
         keys = compact_routes(spec["routes"])
@@ -443,9 +443,9 @@ class RopePlan:
                 raise ValueError("绕臂标定应依次为开始、提绳、触轴、脱臂")
             for i in range(e["start"], e["release"]+1):
                 other = "L" if spec["hand"] == "R" else "R"
-                mid = "arm" if i < e["contact"] else "Y0"
+                mid = "arm" if i < e["contact"] else axle
                 if (i in self.transfers or i in self.traced or
-                        self.routes[i] != [spec["hand"]+"10", mid, other+"7", "Y0"]):
+                        self.routes[i] != [spec["hand"]+"10", mid, other+"7", axle]):
                     raise ValueError(f"第 {i} 帧绳路与绕臂标定冲突")
                 self.transfers.add(i)
         self.returns = {}
@@ -478,11 +478,49 @@ class RopePlan:
                 self.straight.setdefault(i, set()).add(span)
 
 
-class BoundPlan(Mapping):
-    def __init__(self, model, data):
-        self.data = data
-        self.tracks = data.get("tracks", [data])
-        self.axles = [t.axle for t in model.tracks] if "tracks" in data else [model.axle]
+TIED_ONLY = {"guideDepthMm","armContact","armTransfers","fingerReturns","traced","armSide"}
+
+
+class CalibrationPlan(Mapping):
+    """Bind one clock, a shared pose, and one plan per material path."""
+    def __init__(self, raw):
+        from copycat.physics.fingers import finger_directions
+        from copycat.checks.linecheck import validate_observations
+
+        model = CalibrationSpec.model_validate(raw)
+        division = DIVISIONS[model.division]
+        count = division["count"]
+        if len(model.tracks) != count:
+            raise ValueError("轨迹数量与组别不符")
+        if not division.get("pairedCords") and (model.interlocks or model.crossMounts):
+            raise ValueError("穿套和跨轴需要双绳")
+        self.data = data = model.model_dump(mode="json",exclude_none=True)
+        self.tracks = data["tracks"]
+        self.axles = [t.axle for t in model.tracks]
+        weight = division["counterweight"]
+        if weight != (model.weight is not None) or (weight and len(model.weight)!=len(model.tracks[0].ball)):
+            raise ValueError("配重与组别及球心帧数必须对应")
+        if weight and ("fingerPoses" in model.model_fields_set or model.tracks[0].model_fields_set & TIED_ONLY):
+            raise ValueError("配重路线不能使用固定系绳约束")
+        if count == 1 and not weight:
+            root = model.tracks[0].routes[0].nodes[0]
+            if root not in ("R10","L10"):
+                raise ValueError("首帧绳路须从 R10 或 L10 开始")
+            data["hand"] = root[0]
+        data["depth"] = []
+        for r in model.depth:
+            if len(r.ballZ)!=count or (r.weightZ is not None)!=weight:
+                raise ValueError("depth 球数或配重与组别不符")
+            data["depth"].append([r.frame,r.shoulderYawDeg,r.rightZ,r.leftZ,*r.ballZ,
+                                  *([r.weightZ] if weight else [])])
+        shared = set()
+        for mark in data["interlocks"]:
+            name = mark["name"]
+            shared.add(name)
+            for track in self.tracks:
+                if name in track["guides"] or name in track["bodyWraps"]:
+                    raise ValueError(f"穿套点 {name} 重复或与局部节点同名冲突")
+                track["guides"][name] = mark["pixels"]
         n = len(self.tracks[0]["ball"])
         if any(len(track["ball"]) != n for track in self.tracks):
             raise ValueError("各球的观测帧数不一致")
@@ -497,6 +535,9 @@ class BoundPlan(Mapping):
         self.grip_indices = {joint[0]:int(joint[1:]) for joint in joints}
         self.priors = {"R": [], "L": []}
         self.bind_depth_order(model.depthOrder, n)
+        for side, lift in data["legLifts"].items():
+            check_keys(f"legLifts.{side}", lift["keys"], n)
+        validate_observations(data,n)
         roots = joints
         if DIVISIONS[model.division]["counterweight"]:
             roots = ["CW"]
@@ -506,12 +547,26 @@ class BoundPlan(Mapping):
         for k,track in enumerate(self.tracks):
             track["phases"] = [(r["endFrame"], r["phase"], r["woundM"]) for r in track["phases"]]
             track["routes"] = [(r["startFrame"], r["nodes"], r.get("ids")) for r in track["routes"]]
-            self.ropes.append(RopePlan(track, n, roots, k, free_end=DIVISIONS[model.division]["freeEnd"]))
+            track.update(pixelsPerMeter=model.pixelsPerMeter, division=model.division,
+                         lengthMode=model.lengthMode, paired=data["paired"])
+            if roots[k] != "CW":
+                track["hand"] = roots[k][0]
+            rope = RopePlan(track, n, roots, k, free_end=division["freeEnd"])
+            self.ropes.append(rope)
+            self.bind_track(rope, division, shared, n)
+        self.bind_lines()
+        self.bind_relations(model, n)
+        paths = [[[key for key in route if key in PINS] for route in routes]
+                 for routes in zip(*(rope.routes for rope in self.ropes),strict=True)]
+        for i, k, direction in finger_directions(paths, data["fingerPoses"]):
+            self.priors["L" if k<5 else "R"].append((i, k%5, direction))
 
     def bind_depth_order(self, marks, n):
         self.depth_order = {}
         for mark in marks:
             key = mark.relativeTo
+            if (key == "Y1") != (len(self.tracks) == 2):
+                raise ValueError("depthOrder 参照物与球数不符")
             if key == "CW" and not DIVISIONS[self["division"]]["counterweight"]:
                 raise ValueError("depthOrder 的 CW 只能用于有配重的组别")
             if not mark.start <= mark.end < n:
@@ -536,168 +591,97 @@ class BoundPlan(Mapping):
     def __len__(self):
         return len(self.data)
 
+    @staticmethod
+    def extra(track, key, shared):
+        if key in shared:
+            return len(INTERLOCK_PROFILE)-1
+        if key in track["bodyWraps"]:
+            return WRIST_SEGMENTS if track["bodyWraps"][key]["type"]=="wrist" else WRAP_SEGMENTS
+        return 10 if key in track["curves"] else 0
 
-class CalibrationPlan(BoundPlan):
-    """Expose normalized input to existing numeric kernels and cache derived tracks."""
-    def __init__(self, raw):
-        from copycat.physics.fingers import finger_directions
-        from copycat.checks.linecheck import fit_observation, validate_observations
-
-        model = CALIBRATIONS.validate_python(raw)
-        s = model.solver_input()
-        super().__init__(model, s)
-        n = len(self.axes)
-        validate_observations(s, n)
-        self.fit_observations = [fit_observation(row) for row in s["observations"]]
+    def bind_track(self, s, division, shared, n):
+        if len(self.tracks)>1 and (s["armTransfers"] or "armContact" in s):
+            raise ValueError("上臂转轴需要空闲辅助手")
         if "armContact" in s:
             check_keys("armContact", s["armContact"], n)
         for a,b,*_ in s.get("armSide", []):
             if not a <= b < n:
                 raise ValueError(f"armSide 区间 {a}–{b} 越界或倒置")
-        self.rope, = self.ropes
-        for side, lift in s["legLifts"].items():
-            check_keys(f"legLifts.{side}", lift["keys"], n)
-        for i, offsets in self.rope.offsets.items():
-            if i in self.rope.traced:
+        for i, offsets in s.offsets.items():
+            if i in s.traced:
                 if "FREE" in offsets:
                     raise ValueError(f"第 {i} 帧实测绳路不能调整固定绳尾深度")
-            elif set(offsets) != {"FREE"}:
+            elif len(self.tracks)==1 and set(offsets)!={"FREE"}:
                 raise ValueError("除自由绳尾 FREE 外，球槽导向点深度需在实测绳路范围内")
+            if offsets.keys() & shared:
+                raise ValueError(f"第 {i} 帧 guideDepthMm 不能单独指定共享穿套点的深度")
         guides = set(s["guides"])
         wraps = set(s["bodyWraps"])
         if "FREE" in wraps or "FREE" in s["curves"] or (
-                "FREE" in guides and not DIVISIONS[model.division]["freeEnd"]):
+                "FREE" in guides and not division["freeEnd"]):
             raise ValueError("FREE 仅用于离绳路线末端的像素导向点")
         if wraps & guides:
             raise ValueError("身体绕行与像素导向点不能同名")
         for name,wrap in s["bodyWraps"].items():
-            if wrap["type"]=="neck":
+            if wrap["type"] == "wrist":
+                if not division.get("pairedCords"):
+                    raise ValueError("该组别不支持绕腕")
+                check_keys(f"bodyWraps.{name}.keys",wrap["keys"],n)
+            elif wrap["type"]=="neck":
                 check_keys(f"bodyWraps.{name}.lift",wrap["lift"],n)
         for name in wraps:
             check_guide_name(name)
         if not set(s["curves"]) <= guides:
             raise ValueError("curves 引用了未定义的导向点")
-        for i, route in enumerate(self.rope.routes):
+        for i, route in enumerate(s.routes):
             if wraps.intersection(route):
                 if sum("earCenterMm" in s["bodyWraps"][k] for k in wraps.intersection(route))>1:
                     raise ValueError(f"第 {i} 帧只能有一个双耳中点估计")
-                if i in self.rope.traced or set(route) & set(s["curves"]):
+                if i in s.traced or set(route) & set(s["curves"]):
                     raise ValueError(f"第 {i} 帧身体绕行不能与实测绳路或自动曲线混用")
-                if len(route)+WRAP_SEGMENTS*sum(k in wraps for k in route)>64:
-                    raise ValueError(f"第 {i} 帧身体绕行展开后超过 64 个节点")
+            if shared.intersection(route) and (i in s.traced or set(route) & set(s["curves"])):
+                raise ValueError(f"第 {i} 帧穿套与实测或自动曲线冲突")
+            if len(route)+sum(self.extra(s,k,shared) for k in route)>64:
+                raise ValueError(f"第 {i} 帧身体绕行或穿套展开后超过 64 个节点")
             for key in route[1:-1]:
-                if i in self.rope.traced and (key in s["curves"] or key == "arm" or key.startswith("~")):
+                if i in s.traced and (key in s["curves"] or key == "arm" or key.startswith("~")):
                     raise ValueError(f"第 {i} 帧实测绳路含自动曲线、绕臂或释放点")
-            pins = [key for key in route[1:-1] if key in PINS]
-            for j,hint in enumerate(s["observations"][i].get("lineHints", [])):
-                if hint.get("span", 0) > len(pins):
-                    raise ValueError(f"第 {i} 帧标线 {j} 的 span 超出本帧绳股范围")
-        paths = [[[k for k in route if k in PINS]] for route in self.rope.routes]
-        for i, k, direction in finger_directions(paths, s.get("fingerPoses", [])):
-            self.priors["L" if k<5 else "R"].append((i, k%5, direction))
 
+    def bind_lines(self):
+        from copycat.checks.linecheck import fit_observation
 
-class PairedRoute(Record):
-    startFrame: Index
-    nodes: list[FingerSupport | VisitId] = Field(min_length=2, max_length=64)
-    evidence: Evidence
+        for rope in self.ropes:
+            rope["observations"] = []
+            rope.line_indices = []
+        for i,row in enumerate(self["observations"]):
+            hints = row.get("lineHints", [])
+            if any(h["cord"] >= len(self.ropes) for h in hints):
+                raise ValueError(f"第 {i} 帧标线绳序越界")
+            for rope in self.ropes:
+                ids = [j for j in range(len(row["lines"])) if not hints or hints[j]["cord"]==rope.index]
+                if len(self.ropes)>1 and row["lines"] and not hints:
+                    raise ValueError(f"第 {i} 帧双绳标线须指定归属")
+                if not ids and row["status"]=="visible":
+                    raise ValueError(f"第 {i} 帧 visible 必须覆盖所有绳，局部可见请用 partial")
+                local = dict(row, lines=[row["lines"][j] for j in ids])
+                if hints:
+                    local["lineHints"] = [hints[j] for j in ids]
+                    for j in ids:
+                        if hints[j].get("span",0)>=len(route_pins(rope.routes[i]))-1:
+                            raise ValueError(f"第 {i} 帧标线 {j} 的 span 超出本帧绳股范围")
+                rope["observations"].append(local)
+                rope.line_indices.append(ids)
+        for rope in self.ropes:
+            rope.fit_observations = [fit_observation(row) for row in rope["observations"]]
+            for a,b in self["paired"]:
+                if any(ids!=rope.line_indices[a] for ids in rope.line_indices[a+1:b+1]):
+                    raise ValueError("配对区间内标线归属不能换绳")
 
-
-class WristWrap(Record):
-    type: Literal["wrist"]
-    side: Side
-    keys: list[tuple[Index, TrackScore, Number, Number]] = Field(min_length=1,
-        description="[帧, 从腕到肘的比例, 入绳角, 出绳角]。上方向叉乘肘至腕向量为零度，绕肘至腕轴按右手定则连续展开角度")
-    evidence: Evidence
-
-    @model_validator(mode="after")
-    def check_sweep(self):
-        direction = self.keys[0][3]-self.keys[0][2]
-        for i,_,a,b in self.keys:
-            if not 0 < abs(b-a) < 360 or direction*(b-a)<=0:
-                raise ValueError(f"第 {i} 帧绕腕包角须同向且大于零、小于一圈")
-        return self
-
-
-class TiedTrack(Occlusion):
-    ball: BallTrack
-    axle: AxlePlan
-    cordLength: Positive = Field(le=5)
-    phases: list[PhaseKey] = Field(min_length=1)
-    routes: list[PairedRoute] = Field(min_length=1)
-    fingerReturns: list[FingerReturn] = Field(
-        default_factory=list, description="本球轴经手指折返本球轴的双股区间，按本轨迹独立标记")
-    guides: dict[VisitId, GuideTrack] = {}
-    bodyWraps: dict[VisitId, WristWrap] = {}
-    guideDepthMm: list[tuple[Index, dict[VisitId, Number]]] = Field(
-        default_factory=list, description="每行给帧号和局部导向点相对本绳球心的深度差（毫米，正值朝镜头）。共享穿套点由两股共同求解")
-
-
-class Interlock(Record):
-    name: VisitId
-    pixels: GuideTrack = Field(
-        min_length=1, description="每行给帧号和两绳共同折返点的像素坐标。首末帧之间连续相扣，中间缺少观测或局部脱指时仍保持相扣")
-    upperFront: Side = Field(description="上侧交点靠镜头的绳，按系绳手 R 或 L 标识")
-    evidence: Evidence = Field(description="说明入套、保持及脱出的依据，注明遮挡期间的估计")
-
-
-class CrossMount(Record):
-    start: Index = Field(description="球间跨轴短股首次成立的帧，含本帧")
-    end: Index = Field(description="仍有跨轴短股的末帧，含本帧")
-    evidence: Evidence = Field(description="说明两球间短股的形成、保持、换股及脱出依据，注明遮挡和推断")
-
-
-class PairedSpec(VideoClock, ArmPose):
-    division: Literal[PAIRED]
-    name: MotionName
-    pixelsPerMeter: Positive
-    lengthMode: LengthMode = "adaptive"
-    grips: list[GripSample] = Field(min_length=1, description="帧号、R10 和 L10 的像素坐标")
-    depth: list[tuple[Index, Number, Number, Number, Number, Number]] = Field(
-        min_length=1, description="帧号、肩转角（度）、R10、L10、Y0、Y1 深度（米）")
-    tracks: tuple[TiedTrack, TiedTrack] = Field(description="同一时钟，依次为 R10→Y0、L10→Y1")
-    depthOrder: list[DepthOrder[Literal["Y1"]]] = Field(default_factory=list, description="双球投影未相交时也生效的前后顺序")
-    interlocks: list[Interlock] = Field(default_factory=list, description="明确的绳间穿套，普通投影交叉不填")
-    crossMounts: list[CrossMount] = Field(default_factory=list,
-        description="连续跨轴区间。每帧至少一绳经过对方球轴，换股须有共同承接帧。区间外禁止跨轴")
-    steps: Steps
-
-
-class PairedPlan(BoundPlan):
-    """One shared rig. Each material path has its own clocked events and bearing."""
-    def __init__(self, raw, *, length_mode=None, cord_lengths=None):
-        model = PairedSpec.model_validate(raw)
-        n = len(model.tracks[0].ball)
-        s = model.model_dump(mode="json")
-        s["lengthMode"] = length_mode or model.lengthMode
+    def bind_relations(self, model, n):
+        s = self.data
         self.interlocks = [[] for _ in range(n)]
-        for mark in s["interlocks"]:
-            name = mark["name"]
-            for track in s["tracks"]:
-                if name in track["guides"]:
-                    raise ValueError(f"绳间穿套点 {name} 重复或与局部导向点冲突")
-                track["guides"][name] = mark["pixels"]
-        if cord_lengths:
-            for index, track in enumerate(s["tracks"]):
-                track["cordLength"] = cord_lengths[index % len(cord_lengths)]
-        super().__init__(model, s)
-        shared = {mark.name for mark in model.interlocks}
-        for rope, track in zip(self.ropes, model.tracks, strict=True):
-            for name,wrap in track.bodyWraps.items():
-                check_guide_name(name)
-                check_keys(f"bodyWraps.{name}.keys",wrap.keys,n)
-                if name in track.guides or name in shared:
-                    raise ValueError(f"绕腕点 {name} 与导向点或穿套点同名")
-            for i,route in enumerate(rope.routes):
-                extra = WRIST_SEGMENTS*sum(k in track.bodyWraps for k in route)
-                extra += (len(INTERLOCK_PROFILE)-1)*sum(k in shared for k in route)
-                if len(route)+extra>64:
-                    raise ValueError(f"第 {i} 帧绕腕或穿套展开后超过 64 个节点")
-            for i,row in rope.offsets.items():
-                if not row.keys() <= track.guides.keys():
-                    raise ValueError(f"第 {i} 帧 guideDepthMm 不能单独指定共享穿套点的深度")
         routes = zip(*(rope.routes for rope in self.ropes), strict=True)
-        self.cross_mount_runs = cross_mount_runs(routes)
+        self.cross_mount_runs = cross_mount_runs(routes) if len(self.ropes)>1 else []
         # The observed hold and each cord's route answer different questions.
         # At every transition one material visit must survive interpolation.
         held = [False]*n
@@ -725,10 +709,12 @@ class PairedPlan(BoundPlan):
                 if any(route.count(name) != int(active) for route in routes):
                     raise ValueError(f"第 {i} 帧穿套点 {name} 须在相扣区间各经过一次，区间外移除")
                 if active:
+                    # Body wraps are already expanded. interlock() reads all
+                    # stations before replacing any fold, then splices backwards.
                     stations = []
-                    for route,track in zip(routes,model.tracks,strict=True):
+                    for route,track in zip(routes,self.tracks,strict=True):
                         j = route.index(name)
-                        stations.append(j+WRIST_SEGMENTS*sum(k in track.bodyWraps for k in route[:j]))
+                        stations.append(j+sum(self.extra(track,k,()) for k in route[:j]))
                     self.interlocks[i].append((stations, mark["upperFront"]))
 
     def interlock_gaps(self):

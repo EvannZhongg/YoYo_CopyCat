@@ -17,7 +17,7 @@ from copycat.editing import apply_edits, Patch, inspect_frames, normalize_axes, 
 from copycat.motion import Motion, MotionFile, encode_motion, motion_json
 from copycat.checks.review import compare, line_coverage
 from copycat.analysis.sampling import SamplingPlan, open_video, presentation_rate
-from calibration_projects import layered_projects
+from calibration_projects import layered_projects, single_plan, single_track
 from motion_fixtures import opening_motion
 
 
@@ -31,13 +31,13 @@ def marks():
                 axle=dict(axis=[0,0,1], evidence="sample", turns=[]),
                 ball=[[100,200,1]]*3,
                 observations=[dict(frame=i, status="uncertain", lines=[]) for i in range(3)],
-                depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.1,leftZ=.2,ballZ=.3)], grips=[[0,10,20,30,40]],
+                depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.1,leftZ=.2,ballZ=[.3])], grips=[[0,10,20,30,40]],
                 steps=[dict(startFrame=0,title="start",note="watch")], routes=[route(0,"R10 Y0"),route(1,"R10 Y0")])
 
 
 def apply(data, *ops):
     raw = json.dumps(data).encode()
-    return patch_data(raw, dict(version="yoyo-patch/1",
+    return patch_data(raw, dict(version="yoyo-patch/2",
                                 baseSha256=hashlib.sha256(raw).hexdigest(), operations=ops))
 
 
@@ -45,51 +45,51 @@ class CalibrationWorkflow(unittest.TestCase):
     def test_neck_wrap_is_an_ordered_guide_not_a_new_attachment(self):
         wrap = dict(type="neck",entry="R",lift=[[0,1],[2,0]],evidence="绳圈从头顶落到颈侧")
         data = marks() | dict(bodyWraps={"loop":wrap},routes=[route(0,"R10 loop Y0")])
-        plan = CalibrationPlan(data)
-        self.assertEqual(plan.rope.supports,[[],[],[]])
+        plan = single_plan(data)
+        self.assertEqual(plan.ropes[0].supports,[[],[],[]])
         for change in [dict(guides={"loop":[[0,10,20]]}),dict(traced=[[0,1,3]]),
                        dict(bodyWraps={"loop":wrap | dict(lift=[[3,0]])}),
                        dict(bodyWraps={"loop":wrap | dict(lift=[[0,1.1]])}),
                        dict(bodyWraps={"loop":wrap | dict(evidence=" ")})]:
             with self.subTest(change=change), self.assertRaises(ValueError):
-                CalibrationPlan(data | change)
+                single_plan(data | change)
 
     def test_freehand_requires_independent_weight_and_ordered_release(self):
         s = marks()
         s.update(division="5A", weight=[[25,120,1],[32,136,0],[50,145,.8]],
                  depth=[dict(s["depth"][0],weightZ=.32)],
                  routes=[route(0,"CW R7 Y0"), route(1,"CW Y0"), route(2,"CW L7 Y0")])
-        plan = CalibrationPlan(s)
+        plan = single_plan(s)
         self.assertNotIn("hand",plan)
-        self.assertEqual(plan.rope.routes[1],["CW","Y0"])
+        self.assertEqual(plan.ropes[0].routes[1],["CW","Y0"])
         self.assertEqual(plan["depth"][0][-1],.32)
         for update in [dict(weight=s["weight"][:2]),dict(depth=marks()["depth"]),
                        dict(routes=[route(0,"CW R7 CW Y0")]),dict(routes=[route(0)]),
                        dict(routes=[route(0,"CW R7 Y0"),route(1,"CW L7 Y0")]),
                        dict(division="1A"),dict(armTransfers=[])]:
             with self.subTest(update=update), self.assertRaises(ValueError):
-                CalibrationPlan(s | update)
+                single_plan(s | update)
 
     def test_tie_is_derived_from_the_route(self):
         self.assertNotIn("hand", CalibrationSpec.model_json_schema()["properties"])
         for side in "LR":
-            plan = CalibrationPlan(marks() | dict(routes=[route(0, side+"10 Y0")]))
+            plan = single_plan(marks() | dict(routes=[route(0, side+"10 Y0")]))
             self.assertEqual(plan["hand"], side)
         for rows in ([route(0,"R7 Y0")], [route(0), route(1,"L10 Y0")]):
             with self.assertRaises(ValueError):
-                CalibrationPlan(marks() | dict(routes=rows))
+                single_plan(marks() | dict(routes=rows))
 
     def test_schema_and_named_fields(self):
-        self.assertIn("routes", CalibrationSpec.model_json_schema()["required"])
+        self.assertIn("tracks", CalibrationSpec.model_json_schema()["required"])
         s = marks()
-        s.update(depth=[dict(frame=0, shoulderYawDeg=0, rightZ=.1, leftZ=.2, ballZ=.3)],
+        s.update(depth=[dict(frame=0, shoulderYawDeg=0, rightZ=.1, leftZ=.2, ballZ=[.3])],
                  phases=[dict(endFrame=0, phase="normal", woundM=0)],
                  routes=[dict(startFrame=0, nodes=["R10", "Y0"]),
                          dict(startFrame=2, nodes=["R10", dict(type="releaseGuide", anchor="L7"), "Y0"])])
-        plan = CalibrationPlan(s)
+        plan = single_plan(s)
         self.assertEqual(plan["depth"], [[0,0,.1,.2,.3]])
-        self.assertEqual(plan.rope.routes[2], ["R10","~L7","Y0"])
-        self.assertEqual(plan.rope.budgets.tolist(), [1.1]*3)
+        self.assertEqual(plan.ropes[0].routes[2], ["R10","~L7","Y0"])
+        self.assertEqual(plan.ropes[0].budgets.tolist(), [1.1]*3)
         plan.check_timeline(SamplingPlan(60,6,2))
         with self.assertRaises(ValueError):
             plan.check_timeline(SamplingPlan(60,8,2))
@@ -104,24 +104,26 @@ class CalibrationWorkflow(unittest.TestCase):
                        dict(steps=[dict(startFrame=3,title="a",note="b")]), dict(behind=[[2,1,"R"]]),
                        dict(guideDepthMm=[[1,{"g":3}]]), dict(guides={"Y0":[[0,0,0]]})]:
             with self.subTest(update=update), self.assertRaises(ValueError):
-                CalibrationPlan(marks() | update)
+                single_plan(marks() | update)
         s = marks()
         s["observations"][0].update(status="visible", lines=[[[0,0],[1,1]]], limit=1)
         with self.assertRaisesRegex(ValueError, "masks"):
-            CalibrationPlan(s)
+            single_plan(s)
 
     def test_compaction_and_route_patch(self):
         for project in layered_projects():
-            s, _ = resolve(sources(project))
-            keys = compact_routes(CalibrationPlan(s)["routes"])
-            compact = dict(s,routes=[dict(startFrame=i,nodes=nodes,ids=ids) for i,nodes,ids in keys])
-            self.assertEqual(CalibrationPlan(s).rope.routes, CalibrationPlan(compact).rope.routes)
-        self.assertEqual(len(compact_routes(CalibrationPlan(marks())["routes"])),1)
-        patched = apply_edits(marks(), Patch(version="yoyo-patch/1",baseSha256="0"*64,
-                              operations=[dict(op="setRoute", startFrame=2, nodes=["R10","L7","Y0"]),
+            s, plan = resolve(sources(project))
+            for track in s["tracks"]:
+                k = s["tracks"].index(track)
+                keys = compact_routes(plan.tracks[k]["routes"])
+                track["routes"] = [dict(startFrame=i,nodes=nodes,ids=ids) for i,nodes,ids in keys]
+            self.assertEqual([r.routes for r in plan.ropes],[r.routes for r in CalibrationPlan(s).ropes])
+        self.assertEqual(len(compact_routes(single_plan(marks()).tracks[0]["routes"])),1)
+        patched = apply_edits(single_track(marks()), Patch(version="yoyo-patch/2",baseSha256="0"*64,
+                              operations=[dict(op="setRoute",cord=0, startFrame=2, nodes=["R10","L7","Y0"]),
                         dict(op="updateStep", index=0, title="changed")]).operations)
         self.assertEqual(patched["steps"][0]["title"], "changed")
-        self.assertEqual(CalibrationPlan(patched).rope.routes[2], ["R10","L7","Y0"])
+        self.assertEqual(CalibrationPlan(patched).ropes[0].routes[2], ["R10","L7","Y0"])
 
     def test_partial_is_not_passed(self):
         rows = [dict(status="visible", passed=True),dict(status="partial", passed=None)]
@@ -204,9 +206,9 @@ class MotionWorkflow(unittest.TestCase):
         self.assertEqual(edited["frames"], stored["frames"])
         self.assertEqual(edited["steps"][0]["note"], "changed")
         with self.assertRaisesRegex(ValueError, "摘要"):
-            patch_data(b"{}", dict(version="yoyo-patch/1",baseSha256="0"*64,operations=[op]))
+            patch_data(b"{}", dict(version="yoyo-patch/2",baseSha256="0"*64,operations=[op]))
         with self.assertRaises(ValueError):
-            apply(stored, dict(op="setRoute",startFrame=0,nodes=["R10","Y0"]))
+            apply(stored, dict(op="setRoute",cord=0,startFrame=0,nodes=["R10","Y0"]))
 
     def test_presentation_clock_ignores_container_padding_only_for_uniform_pts(self):
         for pts, expected in [([5+i*1000/30 for i in range(6)],30.),
@@ -233,9 +235,11 @@ class MotionWorkflow(unittest.TestCase):
             spec, motion, report = (root/name for name in ("spec.json","motion.json","report.json"))
             source = marks()
             ledger = dict(sha256=assets.digest(video),fps=source.pop("fps"),observations=[
-                dict(row,lines={},ball=ball) for row,ball in zip(source.pop("observations"),source.pop("ball"))])
+                dict(row,lines={},balls=[ball]) for row,ball in zip(source.pop("observations"),source.pop("ball"))])
             source.pop("sha256")
-            rules = {k:source.pop(k) for k in ("pixelsPerMeter","cordLength")}
+            rules = dict(pixelsPerMeter=source.pop("pixelsPerMeter"),tracks=[dict(cordLength=source.pop("cordLength"))])
+            source = single_track(source)
+            source["version"] = "yoyo-calibration/2"
             raw = json.dumps(ledger).encode()
             source.update(observationsSha256=hashlib.sha256(raw).hexdigest(),cases=dict(test=dict(evidence="test")))
             write_project(spec, dict(observations=raw, hypotheses=json.dumps(source).encode(),

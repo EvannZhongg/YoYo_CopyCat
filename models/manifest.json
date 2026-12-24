@@ -42,8 +42,8 @@
   },
   "divisions":{
     "1A":{"label":"单手线上","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true},
-    "2A":{"label":"双手回旋","profile":"loop","count":2,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"paired","pairedCords":true,"looping":true,"defaultAxis":[1,0,0],"surfacePlayback":true},
-    "3A":{"label":"双手线上","profile":"butterfly","count":2,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"paired","pairedCords":true,"defaultAxis":[0,0,1],"surfacePlayback":true},
+    "2A":{"label":"双手回旋","profile":"loop","count":2,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"layered","pairedCords":true,"looping":true,"defaultAxis":[1,0,0],"surfacePlayback":true},
+    "3A":{"label":"双手线上","profile":"butterfly","count":2,"lengthSolver":true,"counterweight":false,"freeEnd":false,"calibrationMode":"layered","pairedCords":true,"defaultAxis":[0,0,1],"surfacePlayback":true},
     "4A":{"label":"离绳","profile":"wide","count":1,"lengthSolver":true,"counterweight":false,"freeEnd":true,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true},
     "5A":{"label":"离手","profile":"butterfly","count":1,"lengthSolver":true,"counterweight":true,"freeEnd":false,"calibrationMode":"layered","defaultAxis":[0,0,1],"surfacePlayback":true}
   }

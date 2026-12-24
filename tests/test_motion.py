@@ -88,7 +88,7 @@ class Protocol(unittest.TestCase):
         self.assertEqual(len(clip.frames), count)
         self.assertTrue(all(f.axes==[(0.,0.,1.)] for f in clip.frames))
         marks = calibration.lookup(video,"1A")
-        targets = np.array(marks["ball"][:count])
+        targets = np.array(marks.ropes[0]["ball"][:count])
         xy = np.array([f.balls[0][:2] for f in clip.frames])
         projected = points[:,[5,6]].mean(1)+xy*[1,-1]*np.array(spans)[:,None]/CATALOG["rig"]["shoulders"]
         error = np.linalg.norm(projected-targets[:,:2],axis=1)

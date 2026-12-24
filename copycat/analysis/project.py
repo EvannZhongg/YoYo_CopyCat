@@ -7,16 +7,17 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from copycat.analysis.calibration_spec import (
-    LAYERED, CalibrationPlan, DepthKey, GripDepthOrder, Evidence, FitPolicy, FreehandDepth, GripSample,
-    Index, Kinematics, MaterialSettings, PhaseKey, Positive, RouteKey, Steps, TiedGeometry,
-    TiedLimits, VisitId, check_keys, grip_joints, visit_ref,
+    CALIBRATED, CalibrationPlan, Evidence, FitPolicy, Geometry, GripSample, Index, Kinematics,
+    Material, MaterialSettings, PhaseKey, Positive, Relations, RouteKey, Steps, VisitId,
+    check_keys, grip_joints, visit_ref,
 )
 from copycat.analysis.draft import (
     Candidates, Ledger, TrackCorrection, checked_candidates, replace_samples, validate_ledger,
 )
 from copycat.analysis.timeline import Interval, Timeline, compile_timeline, timelines
 from copycat.editing import Edit, SetObservations, apply_edits, checked_patch
-from copycat.motion import Record
+from copycat.motion import DIVISIONS, Record
+from copycat.physics.length import validate_options
 from copycat.physics.axle import AxlePlan
 
 
@@ -26,40 +27,55 @@ class Stroke(Record):
 
 
 class Assignment(Stroke):
-    between: tuple[VisitId, VisitId]
+    cord: Index
+    between: tuple[VisitId, VisitId] | None = None
     evidence: Evidence
 
 
-class Case(Record):
-    evidence: Evidence
-    edits: list[Edit] = []
-    assignments: list[Assignment] = []
-    depthOrder: list[GripDepthOrder] = []
-    phases: list[PhaseKey] | None = None
-    steps: Steps | None = None
+class TrackOverride(Record):
+    phases: list[PhaseKey] | None = Field(None, min_length=1)
     axle: AxlePlan | None = None
 
 
-class Hypotheses(Kinematics, TiedGeometry):
-    observationsSha256: str = Field(pattern="^[0-9a-f]{64}$")
-    division: Literal[LAYERED]
-    cases: dict[VisitId, Case] = Field(min_length=1)
-    selected: VisitId | None = None
+class Case(Relations):
+    evidence: Evidence
+    edits: list[Edit] = []
+    assignments: list[Assignment] = []
+    steps: Steps | None = None
+    tracks: list[TrackOverride] | None = None
+
+
+class TrackSource(Geometry):
     timeline: Timeline | None = None
     routes: list[RouteKey] | None = Field(None, min_length=1)
-    takeCandidates: list[Literal["ball", "weight", "grips"]] = []
     ball: list[TrackCorrection] = []
-    weight: list[TrackCorrection] = []
-    grips: list[GripSample] = []
-    depth: list[DepthKey | FreehandDepth]
-    phases: list[PhaseKey] | None = None
+    phases: list[PhaseKey] | None = Field(None, min_length=1)
 
     @model_validator(mode="after")
     def check_source(self):
         if (self.timeline is None) == (self.routes is None):
-            raise ValueError("假设须指定 timeline 或 routes 中的一项")
+            raise ValueError("每绳须指定 timeline 或 routes 中的一项")
+        return self
+
+
+class Hypotheses(Kinematics):
+    version: Literal["yoyo-calibration/2"]
+    observationsSha256: str = Field(pattern="^[0-9a-f]{64}$")
+    division: Literal[CALIBRATED]
+    cases: dict[VisitId, Case] = Field(min_length=1)
+    selected: VisitId | None = None
+    takeCandidates: list[Literal["ball", "weight", "grips"]] = []
+    weight: list[TrackCorrection] = []
+    grips: list[GripSample] = []
+    tracks: list[TrackSource] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_source(self):
         if self.selected and self.selected not in self.cases:
             raise ValueError("selected 引用了未知假设")
+        n = DIVISIONS[self.division]["count"]
+        if len(self.tracks)!=n or any(c.tracks is not None and len(c.tracks)!=n for c in self.cases.values()):
+            raise ValueError("假设轨迹数量与组别不符")
         return self
 
 
@@ -73,11 +89,15 @@ class Straight(Interval):
     hypothesis: VisitId | None = None
 
 
-class Constraints(MaterialSettings, TiedLimits):
+class TrackRules(Material):
+    straightSpans: list[Straight] = []
+
+
+class Constraints(MaterialSettings):
+    tracks: list[TrackRules] = Field(min_length=1)
     limitPx: Positive | None = None
     limits: list[tuple[Index, Positive]] = []
     lines: list[LineRule] = []
-    straightSpans: list[Straight] = []
 
 
 class Project(Record):
@@ -87,36 +107,23 @@ class Project(Record):
     candidates: Candidates | None = None
 
 
-def _tracks(data, rows, take, candidates):
-    count = len(rows)
-    for key in ("ball", "weight"):
-        changes = data.pop(key, [])
-        if key == "weight" and key not in take and not changes and not any(row.get(key) for row in rows):
-            continue
-        track = list(candidates[key]) if key in take else [None]*count
-        if changes:
-            replace_samples(track, changes)
-            for i,*_ in changes:
-                if rows[i].get(key):
-                    raise ValueError(f"第 {i} 帧 {key} 已有直接观测，不能再写假设轨迹")
-        for i, row in enumerate(rows):
-            if row.get(key):
-                track[i] = row[key]
-            if track[i] is None:
-                raise ValueError(f"第 {i} 帧缺少 {key}，遮挡时在假设中补零分位置")
-        data[key] = track
-    data.setdefault("grips", [])
-    if "grips" in take:
-        track = list(candidates["grips"])
-        if data.get("grips"):
-            check_keys("grips", data["grips"], count)
-            for mark in data["grips"]:
-                track[mark[0]] = mark
-        data["grips"] = track
+def _samples(data, key, observed, estimates):
+    changes = data.pop(key, [])
+    track = list(estimates) if estimates else [None]*len(observed)
+    if changes:
+        replace_samples(track, changes)
+        for i,*_ in changes:
+            if observed[i]:
+                raise ValueError(f"第 {i} 帧 {key} 已有直接观测，不能再写假设轨迹")
+    for i,value in enumerate(observed):
+        if value:
+            track[i] = value
+        if track[i] is None:
+            raise ValueError(f"第 {i} 帧缺少 {key}，遮挡时在假设中补零分位置")
+    data[key] = track
 
 
-def _bind_lines(data, rows, case, rules, name, cases):
-    count = len(rows)
+def _spans(data, count, rules, name, cases):
     # Resolve each span on the final edited route, preserving repeated visits.
     segments = timelines(data["routes"], 0, count-1)
     pins = [None]*count
@@ -126,7 +133,7 @@ def _bind_lines(data, rows, case, rules, name, cases):
             pins[i] = ids
 
     def span(i, pair):
-        ids = pins[i]
+        ids = pins[i] or []
         index = ids.index(pair[0]) if pair[0] in ids else -1
         if index < 0 or ids[index:index+2] != list(pair):
             raise ValueError(f"假设 {name} 第 {i} 帧 {pair} 不是同向相邻物理支点，当前为 {ids}")
@@ -145,6 +152,12 @@ def _bind_lines(data, rows, case, rules, name, cases):
         data.setdefault("straightSpans", []).append(dict(
             start=mark.start, end=mark.end, span=indices.pop(), evidence=mark.evidence))
 
+    return span
+
+
+def _bind_lines(data, rows, case, rules, name, cases):
+    count = len(rows)
+    spans = [_spans(t,count,r,name,cases) for t,r in zip(data["tracks"],rules.tracks,strict=True)]
     hints = {}
     for group in (rules.lines, case.assignments):
         seen = set()
@@ -155,7 +168,11 @@ def _bind_lines(data, rows, case, rules, name, cases):
             seen.add((i,line))
             hint = hints.setdefault(i, {}).setdefault(line, {})
             if isinstance(rule, Assignment):
-                hint.update(span=span(i, rule.between), between=list(rule.between), evidence=rule.evidence)
+                if rule.cord >= len(spans):
+                    raise ValueError(f"第 {i} 帧标线 {line} 绳序越界")
+                hint.update(cord=rule.cord,evidence=rule.evidence)
+                if rule.between:
+                    hint.update(span=spans[rule.cord](i,rule.between),between=list(rule.between))
             else:
                 hint.update(rule.model_dump(exclude={"frame","line"}, exclude_none=True))
 
@@ -177,6 +194,8 @@ def _bind_lines(data, rows, case, rules, name, cases):
                 raise ValueError(f"第 {i} 帧 visible 缺少像素容差 limitPx 或 limits")
         elif i in limits:
             raise ValueError(f"第 {i} 帧非 visible，不能单独指定容差")
+        if len(spans)>1 and any("cord" not in hints.get(i,{}).get(line,{}) for line in lines):
+            raise ValueError(f"第 {i} 帧每条标线须用 assignments 指定 cord")
         if i in hints:
             target["lineHints"] = [hints[i].get(line,{}) for line in lines]
         data["observations"].append(target)
@@ -199,8 +218,7 @@ def compile_calibration(ledger, hypotheses, constraints, candidates=None, *, hyp
         checked_candidates(ledger, candidates)
         if source.division != candidates["division"]:
             raise ValueError("候选与假设的组别不符")
-        candidates = dict(candidates, ball=candidates["tracks"][0]["samples"])
-        if any(key not in candidates for key in take):
+        if any(key!="ball" and key not in candidates for key in take):
             raise ValueError("候选缺少选中的轨迹")
     rows = ledger["observations"]
     count = len(rows)
@@ -213,30 +231,58 @@ def compile_calibration(ledger, hypotheses, constraints, candidates=None, *, hyp
     if name not in source.cases:
         raise ValueError(f"请用 --hypothesis 指定假设，可选 {list(source.cases)}")
     case = source.cases[name]
+    size = len(source.tracks)
+    if len(rules.tracks)!=size:
+        raise ValueError("约束轨迹数量与组别不符")
+    validate_options(source.division,length_mode,cord_lengths)
+    for row in rows:
+        if row.get("balls") is not None and len(row["balls"])!=size:
+            raise ValueError(f"第 {row['frame']} 帧球数与组别不符")
     data = source.model_dump(mode="json", exclude_none=True, exclude_unset=True,
-        exclude={"observationsSha256","cases","selected","timeline","takeCandidates"})
-    data.update(sha256=ledger["sha256"], fps=ledger["fps"])
+        exclude={"version","observationsSha256","cases","selected","tracks","takeCandidates"})
+    data.update(sha256=ledger["sha256"], fps=ledger["fps"], tracks=[])
     data.update(rules.model_dump(mode="json", exclude_none=True, exclude_unset=True,
-        exclude={"limitPx","limits","lines","straightSpans"}))
+        exclude={"limitPx","limits","lines","tracks"}))
     data.update(case.model_dump(mode="json", exclude_none=True,
-        exclude={"evidence","edits","assignments"}))
-    # AxlePlan normalizes directions. Pass the original vector to the solver once.
-    data["axle"] = hypotheses["cases"][name].get("axle") or hypotheses["axle"]
+        exclude={"evidence","edits","assignments","tracks"}))
     if length_mode:
         data["lengthMode"] = length_mode
-    if cord_lengths:
-        data["cordLength"] = cord_lengths[0]
-    if source.timeline:
-        if source.timeline.start != 0 or source.timeline.end != count-1:
-            raise ValueError(f"时间线必须覆盖全部观测帧 0–{count-1}")
-        data["routes"] = compile_timeline(source.timeline)
-    check_keys("routes", [(r["startFrame"],) for r in data["routes"]], count, from_zero=True)
-    _tracks(data, rows, take, candidates)
+    if "grips" in take:
+        grips = list(candidates["grips"])
+        if data.get("grips"):
+            check_keys("grips",data["grips"],count)
+            for mark in data["grips"]:
+                grips[mark[0]] = mark
+        data["grips"] = grips
+    protected = []
+    if DIVISIONS[source.division]["counterweight"]:
+        protected.append((data,"weight",[row.get("weight") for row in rows]))
+        _samples(*protected[-1], candidates["weight"] if "weight" in take else None)
+    elif "weight" in data or any(row.get("weight") for row in rows):
+        raise ValueError("该组别没有配重")
+    for k,(src,rule) in enumerate(zip(source.tracks,rules.tracks,strict=True)):
+        track = src.model_dump(mode="json",exclude_none=True,exclude_unset=True,exclude={"timeline"})
+        track.update(rule.model_dump(mode="json",exclude_unset=True,exclude={"straightSpans"}))
+        if case.tracks:
+            track.update(case.tracks[k].model_dump(mode="json",exclude_none=True))
+        # Pass original directions to AxlePlan exactly once.
+        overrides = hypotheses["cases"][name]["tracks"][k] if case.tracks else {}
+        track["axle"] = overrides.get("axle") or hypotheses["tracks"][k]["axle"]
+        if cord_lengths:
+            track["cordLength"] = cord_lengths[k % len(cord_lengths)]
+        if src.timeline:
+            if src.timeline.start != 0 or src.timeline.end != count-1:
+                raise ValueError(f"时间线必须覆盖全部观测帧 0–{count-1}")
+            track["routes"] = compile_timeline(src.timeline)
+        check_keys("routes", [(r["startFrame"],) for r in track["routes"]], count, from_zero=True)
+        protected.append((track,"ball",[r["balls"][k] if r.get("balls") else None for r in rows]))
+        _samples(*protected[-1], candidates["tracks"][k]["samples"] if "ball" in take else None)
+        data["tracks"].append(track)
     apply_edits(data, case.edits)
-    for key in ("ball", "weight"):
-        for row in rows:
-            if row.get(key) and data[key][row["frame"]] != row[key]:
-                raise ValueError(f"第 {row['frame']} 帧 {key} 已有直接观测，请先复核观测")
+    for target,key,observed in protected:
+        for i,sample in enumerate(observed):
+            if sample and target[key][i]!=sample:
+                raise ValueError(f"第 {i} 帧 {key} 已有直接观测，请先复核观测")
     _bind_lines(data, rows, case, rules, name, source.cases)
     plan = CalibrationPlan(data)
     if "grips" in take and list(candidates["gripJoints"]) != grip_joints(source.division, plan.get("hand")):
@@ -275,6 +321,7 @@ def resolve(files, hypothesis=None, **options):
     plan.provenance = dict(hypothesis=name, sourceSha256=hashes,
                            calibrationSha256=hashlib.sha256(identity).hexdigest())
     plan.cases = {key:value["evidence"] for key,value in source["cases"].items()}
+    plan.candidates = docs.get("candidates") if under else None
     plan.readings = docs["observations"]["observations"]
     plan.line_ids = [list(row["lines"]) for row in plan.readings]
     return data, plan

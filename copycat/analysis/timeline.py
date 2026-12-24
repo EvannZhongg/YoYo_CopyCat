@@ -68,16 +68,19 @@ class Timeline(Interval):
 
 class SetTimeline(Timeline):
     op: Literal["setTimeline"]
+    cord: Index
 
 
 class SetSupport(Interval):
     op: Literal["setSupport"]
+    cord: Index
     id: VisitId
     support: FingerSupport
 
 
 class SetShape(Shape):
     op: Literal["setShape"]
+    cord: Index
 
 
 def _position(ids, key, frame):
@@ -177,6 +180,8 @@ def _layouts(routes, start, end):
             break
         positions = [i for i,n in enumerate(row["nodes"]) if visit_ref(n) is not None]
         refs = [row["nodes"][i] for i in positions]
+        if len(refs)<2:
+            raise ValueError(f"第 {frame} 帧绳路缺少有效端点")
         signature = [contact_id(n) for n in refs]
         ids = row.get("ids")
         if not ids:

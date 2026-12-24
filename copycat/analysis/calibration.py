@@ -1,6 +1,5 @@
 """Content-bound annotations. Pixel coordinates use the analysis raster."""
 from copycat.assets import digest as file_digest
-import hashlib
 import json
 from pathlib import Path
 
@@ -10,7 +9,6 @@ from copycat.motion import DIVISIONS, ROOT
 from copycat.rig.hand import hand_pose, separate_wrapped_hands
 from copycat.rig.skeleton import arm_scale, filtered, lift_leg, normalize, reconstruct_body, solve_arm
 from copycat.analysis.project import resolve, sources
-from copycat.analysis.calibration_spec import PairedPlan
 from copycat.physics.cord import anchor, constrain, interlock
 from copycat.physics.armcord import elbow_arc, nape_arc, thigh_arc, wrist_arc
 from copycat.physics.torso import chest_frame
@@ -18,38 +16,12 @@ from copycat.physics.reach import ArmAnchor, catch_volume, fit_depth
 from copycat.checks.linecheck import enforce
 
 
-def load_paired(path, hypothesis=None, *, auto_division=None, **options):
-    if hypothesis:
-        raise ValueError("双绳标定不含分支，请直接指定标定目录")
-    raw = (path/"paired.json").read_bytes()
-    data = json.loads(raw)
-    # Reject another division's recording before applying the requested
-    # cord lengths to its winding schedule. Explicit overrides must match.
-    if auto_division and isinstance(data,dict) and data.get("division") != auto_division:
-        return None
-    plan = PairedPlan(data, **options)
-    digest = hashlib.sha256(raw).hexdigest()
-    plan.provenance = dict(calibrationSha256=digest, sourceSha256={"paired":digest})
-    return plan
-
-
 def lookup(file, division, override=None, *, hypothesis=None, length_mode=None, cord_lengths=None):
-    mode = DIVISIONS[division]["calibrationMode"]
     if override is None and not hypothesis and not (ROOT/"calibrations").is_dir():
         return None
     digest = file_digest(file)
     path = Path(override) if override else ROOT/"calibrations"/digest
     if not override and not hypothesis and not path.exists():
-        return None
-    if mode == "paired":
-        if not (path/"paired.json").is_file() and not (override or hypothesis):
-            return None
-        plan = load_paired(path, hypothesis, auto_division=None if override else division,
-                           length_mode=length_mode, cord_lengths=cord_lengths)
-        if plan and (plan["sha256"] != digest or plan["division"] != division):
-            raise ValueError("双绳标定与视频或组别不匹配")
-        return plan
-    if not (override or hypothesis) and not (path/"observations.json").is_file() and (path/"paired.json").is_file():
         return None
     files = sources(path)
     observations = json.loads(files["observations"])
@@ -138,9 +110,9 @@ def arm_transfer(frames, hand, *, start, lift, contact, release):
         path[-2:-1] = [left.round(5).tolist(),finger,right.round(5).tolist()]
 
 
-def round_loops(frame,route,curves):
+def round_loops(frame,route,curves,index=0):
     """Sample a free bight through its annotated extremum, retaining hard contacts."""
-    path = frame["strings"][0]
+    path = frame["strings"][index]
     result = []
     for i,key in enumerate(route):
         if key not in curves:
@@ -158,12 +130,12 @@ def round_loops(frame,route,curves):
         for t in np.arange(1,12)/12:
             p = a*(1-t)+b*t + 4*t*(1-t)*axis - spread*np.sin(2*np.pi*t)*normal
             result.append(p.round(5).tolist())
-    frame["strings"][0] = result
+    frame["strings"][index] = result
 
 
-def release_guides(frame,route):
+def release_guides(frame,route,index=0):
     """A ~ marker denotes free string between contacts, not a new attachment."""
-    path = frame["strings"][0]
+    path = frame["strings"][index]
     points = [anchor(frame,k[1:] if isinstance(k,str) and k.startswith("~") else k)
               for k in path]
     for j,key in enumerate(route):
@@ -188,53 +160,7 @@ def projected_depth(f, index=0):
             path[j][2] = round(float((1-u)*p[0,2]+u*p[-1,2]),6)
 
 
-def reconstruct_pair(body, hands, times, spec, project, positions):
-    from copycat.physics.collision import check_depth_order, resolve_depth
-
-    guides,wraps = [],[]
-    indices = np.arange(len(times))
-    for track in spec["tracks"]:
-        guides.append({name:project(interpolate(rows, indices))
-                       for name,rows in track["guides"].items()})
-        wraps.append({name:(row["side"],interpolate(row["keys"],indices))
-                      for name,row in track["bodyWraps"].items()})
-    frames = []
-    for i,t in enumerate(times):
-        paths = [[[*guides[k][node][i], 0.] if node in guides[k] else node
-                  for node in rope.routes[i]] for k,rope in enumerate(spec.ropes)]
-        frames.append(dict(t=t, body=body[i].round(5).tolist(), strings=paths,
-                           L=hands["L"][i].round(5).tolist(), R=hands["R"][i].round(5).tolist(),
-                           balls=[p[i].round(5).tolist() for p in positions], axes=spec.axes[i],
-                           confidence=[track["ball"][i][2] for track in spec["tracks"]]))
-    resolve_depth(frames, spec)
-    for i,(f,marks) in enumerate(zip(frames,spec.interlocks,strict=True)):
-        for k,rope in enumerate(spec.ropes):
-            offsets = rope.offsets.get(i)
-            if offsets:
-                for j,node in enumerate(rope.routes[i]):
-                    if node in offsets:
-                        x,y,_ = f["strings"][k][j]
-                        f["strings"][k][j] = (x,y,f["balls"][k][2]+offsets[node]/1000)
-            if wraps[k]:
-                path = f["strings"][k]
-                for j in reversed(range(len(path))):
-                    node = rope.routes[i][j]
-                    if node in wraps[k]:
-                        side,keys = wraps[k][node]
-                        arc = wrist_arc(f["body"],side,*keys[i])
-                        path[j:j+1] = [ArmAnchor(p) for p in arc.round(7)]
-            projected_depth(f, k)
-        if marks:
-            interlock(f, marks)
-    constrain(frames, spec["division"], length_mode=spec["lengthMode"], rope_plans=spec.ropes,
-              cord_lengths=[track["cordLength"] for track in spec["tracks"]])
-    check_depth_order(frames, spec)
-    return frames
-
-
 def reconstructed(points, scores, times, spec):
-    from copycat.physics.collision import check_depth_order, resolve_depth
-
     indices = np.arange(len(times))
     if len(spec.axes) != len(times) or not np.allclose(times,indices/spec["fps"],atol=1e-6):
         raise ValueError("标定帧数或时间基准不匹配")
@@ -244,7 +170,7 @@ def reconstructed(points, scores, times, spec):
         return (pixels-origin)*[1,-1]/scale
     division = DIVISIONS[spec["division"]]
     freehand = division["counterweight"]
-    paired = isinstance(spec, PairedPlan)
+    paired = len(spec.ropes)>1
     steps = [dict(t=times[i],title=title,note=note) for i,title,note in spec["steps"]]
     depth = interpolate(spec["depth"], indices)
     yaw,rz,lz,bz = filtered(depth[:,:4],2).T
@@ -288,11 +214,16 @@ def reconstructed(points, scores, times, spec):
         for rope,track in zip(spec.ropes,spec.tracks,strict=True):
             lead = rope.routes[0][0][0]
             other = "L" if lead=="R" else "R"
-            wraps = {key for key,row in track["bodyWraps"].items() if row["side"]==other}
+            wraps = {key for key,row in track["bodyWraps"].items() if row["type"]=="wrist" and row["side"]==other}
             if wraps:
                 active = np.array([any(node in wraps for node in route) for route in rope.routes])
                 separate_wrapped_hands(hands[other],hands[lead],spec.grip_indices[lead],active)
-        return reconstruct_pair(body, hands, times, spec, project, positions), steps
+    weights = np.c_[project(np.asarray(spec["weight"])[:,:2]),wz] if freehand else None
+    return reconstruct_cords(body,hands,times,spec,project,positions,weights),steps
+
+
+def expand_routes(body, spec, project):
+    indices = np.arange(len(body))
     expanded_routes = []
     guides = {}
     wraps = spec["bodyWraps"]
@@ -300,7 +231,7 @@ def reconstructed(points, scores, times, spec):
              if row["type"]=="neck"}
     # A bowed head may be foreshortened in the image. Only move it if a
     # calibrated ear centre was supplied, preserving rigid face orientation.
-    for i,route in enumerate(spec.rope.routes):
+    for i,route in enumerate(spec.routes):
         for name in lifts.keys() & set(route):
             if "earCenterMm" not in wraps[name]:
                 continue
@@ -324,56 +255,69 @@ def reconstructed(points, scores, times, spec):
         theta = np.radians(angle)
         offset = np.column_stack([.027*sign*np.cos(theta),.062*np.sin(theta),.062*np.cos(theta)])
         guides["arm"] = ratio*body[:,sh]+(1-ratio)*body[:,el]+offset
-    def rounded(v):
-        return np.round(v,5).tolist()
-    frames = []
-    for i,t in enumerate(times):
+    if not DIVISIONS[spec["division"]].get("pairedCords"):
+        guides = {key:values.round(5) for key,values in guides.items()}
+    wrists = {name:interpolate(row["keys"],indices) for name,row in wraps.items() if row["type"]=="wrist"}
+    paths = []
+    for i in indices:
         path, route = [], []
-        for k in spec.rope.routes[i]:
+        for k in spec.routes[i]:
             if k in wraps:
                 wrap = wraps[k]
                 if k in lifts:
                     arc = nape_arc(body[i],wrap["entry"],lifts[k][i])
+                elif k in wrists:
+                    arc = wrist_arc(body[i].round(5),wrap["side"],*wrists[k][i])
                 elif wrap["type"] == "thigh":
                     arc = thigh_arc(body[i],wrap["side"],wrap["entry"],wrap["along"])
                 else:
                     arc = elbow_arc(body[i],wrap["side"],wrap["entry"])
-                path.extend(ArmAnchor(p) for p in arc.round(6))
+                path.extend(ArmAnchor(p) for p in arc.round(7 if k in wrists else 6))
                 route.extend([k]*len(arc))
             else:
-                path.append(rounded(guides[k][i]) if k in guides else k)
+                path.append(guides[k][i].tolist() if k in guides else k)
                 route.append(k)
         expanded_routes.append(route)
-        frames.append(dict(t=t,body=rounded(body[i]),L=rounded(hands["L"][i]),
-                           R=rounded(hands["R"][i]),balls=[rounded(positions[0][i])],
-                           strings=[path],axes=spec.axes[i],confidence=[spec["ball"][i][2]]))
-    if freehand:
-        weights = np.asarray(spec["weight"])
-        for f,w,q in zip(frames,np.c_[project(weights[:,:2]),wz],weights[:,2]):
-            f["weight"] = rounded(w)
-            f["weightConfidence"] = q
-    bounds, = resolve_depth(frames, spec)
-    for i,(f,route) in enumerate(zip(frames,expanded_routes,strict=True)):
-        if route[-1] == "FREE":
-            path = f["strings"][0]
-            offset = spec.rope.offsets.get(i,{}).get("FREE")
-            if offset is None:
-                pin = next(k for k in reversed(path) if isinstance(k,(str,tuple)) and
-                           not (isinstance(k,str) and k.startswith("~")))
-                z = anchor(f,pin)[2]
-            else:
-                # The released tip can still be on the near side of a thigh
-                # when its last support changes from the axle to the hand.
-                z = f["balls"][0][2]+offset/1000
-            path[-1] = (*path[-1][:2], z)
-        release_guides(f,route)
-        round_loops(f,route,spec.get("curves",[]))
-        projected_depth(f)
-    for event in spec.get("armTransfers",[]):
-        arm_transfer(frames,spec["hand"],**event)
-    fit_depth(frames,spec,bounds)
-    constrain(frames,spec["division"],spec,refine_hands=True)
+        paths.append(path)
+    return paths,expanded_routes
+
+
+def reconstruct_cords(body, hands, times, spec, project, positions, weights=None):
+    from copycat.physics.collision import check_depth_order, resolve_depth
+
+    expanded = [expand_routes(body,rope,project) for rope in spec.ropes]
+    frames = []
+    for i,t in enumerate(times):
+        f = dict(t=t, body=body[i].round(5).tolist(), strings=[paths[i] for paths,_ in expanded],
+                 L=hands["L"][i].round(5).tolist(), R=hands["R"][i].round(5).tolist(),
+                 balls=[p[i].round(5).tolist() for p in positions], axes=spec.axes[i],
+                 confidence=[rope["ball"][i][2] for rope in spec.ropes])
+        if weights is not None:
+            f.update(weight=weights[i].round(5).tolist(), weightConfidence=spec["weight"][i][2])
+        frames.append(f)
+    bounds = resolve_depth(frames, spec)
+    for rope,(_,routes),limits in zip(spec.ropes,expanded,bounds,strict=True):
+        k = rope.index
+        for i,(f,route) in enumerate(zip(frames,routes,strict=True)):
+            path = f["strings"][k]
+            offsets = rope.offsets.get(i,{})
+            if route[-1] == "FREE" and "FREE" not in offsets:
+                pin = next(key for key in reversed(path) if isinstance(key,(str,tuple)) and
+                           not (isinstance(key,str) and key.startswith("~")))
+                path[-1] = (*path[-1][:2],anchor(f,pin)[2])
+            for j,node in enumerate(route):
+                if node in offsets and (node=="FREE" or i not in rope.traced):
+                    path[j] = (*path[j][:2],f["balls"][k][2]+offsets[node]/1000)
+            release_guides(f,route,k)
+            round_loops(f,route,rope["curves"],k)
+            projected_depth(f,k)
+        for event in rope["armTransfers"]:
+            arm_transfer(frames,rope["hand"],**event)
+        fit_depth(frames,rope,limits)
+    for frame,marks in zip(frames,spec.interlocks,strict=True):
+        if marks:
+            interlock(frame, marks)
+    constrain(frames,spec["division"],spec,refine_hands=len(spec.ropes)==1)
     check_depth_order(frames,spec)
     enforce(frames,spec)
-    return frames,steps
-
+    return frames

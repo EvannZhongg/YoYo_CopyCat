@@ -33,7 +33,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 | [copycat/checks/](../copycat/checks/) | 几何诊断、球壳和绳线检查、质量指标、原片回投 | `diagnostics`、`ballcheck`、`linecheck`、`straight`、`quality`、`review` |
 | [web/](../web/) | 工作台、三维模型、播放器插值和渲染 | `main.js`、`scene.js`、`motion.js`、`cord.js`、`contact.js`、`groove.js` |
 | [models/](../models/) | 推理权重和几何参数 | `manifest.json` 提供统一骨架、球型尺寸、配重和组别映射 |
-| [calibrations/](../calibrations/) | 按原片摘要查找的标定目录 | 1A、4A、5A 分层工程或 2A、3A 的 `paired.json` |
+| [calibrations/](../calibrations/) | 按原片摘要查找的标定目录 | 全组别共用的分层多绳工程 |
 | `data/` | 本机回放和共享视频 | 每条记录保存 `motion.json`、`meta.json`，通过 `assetId` 关联 `assets/` 下的原片和预览 |
 
 项目内统一使用 `copycat` 包导入，例如 `from copycat.analysis.analyze import analyze`。需要定位仓库中的资源时使用 `copycat.motion.ROOT`。源码入口把工作目录设为项目根目录，发行版 CLI 按调用方工作目录解析参数，外部文件可用绝对路径。
@@ -64,19 +64,19 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 
 [能力矩阵](../skills/yoyo-analysis/SKILL.md#能力矩阵)按 `models/manifest.json` 的 `divisions` 路由。[标准命令](../skills/yoyo-analysis/SKILL.md#标准流程)集中维护，参考页补充各格式的字段和专用操作。`test_skill_examples.py` 核对矩阵、文档链接和标定示例。
 
-`observe --candidates` 按 manifest 的 `calibrationMode` 开放。`extract_pixels` 对独立曝光追踪，再还原采样时钟。`Candidates.tracks` 按零基球号保存 `ball` 和 `samples`，`weight` 单独保存配重。`checked_candidates` 核对摘要、时钟、球号、各轨迹帧数、握点和重复曝光。`inspect-calibration` 可按窗口读取候选。分层工程用 `takeCandidates` 选择已核对的估计，双绳工程将复核结果填入各自的 `tracks[k].ball`。
+`observe --candidates` 按 manifest 的 `calibrationMode` 开放。`extract_pixels` 对独立曝光追踪，再还原采样时钟。`Candidates.tracks` 按零基球号保存 `ball` 和 `samples`，`weight` 单独保存配重。`checked_candidates` 核对摘要、时钟、球号、各轨迹帧数、握点和重复曝光。`inspect-calibration` 可按窗口读取候选。分层工程用 `takeCandidates` 选择已核对的估计，逐绳修订写入各自的 `tracks[k].ball`。
 
-两种输入经 `BoundPlan` 统一校验步骤、握点、深度时钟和相对顺序，逐球展开 `AxlePlan` 为帧号、球号索引的向量。`RopePlan` 逐绳检查端点、导向点、遮挡、接触顺序和收放。`resolve_depth` 先按每颗球的轮廓和 `behind` 标注计算骨架避让范围，再处理双球或配重约束。配重组将球心深度的 ±80 毫米窗口与骨架范围取交集，再结合 `depthOrder` 选择配重扫掠的前后侧。两端位置变化快，保留深度极值。指面拟合复用手部采样及避让半径，标定时只搜索握点调整，不再单帧移动配重和球心。`validate-calibration` 返回组别、原片摘要、帧数、帧率、球数及标定摘要，双绳另含穿套间隔和跨轴分段。
+各组别经 `CalibrationPlan` 统一校验步骤、握点、深度时钟和相对顺序，逐球展开 `AxlePlan` 为帧号、球号索引的向量。`RopePlan` 逐绳检查端点、导向点、遮挡、接触顺序和收放。`resolve_depth` 先按每颗球的轮廓和 `behind` 标注计算骨架避让范围，再处理双球或配重约束。配重组将球心深度的 ±80 毫米窗口与骨架范围取交集，再结合 `depthOrder` 选择配重扫掠的前后侧。两端位置变化快，保留深度极值。指面拟合复用手部采样及避让半径，标定时只搜索握点调整，不再单帧移动配重和球心。`validate-calibration` 返回组别、原片摘要、帧数、帧率、球数及标定摘要，双绳另含穿套间隔和跨轴分段。
 
-[双杯方向检测](../copycat/analysis/cups.py)由 observe 和 review 共用。前者按肩宽估计尺度，`cups.json` 以 `ball`、`frame` 标识各独立曝光的候选。后者按标定尺度和球心重测。`axles[k].cupProjection` 只检查可见的二维投影，`mismatchedFrames` 逐帧核对计划。`supportAudit` 按绳检查支点。双绳缺少逐线观测，`coverage.verificationStatus` 为 `unavailable`。原片线位对比和 `compare-reviews` 仅适用于分层报告。
+[双杯方向检测](../copycat/analysis/cups.py)由 observe 和 review 共用。前者按肩宽估计尺度，`cups.json` 以 `ball`、`frame` 标识各独立曝光的候选。后者按标定尺度和球心重测。`axles[k].cupProjection` 只检查可见的二维投影，`mismatchedFrames` 逐帧核对计划。`supportAudit` 按绳检查支点。所有组别均可回投逐线观测，并用 compare-reviews 对比两份报告。没有可双向验收的帧时，coverage.verificationStatus 为 unchecked。
 
-### 双绳工程
+### 双绳关系
 
-[双绳标定流程](annotation-flow.md#双绳标定)使用 `node yoyo.mjs calibration-schema --layer paired` 输出的 `PairedSpec`。`validate-calibration` 和 `analyze --calibration` 读取目录中的 `paired.json`。`PairedPlan` 校验两条轨迹与各自的端点和接触变化，复用两份 `RopePlan`。标定中的 `crossMounts` 声明持续跨轴的起止和证据。`motion.cross_mount_runs` 从每帧两条材料路径提取对方球轴支点，供标定与回放诊断共用。`PairedPlan` 检查声明和实际覆盖相等，拒绝区间内的空帧和相邻帧无共同跨轴绳的换股。`validate-calibration` 与 `diagnose` 返回 `crossMountRuns`，含首尾无跨轴的区间。该字段只描述对方球轴的访问。动作文件仍按原有 `strings` 编码，播放器按材料顺序配对共同球轴支点。
+[双绳标定流程](annotation-flow.md#双绳标定)使用同一份 Project Schema。CalibrationPlan 按 manifest 的 count 建立 RopePlan。每绳各自展开球轴、接触、几何、观测和收放，骨架、时钟与分支由整个工程共享。标定中的 `crossMounts` 声明持续跨轴的起止和证据。`motion.cross_mount_runs` 从每帧两条材料路径提取对方球轴支点，供标定与回放诊断共用。`CalibrationPlan` 检查声明和实际覆盖相等，拒绝区间内的空帧和相邻帧无共同跨轴绳的换股。`validate-calibration` 与 `diagnose` 返回 `crossMountRuns`，含首尾无跨轴的区间。该字段只描述对方球轴的访问。动作文件仍按原有 `strings` 编码，播放器按材料顺序配对共同球轴支点。
 
 未标定时，`looping` 使 2A 保持从中指到本球的直连，球靠近另一只手时也不自动添加搭指或搭轴。双绳各自调用 `phase_schedule`，仅尝试识别片头出球和片尾回收。标定时由同一函数展开两组 `phases`，支持[连续回旋中的错拍收放](../skills/yoyo-analysis/references/DUAL.md#连续回旋)。
 
-2A、3A 的 `tracks[k].bodyWraps` 仅接受 [wrist 绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)。`WristWrap` 要求各关键帧的包角同号，绝对值大于零且小于一圈。`PairedPlan` 检查名称、时钟和展开后的节点数，并计算穿套点在展开后路线中的位置。`reconstruct_pair` 根据当前前臂姿态调用 `armcord.wrist_arc`，将路线中的名称替换为从入线到出线的三维折线。弧段计入本绳长度，动作文件沿用 `yoyo/4` 的 `strings`。后颈、肘部和大腿绕行保留在单绳分层标定中。
+2A、3A 的 `tracks[k].bodyWraps` 还接受 [wrist 绕腕](../skills/yoyo-analysis/references/DUAL.md#双绳绕腕)。`WristWrap` 要求各关键帧的包角同号，绝对值大于零且小于一圈。`CalibrationPlan` 检查名称、时钟和展开后的节点数，并计算穿套点在展开后路线中的位置。`reconstruct_cords` 根据当前前臂姿态调用 `armcord.wrist_arc`，将路线中的名称替换为从入线到出线的三维折线。弧段计入本绳长度，动作文件沿用 `yoyo/4` 的 `strings`。
 
 单绳和双绳标定共用 `ArmPose` 的手掌转角 `handYaw` 和肘部观测 `elbows`。腕弧采样段数和手臂避让半径由清单的 `rig.wristSegments`、`rig.armGuardRadii` 提供。播放器按材料顺序匹配垂直于同侧前臂的完整圆弧，在移动的前臂截面上插值入绳角、包角和半径，避免换位时将弧线拉成穿过手腕的弦。
 
@@ -84,13 +84,13 @@ B 站帮助中心说明，全景视频采用等距柱状投影，画面中央为
 
 播放器与离线采样共用 `groove.js`。`mountAt` 计算每绳各球的有向搭轴角及两绳共享球槽的程度。共享时两根绳分别使用球槽的轴向两侧，位移向杯缘逐渐减小，多圈的间隔在径向补偿。此分配是渲染估计，球心和协议绳长保持不变。`diagnose --substeps` 在 `ballSurface.pairs` 给出持续搭轴时的 `crossMountSamples`、`maxMountClearanceMm`、`worstMountAt`。用 `--at` 另查 `mountAnglesDeg` 和 `cordPair`。槽外的绳间碰撞仍需复核。
 
-`reconstruct_pair` 用同一副骨架拟合两手，`resolve_depth` 将 `depthOrder` 的 Y0 相对 Y1 前后约束与球体扫过区域的避让距离合并。无投影重叠时仍保留指定的球心间距。连续重叠区间内排序一致，显式顺序优先于初始深度。逐绳的 `guideDepthMm` 在本球最终深度上定位开放回股，未标注的折点按投影弧长插值。按 `interlocks` 生成两束正交的折返绳段，逐绳求解长度和指面后再检查球心顺序。回放仍为 `yoyo/4` 的三维折线。浏览器和离线播放器都从成对绳弯的接近方向及距离识别折返段，在插值及球槽补偿时保护这些点。相扣刚形成或正在解除时，保留折点在插值绳路上的位置。按画面重采样从中指引出的绳股时，先对齐两帧中离开系绳点的第一条自由边，再合并后续采样点。双绳 `validate-calibration` 从 `PairedPlan.interlocks` 汇总 `interlockGaps`，列出两段相扣之间所有穿套约束均为空的连续区间（零基帧号，含首尾）。这是复查提示，允许真实脱出后再次入套。用 `diagnose --substeps` 和 `--at` 覆盖这些区间及其边界，核对[双绳几何](finger-contact.md#如何复核)。
+`reconstruct_cords` 用同一副骨架拟合两手，`resolve_depth` 将 `depthOrder` 的 Y0 相对 Y1 前后约束与球体扫过区域的避让距离合并。无投影重叠时仍保留指定的球心间距。连续重叠区间内排序一致，显式顺序优先于初始深度。逐绳的 `guideDepthMm` 在本球最终深度上定位开放回股，未标注的折点按投影弧长插值。按 case.interlocks 初始化正交的折返绳段。折返的所有采样点共享一个平移变量，通过两根绳的放出长度约束确定可达位置。详见[联合接触](rope-reconstruction.md#联合接触)。回放仍为 `yoyo/4` 的三维折线。浏览器和离线播放器都从成对绳弯的接近方向及距离识别折返段，在插值及球槽补偿时保护这些点。相扣刚形成或正在解除时，保留折点在插值绳路上的位置。按画面重采样从中指引出的绳股时，先对齐两帧中离开系绳点的第一条自由边，再合并后续采样点。双绳 `validate-calibration` 从 `CalibrationPlan.interlocks` 汇总 `interlockGaps`，列出两段相扣之间所有穿套约束均为空的连续区间（零基帧号，含首尾）。这是复查提示，允许真实脱出后再次入套。用 `diagnose --substeps` 和 `--at` 覆盖这些区间及其边界，核对[双绳几何](finger-contact.md#如何复核)。
 
 ### 分层工程
 
-[分层标注与实际试算](annotation-flow.md#分层标注)记录各层职责、仿真约束及两个假设的对照。省略 `--layer` 的 `calibration-schema` 与 `/api/calibration-schema` 提供同一份单绳 Project Schema，顶层属性对应各独立文件的内容。双绳目录直接由 `load_paired` 加载，不走分层的[窗口与补丁](../skills/yoyo-analysis/references/EDITING.md)。`project.resolve` 核对文件摘要并编译选定的 case，`CalibrationPlan` 是内部求解输入。
+[分层标注与实际试算](annotation-flow.md#分层标注)记录各层职责、仿真约束及两个假设的对照。省略 `--layer` 的 `calibration-schema` 与 `/api/calibration-schema` 提供同一份多绳 Project Schema。假设版本为 yoyo-calibration/2，补丁为 yoyo-patch/2。所有目录都经 `project.resolve` 核对摘要并编译所选 case。观测表的 balls 与 depth 的 ballZ 按球号排列。假设和约束分别存储等长的 tracks 数组。每个轨迹补丁的 cord 指向目标下标，经过 id 只在一根绳内有效。case.assignments 在编辑后逐线解析 cord 和可选的 between。图像拟合、留出验收、直股检查与播放器投影使用对应轨迹的球心。对比报告同时记录各绳余量。
 
-`Hypotheses` 和 `Constraints` 描述分层输入的字段并集。`FreehandSpec` 继承 `CommonSpec`，没有 `TiedGeometry` 和 `TiedLimits`。其中袖面锚点和绕臂转搭依赖 `hand`，配重没有这个固定侧别。分层计划的 `guideDepthMm` 在 `traced` 内限于内部折点。非实测帧只可标当前路线末端 `FREE` 相对球心的毫米偏移。求解器在球体避让后、折点深度插值前应用该估计，绳长与身体避让仍可修正它。其他字段也受模型限制，不能从共用求解代码推断已支持。见[配重字段边界](../skills/yoyo-analysis/references/CALIBRATION.md#配重字段边界)。
+`CalibrationSpec` 校验编译结果，`TIED_ONLY` 集中列出配重不支持的轨迹字段。其中袖面锚点和绕臂转搭依赖 `hand`，配重没有这个固定侧别。单绳计划的 `guideDepthMm` 在 `traced` 内限于内部折点。非实测帧只可标当前路线末端 `FREE` 相对球心的毫米偏移。求解器在球体避让后、折点深度插值前应用该估计，绳长与身体避让仍可修正它。其他字段也受模型限制，不能从共用求解代码推断已支持。见[配重字段边界](../skills/yoyo-analysis/references/CALIBRATION.md#配重字段边界)。
 
 1. [候选轨迹](../skills/yoyo-analysis/references/CANDIDATES.md)与自动分析共用 extract_pixels。observe 加 `--candidates -d 1A` 时独立存放逐帧估计和待标观测。inspect-calibration 对观测表按原始字节、对标定目录按各层摘要和所选假设生成 baseSha256，支持查询观测表和标定目录。setObservations 允许逐段填表。compile-calibration 校验所选假设并将输入原样保存为新目录。仅采纳显式选中的候选轨迹，优先保留原片实测值，拒绝未审阅的 pending。
 2. [时间线](../skills/yoyo-analysis/references/EDITING.md#修改分层工程)将 visits、events 和 shape 编译为有序路线。显式 ids 区分同指和同轴的多次经过，指面求解在连续命名的帧间沿用同一次经过的绕行先验。未命名的分段窗口给出局部编号。绳形以实际经过之间的自由点表示。arm 在松圈展开时保留袖面锚点，不参与直股编号。apply-patch 使用完整基准摘要并校验整批修改，`--preview` 返回变化的存储键。补丁中 setTimeline 全区间替换，setSupport 和 setShape 只改指定经过或股，setTracks 覆盖轨迹行。关键帧之间会重新插值。
@@ -183,6 +183,8 @@ L 是当前折线的三维弧长，B 是扣除卷绕后的放出预算。求解�
 
 启用身体约束时，`surface.project` 只有在指骨净距、绳长和身体净距同时合格时才返回。即使初始绳长恰好等于预算，绳段中部仍可能穿过身体。回溯时比较实际绳长违约量与最大身体穿透深度的平方和，允许避让暂时产生小量绳长误差。按画面模式只计超长，无预算时只计身体穿透。每次调整后重新检查指骨，网格变化后重算接触位置。`register` 对最终输出的绳路再做一次身体净距检查，覆盖坐标舍入和绕臂转搭校正。
 
+固定支点间的直线距离之和给出绳长下界。下界已超出预算和容差的候选可以直接排除。回溯时，若单独的绳长误差平方已达到当前总误差，就跳过该步的身体检查。其余候选按 `body_step_limits` 检查各结点相对上一次完整几何查询的位移。只有两端都在安全范围内的绳段才能复用接触结果。已进入接触范围的绳段只要移动就重查，网格增删或推离指面后也会重查。相关测试见 [test_surface.py](../tests/test_surface.py)。
+
 运行 `node yoyo.mjs test -p test_factors.py` 可复核观测与惯性的权衡、单向接触、重复交点和实拍片段的局部叠层假设。
 
 ## 分析与回放
@@ -249,7 +251,7 @@ node yoyo.mjs quality before.json after.json
 | 4A | 1 | 中指 → 托绳指面或自由绳尾，球可作中间接触 | 支持 | 分层 | 支持 |
 | 5A | 1 | 配重 → 球轴 | 支持 | 分层 | 支持 |
 
-`count` 决定绳数与左右顺序，`counterweight` 和 `freeEnd` 决定特殊端点。上传设置、自动追踪和求解使用 `lengthSolver`。4A 离绳后，球心可以越过整绳所能触及的范围。`calibrationMode` 取 `layered` 或 `paired`。`defaultAxis` 给出未标定时的初始方向。`pairedCords` 标记跨轴和绳间穿套，渲染及帧间检查使用 `surfacePlayback`。5A 自动追踪需独立估计配重，不能套用固定系绳手的解码器。
+`count` 决定绳数与左右顺序，`counterweight` 和 `freeEnd` 决定特殊端点。上传设置、自动追踪和求解使用 `lengthSolver`。4A 离绳后，球心可以越过整绳所能触及的范围。`calibrationMode` 统一为 `layered`。`defaultAxis` 给出未标定时的初始方向。`pairedCords` 标记跨轴和绳间穿套，渲染及帧间检查使用 `surfacePlayback`。5A 自动追踪需独立估计配重，不能套用固定系绳手的解码器。
 
 所有组别都逐绳检查相邻帧的接触顺序，每帧最多增加或移除一次接触。持续托绳可在同指同层滑动。启用 `lengthSolver` 的固定系绳、球轴结尾路线始终检查绳长和收放。其余路线只要任一帧声明 `phase`，就对整段执行绳长和收放检查。
 

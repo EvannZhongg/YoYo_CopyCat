@@ -69,7 +69,7 @@ def parser():
     for name in ("demo", "schema", "patch-schema", "timeline-schema"):
         sub.add_parser(name)
     sub.add_parser("calibration-schema").add_argument(
-        "--layer", choices=("observations", "hypotheses", "constraints", "candidates", "paired"))
+        "--layer", choices=("observations", "hypotheses", "constraints", "candidates"))
     comparison = sub.add_parser("compare-reviews")
     comparison.add_argument("before", type=Path)
     comparison.add_argument("after", type=Path)
@@ -183,9 +183,6 @@ def run(args):
     if command == "demo":
         return emit(next(iter(sorted(runtime.EXAMPLES.glob("*.json")))).read_text("utf8"))
     if command == "calibration-schema":
-        if args.layer == "paired":
-            from copycat.analysis.calibration_spec import PairedSpec
-            return emit(PairedSpec.model_json_schema())
         from copycat.analysis.project import Project
         if args.layer:
             from pydantic import TypeAdapter
@@ -223,13 +220,8 @@ def run(args):
         write_project(args.output, files)
         return emit(plan.provenance)
     if command == "validate-calibration":
-        if (args.file/"paired.json").is_file():
-            from copycat.analysis.calibration import load_paired
-            plan = load_paired(args.file, args.hypothesis)
-            details = dict(interlockGaps=plan.interlock_gaps(), crossMountRuns=plan.cross_mount_runs)
-        else:
-            _, plan = resolve(sources(args.file), args.hypothesis)
-            details = {}
+        _, plan = resolve(sources(args.file), args.hypothesis)
+        details = dict(interlockGaps=plan.interlock_gaps(), crossMountRuns=plan.cross_mount_runs)
         if args.video:
             from copycat.analysis.sampling import open_video
             if plan["sha256"] != file_digest(args.video):

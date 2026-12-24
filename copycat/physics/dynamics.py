@@ -243,7 +243,7 @@ def settle(frames,index,budgets,locks,calibration,*,groove: Groove):
     # bounding samples. An unconstrained XY average can invert the exit.
     arm_intervals = {i for a,b,*_ in (calibration or {}).get("armSide",[])
                      for i in range(max(0,a-1),min(len(frames),b+2))}
-    directed = arm_intervals | calibration.rope.transfers if calibration else arm_intervals
+    directed = arm_intervals | calibration.transfers if calibration else arm_intervals
     for i,locked in sorted(locks.items()):
         path = frames[i]["strings"][index]
         free = np.array([reference(k) is None and j not in locked for j,k in enumerate(path)])

@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from copycat.analysis.calibration import reconstructed
-from copycat.analysis.calibration_spec import CalibrationPlan
+from calibration_projects import single_plan
 from copycat.physics.collision import check_depth_order, resolve_depth
 from copycat.physics.reach import fit_depth
 
@@ -13,7 +13,7 @@ def order(key, side, **changes):
 
 
 def plan(*orders, root="R10", **options):
-    depth = dict(frame=0, shoulderYawDeg=0, rightZ=.35, leftZ=.4, ballZ=.28)
+    depth = dict(frame=0, shoulderYawDeg=0, rightZ=.35, leftZ=.4, ballZ=[.28])
     data = dict(division="1A", name="depth", sha256="a"*64, fps=30, pixelsPerMeter=500,
                 cordLength=1., ball=[[160,350,1]]*3, grips=[[0,175,100,360,100]],
                 steps=[dict(startFrame=0,title="test",note="test")], depth=[depth],
@@ -25,7 +25,7 @@ def plan(*orders, root="R10", **options):
         depth["weightZ"] = .4
     if orders:
         data["depthOrder"] = orders
-    return CalibrationPlan(data | options)
+    return single_plan(data | options)
 
 
 def poses(z=.45):
@@ -76,9 +76,9 @@ class DepthOrderTests(unittest.TestCase):
             bounds, = resolve_depth(frames,spec)
             if gap == 50:
                 with self.assertRaisesRegex(ValueError,"第 0 帧球深度与绳长"):
-                    fit_depth(frames,spec,bounds)
+                    fit_depth(frames,spec.ropes[0],bounds)
             else:
-                fit_depth(frames,spec,bounds)
+                fit_depth(frames,spec.ropes[0],bounds)
                 check_depth_order(frames,spec)
                 self.assertLess(frames[0]["balls"][0][2],.4)
 

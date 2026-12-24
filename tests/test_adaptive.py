@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 
 from copycat.analysis.analyze import counterweight_track
-from copycat.analysis.calibration_spec import CalibrationPlan
+from calibration_projects import single_plan
 from copycat.checks.straight import check_straight
 from copycat.motion import Motion, MotionFile, motion_json, one_contact_change, reference
 from copycat.physics.cord import Groove, constrain, fit_trace
@@ -20,12 +20,12 @@ def exposure(i, x=.4):
 
 
 def plan(**updates):
-    return CalibrationPlan(dict(
+    return single_plan(dict(
         sha256="a"*64, division="1A", fps=30, name="test", pixelsPerMeter=500, cordLength=1.,
         axle=dict(axis=[0,0,1], evidence="front", turns=[]),
         ball=[[200,200,1]]*2, grips=[[0,0,200,200,0]],
         observations=[dict(frame=i,status="partial",lines=[[[10,200],[190,200]]]) for i in range(2)],
-        depth=[dict(frame=0, shoulderYawDeg=0, rightZ=0, leftZ=0, ballZ=0)],
+        depth=[dict(frame=0, shoulderYawDeg=0, rightZ=0, leftZ=0, ballZ=[0])],
         steps=[dict(startFrame=0,title="test",note="test")],
         routes=[dict(startFrame=0,nodes=["R10","Y0"])]) | updates)
 

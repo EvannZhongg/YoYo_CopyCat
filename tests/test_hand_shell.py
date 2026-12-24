@@ -1,6 +1,5 @@
 """Whole-strand contact with the wrist, thumb saddle and flattened palm."""
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -82,7 +81,7 @@ class HandShell(unittest.TestCase):
     def test_registration_prefers_clear_palm_with_identical_projection(self):
         class Plan(dict):
             fit_observations = [{}]
-            rope = SimpleNamespace(traced={})
+            traced = {}
 
         right = open_hand()
         right += [-.2,.06,.003]-right[10]

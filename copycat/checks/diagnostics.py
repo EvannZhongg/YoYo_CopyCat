@@ -89,12 +89,23 @@ def pose_proximity(body,hands):
 
 
 def source_frame(i, frame, radius):
+    from copycat.physics.strands import contacts
     body = np.asarray(frame["body"])
     paths = [np.array([anchor(frame,k) for k in path]) for path in frame["strings"]]
     gaps = np.min([body_gaps(body,p)[0].min(1) for p in paths],axis=0)
     shell_hits = [hit for k,path in enumerate(paths)
                   for hit in hand_shell_penetrations(frame,path,frame["strings"][k],k)]
-    return dict(frame=i, t=frame["t"], armClearanceMm=round(float(gaps[:len(LIMBS)].min())*1000, 3),
+    overlaps = []
+    for k,l,a,b,t,u,_,gap in contacts(paths):
+        item = dict(cords=[k,l],segments=[a,b],penetrationMm=round(float(gap)*1000,3))
+        # An axle visit is encoded at the centre. Its final contact curve
+        # exists only after the player's groove projection.
+        if min(t,1-t)<1e-8 and min(u,1-u)<1e-8:
+            key = frame["strings"][k][a+round(t)]
+            if isinstance(key,str) and key.startswith("Y") and key==frame["strings"][l][b+round(u)]:
+                item["sharedAxle"] = key
+        overlaps.append(item)
+    return dict(frame=i, t=frame["t"], strandOverlaps=overlaps, armClearanceMm=round(float(gaps[:len(LIMBS)].min())*1000, 3),
                 handShellPenetrations=shell_hits,
                 unresolved=frame.get("unresolved"),
                 cordLowerBodyClearanceMm=clearance_mm(gaps[LOWER_BODY].min()),
@@ -337,6 +348,7 @@ def diagnose(clip, substeps=None, at=None, *, frames=None, annotate=None):
                   ballTracks=[ball_track(frames, i) for i in range(len(frames[0]["balls"]))],
                   fingerTimeline=contact_timeline(frames),
                   supportTurns=support_turns(frames),
+                  strandReview=[r["frame"] for r in rows if r["strandOverlaps"]],
                   penetrationReview=[r["frame"] for r in rows if r["fingers"]["penetrations"]],
                   handShellReview=[r["frame"] for r in rows if r["handShellPenetrations"]],
                   handPairReview=[r["frame"] for r in rows if r["handPairClearanceMm"]<0],

@@ -64,6 +64,8 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 
 回放使用 `yoyo/4`。每次托绳都记录径向层号 `layer`。两股绳可以沿指并排，也可以在同一位置叠放，绳芯相隔一个绳径。界面从贴指的第 1 层开始显示。旧版动作需要重新生成。详见[指面接触](docs/finger-contact.md)和[绳路因子图](docs/development.md#绳路因子图)。
 
+五个组别共用 `yoyo-calibration/2` 分层工程。每绳独立记录时间线、标线归属和绳长。求解器在各绳长度约束下联合处理穿套、绳间碰撞与自碰撞。路线与轨迹编辑使用 `yoyo-patch/2` 并指定零基 `cord`。回放沿用 `yoyo/4`。
+
 分层标定的按画面模式会检查绳股怎样接近或离开手指，并在搭脱附近抑制未解释绳长突变。复核时可在 `fingerTimeline.events` 查看自由股间隙和长度变化。间隙小仍需对照原片确认是哪一股搭上手指。
 
 ## 用 Agent 分析
@@ -75,7 +77,7 @@ curl -L -o models/rtmw.zip https://download.openmmlab.com/mmpose/v1/projects/rtm
 ## 文档
 
 - [开发与打包](docs/development.md)：源码环境、项目结构、分析求解与回放、打包与更新。
-- [从原片证据到可复核的动作](docs/annotation-flow.md)：共用观测流程、双绳与分层标定、验收和失败排查。
+- [从原片证据到可复核的动作](docs/annotation-flow.md)：共用观测流程、分层多绳标定、验收和失败排查。
 - [球、绳与手指的约束](docs/finger-contact.md)：指面接触、绳长、方向与复核。
 - [绳长与直股](docs/rope-reconstruction.md)：长度模式、直股弯曲的原因与诊断。
 - [分析 Skill](skills/yoyo-analysis/SKILL.md) 及参考页，含[动作协议](skills/yoyo-analysis/references/PROTOCOL.md)。

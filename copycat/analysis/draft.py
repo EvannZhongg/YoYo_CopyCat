@@ -17,7 +17,7 @@ class Reading(Record):
     status: Literal["pending", "visible", "partial", "uncertain", "not_visible"]
     lines: dict[VisitId, Annotated[list[XY], Field(min_length=2)]]
     masks: list[tuple[Number, Number, Positive]] | None = None
-    ball: TrackSample | None = None
+    balls: list[TrackSample | None] | None = Field(None,min_length=1)
     weight: TrackSample | None = None
     note: Evidence | None = None
 
@@ -57,7 +57,7 @@ def validate_ledger(data):
     for row in ledger.observations:
         if row.status == "pending" and row.lines:
             raise ValueError(f"第 {row.frame} 帧 pending 不能含描线")
-        if any(track is not None and not track[2] for track in (row.ball, row.weight)):
+        if any(track is not None and not track[2] for track in (*(row.balls or []), row.weight)):
             raise ValueError(f"第 {row.frame} 帧零分估计应写入假设")
     validate_observations(data, len(ledger.observations), draft=True)
     return data

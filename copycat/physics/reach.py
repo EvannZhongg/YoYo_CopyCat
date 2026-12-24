@@ -20,14 +20,14 @@ def catch_volume(target, ball_xy, free):
     return np.c_[diff,np.sqrt(np.maximum(0,reach2))],active
 
 
-def compress_guides(frame, budget):
+def compress_guides(frame, budget, index=0):
     """Bring soft estimates within reach, preserving the ordered hard pins.
 
     Project along the gradient of total arc length. A series of points on
     a straight line has zero gradient, so only bends can absorb a mismatch.
     Arm clearance is resolved subsequently against the entire strand.
     """
-    path = frame["strings"][0]
+    path = frame["strings"][index]
     free = np.array([not isinstance(k,str) for k in path])
     if not free.any():
         return
@@ -54,16 +54,17 @@ def fit_depth(frames, spec, bounds):
     changes during the search. Keep feasible samples fixed and diffuse
     corrections over adjacent exposures to avoid isolated depth spikes.
     """
+    index = spec.index
     lower,upper = bounds
-    traced, offsets = spec.rope.traced, spec.rope.offsets
+    traced, offsets = spec.traced, spec.offsets
     groove = Groove.for_division(spec["division"]) if traced else None
-    budgets = spec.rope.budgets
-    z = np.array([f["balls"][0][2] for f in frames])
+    budgets = spec.budgets
+    z = np.array([f["balls"][index][2] for f in frames])
     correction = np.zeros(len(frames))
     crossings = {}
     for i,(f,budget) in enumerate(zip(frames,budgets)):
-        route = spec.rope.routes[i]
-        path = f["strings"][0]
+        route = spec.routes[i]
+        path = f["strings"][index]
         # Sleeve marks are estimates on a moving arm. Like other guides they
         # may slide to meet the budget before swept arm clearance is solved.
         pins = [k for k in path if isinstance(k,str)]
@@ -74,19 +75,21 @@ def fit_depth(frames, spec, bounds):
 
         def feasible(depth):
             nonlocal crossings
-            g = dict(f,balls=[[*f["balls"][0][:2],depth]],strings=[path.copy()])
+            g = dict(f,balls=f["balls"].copy(),strings=f["strings"].copy())
+            g["balls"][index] = [*f["balls"][index][:2],depth]
+            g["strings"][index] = path.copy()
             if i not in traced:
                 return arc(np.array([anchor(g,k) for k in pins]))[-1]<=budget
             try:
-                order = fit_trace(g,0,route,budget,traced[i],offsets.get(i),crossings,
+                order = fit_trace(g,index,route,budget,traced[i],offsets.get(i),crossings,
                                   groove=groove,adaptive=spec["lengthMode"]=="adaptive")
             except ValueError:
                 return False
             marks = spec.fit_observations[i]
             if marks["status"]=="visible":
-                xy = projection(g,np.asarray(spec["ball"][i][:2]),spec["pixelsPerMeter"])
+                xy = projection(g,np.asarray(spec["ball"][i][:2]),spec["pixelsPerMeter"],index)
                 errors,extra = compare_lines(xy,marks["lines"],marks["masks"],
-                                             line_targets(g["strings"][0],xy,marks))
+                                             line_targets(g["strings"][index],xy,marks))
                 if max(extra or 0.,*errors)>marks["limit"]:
                     return False
             crossings = order
@@ -109,6 +112,6 @@ def fit_depth(frames, spec, bounds):
         prediction = np.clip(.46*(prior[:-2]+prior[2:]),lower-z,upper-z)
         correction[~fixed] = prediction[~fixed]
     for i,f in enumerate(frames):
-        f["balls"][0][2] = round(float(z[i]+correction[i]),5)
-        if i not in traced:
-            compress_guides(f,budgets[i])
+        f["balls"][index][2] = round(float(z[i]+correction[i]),5)
+        if i not in traced and len(f["strings"])==1:
+            compress_guides(f,budgets[i],index)

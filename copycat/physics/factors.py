@@ -53,10 +53,13 @@ class FactorGraph:
         if stretch:
             self.add("stretch",np.diff(self.nodes,axis=0),zero[1:],stretch)
 
-    def contacts(self, name, edge, fraction, normal, deficit, *, weight):
+    def contacts(self, name, edge, fraction, normal, deficit, *, weight, opposite=None):
         """One-sided clearance factors at closest points on whole edges."""
         t = fraction[:,None]
         rows = (1-t)*self.nodes[edge]+t*self.nodes[edge+1]
+        if opposite is not None:
+            other,u = opposite
+            rows -= (1-u[:,None])*self.nodes[other]+u[:,None]*self.nodes[other+1]
         jac = rows[:,:,None]*normal[:,None,:self.dims]
         live = np.any(jac,axis=(1,2))
         self.loss[name] = self.loss.get(name,0.) + float(weight*(np.maximum(deficit,0.)**2).sum())

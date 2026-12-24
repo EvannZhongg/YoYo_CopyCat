@@ -9,7 +9,7 @@
 1. 按采样画面记录绳芯、遮挡和可见转折，保留原片方向。独立记录后再读取候选，避免把算法估计当作画面证据。
 2. 检查 `sha256`、`fps`、`division` 和 `gripJoints`。单球系绳端来自起手估计，若与原片不一致，需要按正确关节重新定位两侧握点。交叉和转身时保留骨架身份。
 3. 先看 `reviewQueue` 给出的独立曝光，再检查其余帧。高评分也可能跟错对象。确认后才能使用候选坐标。遮挡、插值或画面外估计的球和配重评分应为 0。手上配重及短暂重合尤其需要核对。
-4. 双绳按[双球分析](DUAL.md)将复核修正后的 `tracks[k].samples` 写入 `paired.json` 的 `tracks[k].ball`，两手握点写入 `grips`。空表可用于查询候选，无需编译分层工程。分层工程逐帧完成观测与描线，在假设中用 `takeCandidates` 选取轨迹，其中 `ball` 取 `tracks[0].samples`。不得把空观测批量改成不可见。两种工程都要校验、重建和[验收](DIAGNOSTICS.md)。
+4. 核对各球候选后在 takeCandidates 中选 ball，逐球用 tracks[k].ball 修正候选。补齐每帧观测、复核标线与遮挡，再组装工程。
 
 录屏先找有效画面的边界，黑边内侧可能已经截断球路。球出画后仍能看见两手间的绳股，候选有时会沿绳追到手指或袖口，即使高分也需用球色、杯缘及前后曝光核实。红球尤其要排除肤色、衣服印花和录屏标志。对出画帧保留可见绳芯，球位按出入画的速度和出线方向估计，评分填 0。误追期间的双杯候选也应重新核对。
 
@@ -29,30 +29,33 @@
 
 ## 同一份观测两种解释
 
-仅用于分层工程。假设整片只有三帧，先按[修改观测表](EDITING.md#修改观测表)独立描线、预览并保存 `reviewed.json`。以下分别为 `hypotheses.json` 和 `constraints.json`。替换文件摘要、组别与实际观测。
+假设整片只有三帧，先按[修改观测表](EDITING.md#修改观测表)独立描线、预览并保存 `reviewed.json`。以下分别为 `hypotheses.json` 和 `constraints.json`。替换文件摘要、组别与实际观测。
 
-顶层写共同估计和[事件时间线](EDITING.md#修改分层工程)。free 沿用直连。pickup 只替换第 1 帧，第 2 帧自动恢复。若需要另一种解释，增加同级 case，所有分支都从共同输入开始。
+每条轨迹写共同估计和[事件时间线](EDITING.md#修改分层工程)。free 沿用直连。pickup 只替换第 1 帧，第 2 帧自动恢复。若需要另一种解释，增加同级 case，所有分支都从共同输入开始。
 
 ```json
 {
+  "version":"yoyo-calibration/2",
   "observationsSha256":"<已复核观测表的 baseSha256>",
   "division":"1A",
   "name":"托绳",
-  "axle":{"axis":[0,0,1],"turns":[],"evidence":"0–2 帧端面持续朝向镜头"},
   "takeCandidates":["ball","grips"],
-  "ball":[[1,340,420,0]],
   "grips":[[2,230,340,450,310]],
-  "depth":[{"frame":0,"shoulderYawDeg":0,"rightZ":0.3,"leftZ":0.4,"ballZ":0.4}],
-  "timeline":{"start":0,"end":2,"visits":[{"id":"tie","ref":"R10"},{"id":"end","ref":"Y0"}]},
+  "depth":[{"frame":0,"shoulderYawDeg":0,"rightZ":0.3,"leftZ":0.4,"ballZ":[0.4]}],
+  "tracks":[{
+    "axle":{"axis":[0,0,1],"turns":[],"evidence":"0–2 帧端面持续朝向镜头"},
+    "ball":[[1,340,420,0]],
+    "timeline":{"start":0,"end":2,"visits":[{"id":"tie","ref":"R10"},{"id":"end","ref":"Y0"}]}
+  }],
   "steps":[{"startFrame":0,"title":"送球","note":"观察左食指与绳的距离。"}],
   "selected":"free",
   "cases":{
     "free":{"evidence":"第 1 帧右侧被挡，可能只有投影交叉"},
     "pickup":{
       "evidence":"第 1 帧线端在食指附近，尝试短暂托绳",
-      "edits":[{"op":"setTimeline","start":1,"end":1,"visits":[
+      "edits":[{"op":"setTimeline","cord":0,"start":1,"end":1,"visits":[
         {"id":"tie","ref":"R10"},{"id":"index","ref":"L7"},{"id":"end","ref":"Y0"}]}],
-      "assignments":[{"frame":1,"line":"upper","between":["index","end"],"evidence":"沿食指向球心方向延伸"}]
+      "assignments":[{"cord":0,"frame":1,"line":"upper","between":["index","end"],"evidence":"沿食指向球心方向延伸"}]
     }
   }
 }
@@ -62,12 +65,12 @@
 
 ```json
 {
-  "pixelsPerMeter":400,"cordLength":1.1,"lengthMode":"adaptive","limitPx":6,
+  "pixelsPerMeter":400,"tracks":[{"cordLength":1.1}],"lengthMode":"adaptive","limitPx":6,
   "lines":[{"frame":1,"line":"upper","use":"review"}]
 }
 ```
 
-- case 的 evidence 必填。edits 依次应用，assignments 在最终路线上解析。可独立给出 depthOrder、phases、axle、steps，后三者替换对应的共同设置。只写一个 case 时默认选它。多个 case 用 selected 指定默认项，命令行 --hypothesis 优先。
+- case 的 evidence 必填。edits 依次应用，assignments 在最终路线上解析。可独立给出 depthOrder、tracks[k].phases、tracks[k].axle、steps，后三者替换对应的共同设置。只写一个 case 时默认选它。多个 case 用 selected 指定默认项，命令行 --hypothesis 优先。
 - 上述示例使用候选。takeCandidates 只写核对过的轨迹。候选的握点关节必须与该假设首条路线相符。ball、weight 修订行统一用 [帧,x,y,评分]，grips 用 [帧,Rx,Ry,Lx,Ly]。重复曝光要逐帧确认。球、配重的实测位置不能被假设覆盖。
 - 未取候选的球或配重，逐帧用观测值或假设位置补齐，遮挡估计评分为 0。握点可只给关键帧。全手工时省略 takeCandidates 和 --candidates。另见[自由端](CALIBRATION.md#自由端)，[配重](CALIBRATION.md#配重)。
 - 如果三份输入及被选用的 candidates.json 已同目录且文件名标准，可直接用该目录。否则按下列命令组装。compile-calibration 校验指定假设并保留全部分支，输出目录须尚不存在。不会修改 selected。

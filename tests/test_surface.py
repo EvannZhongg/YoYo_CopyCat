@@ -139,6 +139,57 @@ class Surface(unittest.TestCase):
         self.assertAlmostEqual(arc(fitted)[-1], .34, delta=1e-7)
         np.testing.assert_allclose(fitted[2:], unrestrained[2:], atol=1e-8)
 
+    def test_clear_length_iterations_share_one_body_query(self):
+        f = frame(["R10",[-.15,.04,0.],"Y0"],ball_x=-.1)
+        f["body"] = [[0.,1.,0.]]*17
+        # The 3 mm step cap forces several accepted steps. The whole path
+        # stays well outside the body, so all of them use the same bound.
+        with patch("copycat.physics.surface.body_gaps",wraps=body_gaps) as gaps:
+            _, fitted = self.solve(f,budget=.108,adaptive=False,body_constraint=True)
+            self.assertEqual(gaps.call_count,1)
+        self.assertAlmostEqual(arc(fitted)[-1],.108,delta=2e-8)
+        self.assertLess(fitted[1,1],.025)
+
+    def test_body_margin_uses_cumulative_motion_since_last_query(self):
+        f = frame(["R10",[-.13,.06,0.],"Y0"],ball_x=-.06)
+        body = np.tile([0.,-1.,0.],(17,1))
+        # Move the bend towards the crown. A series of small steps can
+        # enter the contact margin even if each individual step is safe.
+        body[3:5] = [-.13,.013-RIG["headRadius"]-CORD_RADIUS,0.]
+        f["body"] = body.tolist()
+        _, initial = self.solve(f)
+        self.assertGreater(body_gaps(body,initial)[0].min(),.006)
+        with patch("copycat.physics.surface.body_gaps",wraps=body_gaps) as gaps:
+            _, fitted = self.solve(f,budget=.144,adaptive=False,body_constraint=True)
+            self.assertGreater(gaps.call_count,1)
+        gap = body_gaps(body,fitted)[0].min()
+        self.assertGreaterEqual(gap,0.)
+        self.assertLess(gap,.003)
+
+    def test_impossible_pin_budget_skips_contact_iterations(self):
+        f = frame(["R10",[-.15,.04,0.],"Y0"],ball_x=-.1)
+        f["body"] = [[0.,1.,0.]]*17
+        with patch("copycat.physics.surface.body_gaps",wraps=body_gaps) as gaps:
+            with self.assertRaisesRegex(ValueError,"预算"):
+                project(f,0,budget=.108,locked=(1,),body_constraint=True)
+            gaps.assert_not_called()
+
+    def test_backtracking_rejects_length_before_rechecking_a_close_edge(self):
+        f = frame(["R10",[-.15,.04,0.],"Y0"],ball_x=-.1)
+        body = np.tile([0.,1.,0.],(17,1))
+        body[3:5] = [-.15,.041+RIG["headRadius"]+CORD_RADIUS,0.]
+        f["body"] = body.tolist()
+        # Every fraction of this step lengthens an already overlong path.
+        # The bend is inside the body margin, so caching alone cannot help.
+        step = np.zeros((3,3))
+        step[1,1] = .002
+        with patch("copycat.physics.surface.FactorGraph.step",return_value=step) as solve, \
+             patch("copycat.physics.surface.body_gaps",wraps=body_gaps) as gaps:
+            with self.assertRaisesRegex(ValueError,"预算"):
+                project(f,0,budget=.115,adaptive=False,body_constraint=True)
+            solve.assert_called_once()
+            self.assertEqual(gaps.call_count,1)
+
     def test_lock_on_one_visit_fixes_the_shared_junction(self):
         junction = [-.12,.04,.01]
         f = frame(["R10", junction, [-.08,.06,.03], junction.copy(), "Y0"], ball_x=-.1)

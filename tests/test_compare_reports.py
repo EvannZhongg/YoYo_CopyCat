@@ -1,6 +1,5 @@
 import json
 import unittest
-from types import SimpleNamespace
 
 from copycat.checks.review import compare_reports, observation_digest
 
@@ -37,18 +36,19 @@ class CompareReports(unittest.TestCase):
 
     def test_reference_digest_excludes_fitting_choices_but_binds_projection_and_spans(self):
         class Spec(dict):
-            rope = SimpleNamespace(routes=[["R10","L7","Y0"]])
+            routes = [["R10","L7","Y0"]]
         row = dict(frame=0,status="visible",lines=[[[10,20],[30,40]]],masks=[],limit=3)
         spec = Spec(pixelsPerMeter=300,ball=[[20,30,.6]],observations=[row])
+        spec.ropes = [spec]
         baseline = observation_digest(spec)
-        row["lineHints"] = [dict(weight=.5)]
+        row["lineHints"] = [dict(cord=0,weight=.5)]
         self.assertEqual(baseline,observation_digest(spec))
-        row["lineHints"] = [dict(span=0,use="fit",evidence="seen")]
+        row["lineHints"] = [dict(cord=0,span=0,use="fit",evidence="seen")]
         targeted = observation_digest(spec)
         self.assertNotEqual(baseline,targeted)
-        row["lineHints"] = [dict(span=0,use="review",evidence="held out")]
+        row["lineHints"] = [dict(cord=0,span=0,use="review",evidence="held out")]
         self.assertEqual(targeted,observation_digest(spec))
-        for change in (dict(lineHints=[dict(span=1)]),dict(limit=4),dict(masks=[[3,4,1]]),
+        for change in (dict(lineHints=[dict(cord=0,span=1)]),dict(limit=4),dict(masks=[[3,4,1]]),
                        dict(lines=[[[11,20],[30,40]]])):
             spec["observations"] = [row | change]
             self.assertNotEqual(targeted,observation_digest(spec))
@@ -103,7 +103,7 @@ class CompareReports(unittest.TestCase):
         self.assertEqual(result["edgeWindow"]["meanWorstEdgePx"]["delta"],-2)
 
     def test_matching_requires_the_same_frame_line_and_material_span(self):
-        for change in (dict(frame=1),dict(line=0),dict(span=1),dict(to="L8"),dict(reason="ambiguous")):
+        for change in (dict(frame=1),dict(line=0),dict(cord=0,span=1),dict(to="L8"),dict(reason="ambiguous")):
             after = report(4)
             after["straight"]["review"][0].update(change)
             self.assertEqual(compare_reports(report(2),after)["lines"]["status"],"noCommonSpans")

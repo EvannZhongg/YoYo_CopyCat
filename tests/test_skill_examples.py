@@ -4,7 +4,7 @@ import re
 import shlex
 import unittest
 
-from copycat.analysis.calibration_spec import CalibrationSpec, ElbowWrap, FreehandSpec, NeckWrap, RouteKey
+from copycat.analysis.calibration_spec import ElbowWrap, TIED_ONLY, NeckWrap, RouteKey
 from copycat.analysis.draft import Reading
 from copycat.analysis.project import Assignment, LineRule, resolve
 from copycat.analysis.timeline import Timeline, compile_timeline
@@ -45,7 +45,7 @@ class SkillExamples(unittest.TestCase):
         section = text.split("### 配重字段边界", 1)[1].split("\n#", 1)[0]
         labels = re.findall(r"^\| ([^|]+) \|", section, re.M)
         fields = re.findall(r"`(\w+)`", " ".join(labels))
-        self.assertCountEqual(fields, CalibrationSpec.model_fields.keys() - FreehandSpec.model_fields.keys())
+        self.assertCountEqual(fields, TIED_ONLY | {"fingerPoses"})
 
     def test_workflow_commands(self):
         cli = parser()
@@ -103,9 +103,9 @@ class SkillExamples(unittest.TestCase):
         for case, route in (("free", ["R10","Y0"]), ("pickup", ["R10","L7","Y0"])):
             with self.subTest(case=case):
                 _, plan = resolve(files,case)
-                self.assertEqual(plan.rope.routes[1],route)
-                self.assertEqual(plan.rope.routes[2],["R10","Y0"])
-                self.assertFalse(plan.fit_observations[1]["lines"])
+                self.assertEqual(plan.ropes[0].routes[1],route)
+                self.assertEqual(plan.ropes[0].routes[2],["R10","Y0"])
+                self.assertFalse(plan.ropes[0].fit_observations[1]["lines"])
         with self.assertRaisesRegex(ValueError,"摘要"):
             resolve(dict(files,observations=blank))
 
@@ -134,7 +134,7 @@ class SkillExamples(unittest.TestCase):
         self.assertEqual(rows[-2]["nodes"][1]["type"],"releaseGuide")
         self.assertEqual(rows[-1]["nodes"],["R10","Y0"])
         self.assertTrue(DIVISIONS[free_end["division"]]["freeEnd"])
-        routes = [RouteKey.model_validate(r) for r in free_end["routes"]]
+        routes = [RouteKey.model_validate(r) for r in free_end["tracks"][0]["routes"]]
         self.assertEqual([r.startFrame for r in routes if r.nodes[-1] == "FREE"], [9, 12])
         first, released, caught = compile_timeline(Timeline.model_validate(freehand))
         self.assertEqual(first["nodes"][0],"CW")

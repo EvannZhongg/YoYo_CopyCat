@@ -311,6 +311,14 @@ def fit_return(frame, index, budget, side, *, groove: Groove, adaptive=False, pi
 INTERLOCK_PROFILE = ((-4,3),(-.5,2.4),(.5,1.25),(.5,-1.25),(-.5,-2.4),(-4,-3))
 
 
+class FoldPoint(tuple):
+    """All samples of both returns at one interlock share one translation."""
+    def __new__(cls, point, group):
+        obj = super().__new__(cls,point)
+        obj.group = group
+        return obj
+
+
 def interlock(frame, marks):
     """Thread two returns through each other at an explicitly observed fold.
 
@@ -320,7 +328,7 @@ def interlock(frame, marks):
     """
     paths = frame["strings"]
     bends = [[], []]
-    for stations, upper_front in marks:
+    for group,(stations, upper_front) in enumerate(marks):
         center = np.mean([path[j] for path,j in zip(paths,stations,strict=True)],axis=0)
         side = 1 if anchor(frame,paths[0][0])[0] <= anchor(frame,paths[1][0])[0] else -1
         for k,j in enumerate(stations):
@@ -329,7 +337,7 @@ def interlock(frame, marks):
             transverse = np.array([0.,-hand,-1. if upper_front=="R" else 1.])/np.sqrt(2.)
             # Dimensions in cord diameters. A straight throat keeps the
             # tubes tangent even though the surrounding turn is polygonal.
-            arc = [tuple((center+2*CORD_RADIUS*(u*across+v*transverse)).round(9).tolist())
+            arc = [FoldPoint((center+2*CORD_RADIUS*(u*across+v*transverse)).round(9),group)
                    for u,v in INTERLOCK_PROFILE]
             bends[k].append((j,arc))
     for path, turns in zip(paths,bends,strict=True):
@@ -492,9 +500,9 @@ def phase_schedule(frames,index,budget,calibration):
 
 
 def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=None,
-              refine_hands=False, rope_plans=None):
+              refine_hands=False):
     """Fit the tracking mesh, then resolve all ten fingers before export."""
-    from copycat.physics.surface import recheck_arms, solve_surfaces
+    from copycat.physics.surface import solve_surfaces
     from copycat.physics.length import path_length, validate_options
     validate_options(division,length_mode,cord_lengths)
     if not DIVISIONS[division]["lengthSolver"]:
@@ -502,7 +510,14 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
             solve_surfaces(frames,index)
         return
     adaptive = (calibration["lengthMode"] if calibration else length_mode or "adaptive") == "adaptive"
-    totals = _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans)
+    from copycat.physics.strands import solve_strands
+    if calibration:
+        for i,marks in enumerate(calibration.interlocks):
+            if marks:
+                # The common turn must be reachable by BOTH materials before
+                # allocating slack. Fixed lengths are upper bounds at this stage.
+                solve_strands(frames[i],[r.budgets[i] for r in calibration.ropes],True,folds_only=True)
+    totals = _fit_material(frames,division,calibration,adaptive,cord_lengths)
     if refine_hands:
         from copycat.physics.fingers import articulate
         articulate(frames, division)
@@ -510,13 +525,13 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
     for index,total in enumerate(totals):
         wound = np.array([f["wound"][index] for f in frames])
         solve_surfaces(frames,index,None if inferred else total-wound,
-                       calibration=calibration,adaptive=adaptive,
-                       supports=rope_plans[index].supports if rope_plans else None,
-                       support_ids=rope_plans[index].support_ids if rope_plans else None)
-        if rope_plans:
-            # Rounding a finger contact can move the neighbouring span
-            # across a wrist even after the centre line cleared the arm.
-            recheck_arms(frames, {"division":division}, total-wound if adaptive else None, index=index)
+                       calibration=calibration.ropes[index] if calibration else None,adaptive=adaptive)
+    for i,frame in enumerate(frames):
+        limits = [None if inferred else total-frame["wound"][k] for k,total in enumerate(totals)]
+        solve_strands(frame,limits,adaptive,division=division,
+                      plans=calibration.ropes if calibration else (),frame_index=i)
+    for index,total in enumerate(totals):
+        wound = np.array([f["wound"][index] for f in frames])
         if adaptive:
             used = wound+[path_length(f,f["strings"][index]) for f in frames]
             if inferred:
@@ -525,12 +540,13 @@ def constrain(frames,division,calibration=None,*,length_mode=None,cord_lengths=N
                 f["unresolved"][index] = round(max(0.,float(rest)),7)
 
 
-def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=None):
+def _fit_material(frames,division,calibration,adaptive,cord_lengths):
     from copycat.physics.length import candidate_limit, path_length, track_freehand
     groove = Groove.for_division(division)
     spec = DIVISIONS[division]
     freehand = spec["counterweight"]
-    plans = [calibration.rope] if calibration else rope_plans
+    plans = calibration.ropes if calibration else None
+    shared = bool(plans and len(plans)>1)
     totals = []
     for f in frames:
         f["phase"],f["wound"] = [],[]
@@ -556,7 +572,7 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
             else:
                 tags, wound = phase_schedule(frames,index,budget,None)
         else:
-            budget = cord_lengths[index] if rope_plans else float(calibration["cordLength"])
+            budget = plan["cordLength"]
             tags, wound = plan.tags, plan.wound
         totals.append(budget)
         fixed = {}
@@ -576,16 +592,16 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
                 if plan and i in plan.returns:
                     _, side = plan.returns[i]
                     locked = fit_return(f,index,budget-wound[i],side,groove=groove,adaptive=adaptive,
-                                        pin_guides=rope_plans is not None)
+                                        pin_guides=shared)
                 else:
                     straight = set(plan.straight.get(i, ())) if calibration else set()
                     if adaptive and calibration and not transfer:
                         from copycat.checks.straight import match_straight
-                        straight.update(match_straight(f,calibration,i))
+                        straight.update(match_straight(f,plan,i))
                     locked = fit_slack(f,index,budget-wound[i],transfer,
                                        free_swing=plan is None,
                                        adaptive=adaptive,straight=straight,
-                                       pin_guides=rope_plans is not None)
+                                       pin_guides=shared)
             except ValueError as exc:
                 raise ValueError(f"第 {i} 帧第 {index+1} 根绳 {exc}") from exc
             if calibration and (i in plan.returns or i in plan.straight):
@@ -594,15 +610,14 @@ def _fit_material(frames,division,calibration,adaptive,cord_lengths,rope_plans=N
         from copycat.physics.dynamics import settle
         from copycat.physics.armcord import BodyProjectionError, clear_body, project
         budgets = budget-wound
-        settle(frames, index, budgets, locked_by_frame, calibration, groove=groove)
+        settle(frames, index, budgets, locked_by_frame, plan, groove=groove)
         if calibration:
-            for e in calibration.get("armTransfers",[]):
+            for e in plan.get("armTransfers",[]):
                 for i in range(e["lift"],e["release"]+1):
                     fixed[i] = transfer_pins(e,i)
-            clear_body(frames,calibration,fixed,budgets=budgets if adaptive else None)
-        elif rope_plans:
-            clear_body(frames,{"division":division},locked_by_frame,index=index,
-                       budgets=budgets if adaptive else None)
+            if shared:
+                fixed.update(locked_by_frame)
+            clear_body(frames,plan,fixed,index=index,budgets=budgets if adaptive else None)
         else:
             for i,f in enumerate(frames):
                 try:

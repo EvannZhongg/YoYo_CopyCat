@@ -2,7 +2,7 @@
 
 单机位重建的绳路由材料长度、可见线位、手指与身体避让共同决定。直股弯曲通常来自三类原因：长度预算把未观测的余量分配到绳路、帧间线性插值改变弧长、球槽绘制补偿。诊断时要把它们分开检查。
 
-1A、4A、5A 可以用[逐条标线的股归属与留出复核](../skills/yoyo-analysis/references/LINE_EVIDENCE.md)检查命中另一股的问题。两版用相同标定生成验收报告后，按[对照说明](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)检查修改区间所有描线的误差与共同直股误差。
+所有组别都可以用[逐条标线的股归属与留出复核](../skills/yoyo-analysis/references/LINE_EVIDENCE.md)检查命中另一股的问题。两版用相同标定生成验收报告后，按[对照说明](../skills/yoyo-analysis/references/DIAGNOSTICS.md#比较两版原片验收报告)检查修改区间所有描线的误差与共同直股误差。
 
 ## 长度模式
 
@@ -53,3 +53,11 @@ node yoyo.mjs review practice.mp4 scratch/run-example/fixed.json --report scratc
 ```
 
 在 `straight.review` 找到目标帧对应的股，同时查看 `spanErrorPx` 和 `pathErrorPx`。只有整根最近点误差变小，可能仍是另一股命中了标线。更多细节见[诊断流程](../skills/yoyo-analysis/references/DIAGNOSTICS.md)。
+
+## 联合接触
+
+`physics/strands.py` 在分配余绳前，用相同的位移变量连接两侧穿套折返。左右绳分别施加放出长度上限，某一侧过紧会带动另一侧移动，保持两股在穿套口的间距与上下顺序。没有相扣证据时不建立共享点。
+
+指面展开后，求解器检查每一帧中不同绳之间及同一绳非相邻段之间的三维最近点。局部连续管段不参与排斥。接触反力沿两段最近点法向作用到四个端点。每根绳独立施加材料等式或上限，边界相邻的两根绳之间不生成虚构的弹簧。只有非线性长度复核通过、没有新增指骨或身体穿透且重叠减少的候选才会写回。
+
+这是源帧上的离散软约束。固定支点、共轴、实测网格和余量不足都可能留下重叠。诊断的 strandReview 与 sourceFrames[].strandOverlaps 给出残余帧、绳号、边号和重叠量。两处最近点恰好引用同一球轴时，sharedAxle 给出球号。共用球心的中心线在槽内可以相交，实际绕壳结果另查 player[].cordPair。检查帧间仍需采样。模型没有连续碰撞检测、摩擦或真实张力。

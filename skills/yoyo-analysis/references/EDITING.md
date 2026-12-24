@@ -1,10 +1,10 @@
 # 编辑与补丁
 
-先按[标准流程](../SKILL.md#标准流程)准备独立输出目录。下表按**补丁实际目标**选入口。`paired.json` 和双绳目录不接受工程补丁，修改路线时按[双绳工程](DUAL.md#功能边界)另存并重算。
+先按[标准流程](../SKILL.md#标准流程)准备独立输出目录。所有组别共用下表。
 
 | 目标 | 读取 `baseSha256` | 操作与输出 |
 | --- | --- | --- |
-| 独立观测表 | `inspect-calibration` 读取文件 | 仅 [setObservations](#修改观测表)，另存观测表。只有分层工程读取该表进行求解 |
+| 独立观测表 | `inspect-calibration` 读取文件 | 仅 [setObservations](#修改观测表)，另存观测表。所有组别均读取该表 |
 | 分层工程 | `inspect-calibration` 读取目录和目标假设 | [路线与轨迹操作](#修改分层工程)或 `updateStep`。追加到该 case 的 `edits`，另存目录，保留观测与约束字节 |
 | 任意组别的动作文件 | `summarize` 读取动作 | 仅 [updateStep](#修改动作步骤)，另存动作并将 `source` 置为 `agent` |
 
@@ -16,7 +16,7 @@
 
 ```json
 {
-  "version":"yoyo-patch/1",
+  "version":"yoyo-patch/2",
   "baseSha256":"<frames/observations.json 的 baseSha256>",
   "operations":[{
     "op":"setObservations",
@@ -49,18 +49,18 @@ node yoyo.mjs inspect-calibration scratch/run-example/project --frames 10:25 --f
 node yoyo.mjs timeline-schema
 ```
 
-摘要给出包含假设名和所有输入摘要的 baseSha256、状态计数、支点序列段数、路线键和球或配重的零评分帧。窗口的 timeline 按支点顺序分段，boundaries 是相邻的外部帧。tracks 包括两侧插值键和已标注的 legLifts，ball 和 weight 每行首项为帧号。observations 返回原片行，lineRules 列出按最终路线解析的[逐线规则](LINE_EVIDENCE.md#股归属与权重)。请求 guides 时，窗口分别列出已用像素折点 guides、已用身体绕行 bodyWraps 和区间内有坐标但未引用的 unusedGuides。窗口的 constraints 汇总当前假设的生效设置，其中收放按区间终点，步骤按起点。写回时查[分层字段表](CALIBRATION.md)。窗口省略三维求解网格。
+摘要给出包含假设名和所有输入摘要的 baseSha256、状态计数、支点序列段数、路线键和球或配重的零评分帧。每项 tracks[k] 的 timeline 按支点顺序分段，boundaries 是相邻的外部帧。共享插值键和 legLifts 在顶层，tracks[k].ball 和 weight 每行首项为帧号。observations 返回原片行，lineRules 列出按最终路线解析的[逐线规则](LINE_EVIDENCE.md#股归属与权重)。请求 guides 时，窗口分别列出已用像素折点 guides、已用身体绕行 bodyWraps 和区间内有坐标但未引用的 unusedGuides。顶层 constraints 汇总共享设置，tracks[k].constraints 汇总本绳设置，其中收放按区间终点，步骤按起点。写回时查[分层字段表](CALIBRATION.md)。窗口省略三维求解网格。
 
 ### 一次写出一个完整区间
 
-下例是给标定目录的补丁。摘要替换为 inspect-calibration 的 baseSha256。明确指定分支时，读取和应用都带相同的 --hypothesis 名称。起帧状态由 visits 给出。保持的接触只写一次。每次经过用唯一 id，即使同指回股、同轴再搭也要分别命名。
+所有路线操作及 setTracks 均须指定零基 cord。局部 id 只在本绳内解析。setTracks 的 grips、depth、weight 为共享数据。下例是给标定目录的补丁。摘要替换为 inspect-calibration 的 baseSha256。明确指定分支时，读取和应用都带相同的 --hypothesis 名称。起帧状态由 visits 给出。保持的接触只写一次。每次经过用唯一 id，即使同指回股、同轴再搭也要分别命名。
 
 ```json
 {
-  "version":"yoyo-patch/1",
+  "version":"yoyo-patch/2",
   "baseSha256":"<目标的 baseSha256>",
   "operations":[{
-    "op":"setTimeline","start":10,"end":25,
+    "op":"setTimeline","cord":0,"start":10,"end":25,
     "visits":[{"id":"tie","ref":"R10"},{"id":"end","ref":"Y0"}],
     "events":[
       {"frame":12,"action":"pickup","id":"index","between":["tie","end"],"ref":"L7"},
@@ -76,14 +76,14 @@ node yoyo.mjs timeline-schema
 }
 ```
 
-- 固定端点的新片可用完整的 timeline 对象，去掉 op，从 0 到末帧，放到 [hypotheses.json](CALIBRATION.md) 顶层。配重的首个 ref 为 CW。自由端的球轴可在两端之间拾取或释放。绳尾要从手指换为 FREE 或从 FREE 换回手指时，改用 [routes 路线键](CALIBRATION.md#自由端)。
+- 固定端点的新片可用完整的 timeline 对象，去掉 op 和 cord，从 0 到末帧，放到 [hypotheses.json](CALIBRATION.md) 的 tracks[k]。配重的首个 ref 为 CW。自由端的球轴可在两端之间拾取或释放。绳尾要从手指换为 FREE 或从 FREE 换回手指时，改用 [routes 路线键](CALIBRATION.md#自由端)。
 - 已有标定的 setTimeline 完整替换闭区间，结束后自动恢复原来的有效路线，包括没有显式键的情况。区间内未写 shape 的股没有额外折点。保留原本的遮挡、绕臂、交点等信息，若只想修一点请用下述局部操作。
 - visits 按绳序列出端点和每次经过的手指、球轴、arm。ref 用标定简写、[完整 support](CALIBRATION.md#指面标注) 或对应实体名。编译器保留每次经过的 id。arm 可定位导向点，不作为物理股的端点。
 - 若原标定未指定 id，窗口的绳头用 `start`，轴端或 FREE 用 `end`，持尾指用 `tip`。中间经过点从 `v1` 起。接触顺序变化后，中间点和持尾指带原段起帧前缀。例如第 70 帧搭轴并持尾，第 75 帧查询同段时可见 `f70_v1`、`f70_tip`。请直接引用窗口返回的 id，支点顺序改变后分段修改。
 - events 可省略。时间必须晚于初始帧且非递减。pickup 在两个相邻 id 之间新增一次经过，搭轴也用 pickup。release 当帧起移除。slide 只允许同一手指，参数保持到下次修改，滑移请补可辨关键帧。每帧至多一次搭脱，一个 id 每帧只能操作一次。脱离后再搭需新 id。
 - shape 可省略。between 两项为相邻的经过 id，方向沿材料顺序。via 中只能有已定义的导向点名和 releaseGuide。同一股的区间不可重叠。折点坐标用 guides 轨迹，普通投影交叉不应共用名字。
 - [身体绕行](CALIBRATION.md#身体绕行)与像素折点共用 via。例如在 hypotheses.json 中定义 nape 后，把 `{"start":20,"end":35,"between":["tie","end"],"via":["nape"]}` 放到 shape。这里 tie 和 end 是本段相邻的经过 id。若中途搭指，按新的相邻关系拆开区间，保留同一绕行名称。绕行本身不增加手指支点。`setShape` 可以更换引用，绕行定义和证据在 hypotheses.json 里修改。
-- 形状变化频繁时，先读出区间 timeline，将其某段直接加 op 用作补丁。跨越特殊约束时核对 constraints。修改支点后同步复核 assignments 的股归属与 straightSpans。
+- 形状变化频繁时，先读出区间 timeline，将其某段加 op 和 cord 用作补丁。跨越特殊约束时核对 constraints。修改支点后同步复核 assignments 的股归属与 straightSpans。
 
 ### 局部操作
 
@@ -91,9 +91,9 @@ node yoyo.mjs timeline-schema
 
 ```json
 [
-  {"op":"setTracks","ball":[[12,162,341,0.84]],"grips":[[12,121,210,135,280]],"guides":{"peak":[[12,146,265]]}},
-  {"op":"setSupport","start":12,"end":14,"id":"index","support":{"type":"support","layer":0,"joint":"L7","along":0.25,"side":"auto","evidence":"12–14 帧转折随指移动，前后被挡"}},
-  {"op":"setShape","start":12,"end":12,"between":["index","end"],"via":["peak"]}
+  {"op":"setTracks","cord":0,"ball":[[12,162,341,0.84]],"grips":[[12,121,210,135,280]],"guides":{"peak":[[12,146,265]]}},
+  {"op":"setSupport","cord":0,"start":12,"end":14,"id":"index","support":{"type":"support","layer":0,"joint":"L7","along":0.25,"side":"auto","evidence":"12–14 帧转折随指移动，前后被挡"}},
+  {"op":"setShape","cord":0,"start":12,"end":12,"between":["index","end"],"via":["peak"]}
 ]
 ```
 
@@ -112,7 +112,7 @@ node yoyo.mjs timeline-schema
 
 ```json
 {
-  "version":"yoyo-patch/1",
+  "version":"yoyo-patch/2",
   "baseSha256":"<动作的 baseSha256>",
   "operations":[{"op":"updateStep","index":0,"title":"左食指托绳","note":"左食指从下方挑起靠近身体的一股绳。"}]
 }
@@ -120,7 +120,7 @@ node yoyo.mjs timeline-schema
 
 ## 预览和另存
 
-用 `node yoyo.mjs patch-schema` 查结构。单份 `yoyo-patch/1` 只针对一个目标。换文件、改输入或换假设后重新取摘要。下例针对分层目录，观测表与动作文件按表替换参数。先预览 `changedKeys`，核对无误后直接将同一补丁写入未占用的路径。
+用 `node yoyo.mjs patch-schema` 查结构。单份 `yoyo-patch/2` 只针对一个目标。换文件、改输入或换假设后重新取摘要。下例针对分层目录，观测表与动作文件按表替换参数。先预览 `changedKeys`，核对无误后直接将同一补丁写入未占用的路径。
 
 ```text
 node yoyo.mjs apply-patch scratch/run-example/project scratch/run-example/patch.json --preview

@@ -20,14 +20,14 @@ STROKE_PX = 2
 CHORD_PX = 5
 
 
-def _spans(frame,points):
+def _spans(frame,points,index):
     """Measure straight flight between the exit and entry tangents.
 
     A support marker is on the wrap, not necessarily at its tangent. Trim
     only the contiguous surface samples beside it. The complete path is
     still used for line coverage, length, and penetration checks.
     """
-    path = frame["strings"][0]
+    path = frame["strings"][index]
     labels = path_pins(path)
     pins = list(labels)
     bounds = np.column_stack((pins[:-1],pins[1:]))
@@ -94,14 +94,15 @@ def match_straight(frame, spec, i):
     Callable before remeshing. The solver separately protects authored guides,
     turns and transfers. Repeated visits to the same support remain distinct.
     """
+    index = spec.index
     marks = spec["observations"][i]
     if marks["status"] not in ("visible", "partial"):
         return {}
-    path = frame["strings"][0]
+    path = frame["strings"][index]
     points = np.array([anchor(frame,k) for k in path])
-    _,bounds = _spans(frame,points)
+    _,bounds = _spans(frame,points,index)
     best = {}
-    xy = project_points(points,frame["balls"][0],spec["ball"][i][:2],spec["pixelsPerMeter"])
+    xy = project_points(points,frame["balls"][index],spec["ball"][i][:2],spec["pixelsPerMeter"])
     for span, row in _matches(xy[bounds], marks, fitting=True):
         if row["ambiguous"]:
             continue
@@ -131,19 +132,20 @@ def _guide_info(spec, i, route, start, stop, chord):
     return "guideBend" if distances(points, [chord]).max() > CHORD_PX else None
 
 
-def check_straight(frames, spec):
+def _straight(frames, spec):
     """Review cues only. Deviation summaries count each unique match once."""
     review, deviations = [], []
+    index = spec.index
     for i, frame in enumerate(frames):
         marks = spec["observations"][i]
-        explicit = spec.rope.straight.get(i, set())
+        explicit = spec.straight.get(i, set())
         if not marks["lines"] and not explicit:
             continue
-        path = frame["strings"][0]
+        path = frame["strings"][index]
         points = np.asarray([anchor(frame, k) for k in path])
-        refs,bounds = _spans(frame,points)
-        xy = project_points(points,frame["balls"][0],spec["ball"][i][:2],spec["pixelsPerMeter"])
-        route = spec.rope.routes[i]
+        refs,bounds = _spans(frame,points,index)
+        xy = project_points(points,frame["balls"][index],spec["ball"][i][:2],spec["pixelsPerMeter"])
+        route = spec.routes[i]
         keys = route_pins(route)
         same_route = [route[j] for j in keys] == refs
         matches = list(_matches(xy[bounds], marks))
@@ -182,10 +184,22 @@ def check_straight(frames, spec):
                        firstNode=int(a), lastNode=int(b),
                        deviationPx=deviation, extraMm=max(0., float(extra)*1000))
             row["from"] = refs[span]
+            row["cord"] = index
+            if row["line"] is not None:
+                row["line"] = spec.line_indices[i][row["line"]]
             review.append({k: round(v, 3) if isinstance(v, float) else v for k, v in row.items()})
             if reason == "matched" and span not in counted:
                 counted.add(span)
                 deviations.append(deviation)
+    return review,deviations
+
+
+def check_straight(frames,spec):
+    review, deviations = [], []
+    for rope in spec.ropes:
+        rows,gaps = _straight(frames,rope)
+        review.extend(rows)
+        deviations.extend(gaps)
     med, p95, worst = ([round(float(x), 3) for x in np.percentile(deviations, [50, 95, 100])]
                        if deviations else [None]*3)
     return dict(matched=len(deviations), ambiguous=sum(r["ambiguous"] for r in review),

@@ -7,6 +7,7 @@ import unittest
 import numpy as np
 
 from copycat.analysis.calibration_spec import CalibrationPlan, compact_routes
+from calibration_projects import single_track
 from copycat.editing import inspect_frames, apply_edits, checked_patch, summary
 from copycat.motion import CORD_RADIUS, RIG, Motion, MotionFile, motion_json
 from copycat.physics.armcord import body_gaps
@@ -24,12 +25,12 @@ def route(frame, *nodes):
 
 
 def calibration(*routes):
-    return dict(sha256="a"*64, division="1A", fps=30, name="test", pixelsPerMeter=500, cordLength=1.,
+    return single_track(dict(sha256="a"*64, division="1A", fps=30, name="test", pixelsPerMeter=500, cordLength=1.,
                 axle=dict(axis=[0,0,1], evidence="front", turns=[]),
                 ball=[[200,200,1]]*3, grips=[[0,0,200,200,0]],
                 observations=[dict(frame=i,status="uncertain",lines=[]) for i in range(3)],
-                depth=[dict(frame=0, shoulderYawDeg=0, rightZ=0, leftZ=0, ballZ=0)],
-                steps=[dict(startFrame=0,title="test",note="test")], routes=list(routes))
+                depth=[dict(frame=0, shoulderYawDeg=0, rightZ=0, leftZ=0, ballZ=[0])],
+                steps=[dict(startFrame=0,title="test",note="test")], routes=list(routes)))
 
 
 class SupportAnnotations(unittest.TestCase):
@@ -44,8 +45,8 @@ class SupportAnnotations(unittest.TestCase):
                  strings=[["R10",[.04,0.,0.],[.14,0.,0.],"L7","Y0"]])
         guides = np.array(f["strings"][0][1:3])
         self.assertAlmostEqual(body_gaps(body,guides)[0].min(),-.001)
-        budget = spec.rope.budgets[0]
-        register(f,0,spec.rope.supports[0],{},budget,True,spec,0)
+        budget = spec.ropes[0].budgets[0]
+        register(f,0,spec.ropes[0].supports[0],{},budget,True,spec.ropes[0],0)
         path = f["strings"][0]
         points = np.array([anchor(f,k) for k in path])
         self.assertGreater(points[1:3,1].mean(),0.)
@@ -62,9 +63,9 @@ class SupportAnnotations(unittest.TestCase):
             if division == "5A":
                 spec.update(division="5A", weight=[[10,10,1]]*3)
                 spec["depth"][0]["weightZ"] = 0.
-                for row in spec["routes"]:
+                for row in spec["tracks"][0]["routes"]:
                     row["nodes"][0] = "CW"
-            plan = CalibrationPlan(spec).rope
+            plan = CalibrationPlan(spec).ropes[0]
             self.assertEqual(plan.routes[0][1:], ["L7","Y0","L7","Y0"])
             self.assertEqual(plan.supports[0], [dict(joint="L7",along=.25,side="front",layer=0),
                                                 dict(joint="L7",along=.75,side="back",layer=0)])
@@ -74,17 +75,17 @@ class SupportAnnotations(unittest.TestCase):
 
     def test_patch_and_compaction_preserve_slide_side_and_evidence(self):
         original = calibration(route(0,support()),route(1,support()),route(2,support(evidence="帧 2")))
-        keys = compact_routes(CalibrationPlan(original)["routes"])
+        keys = compact_routes(CalibrationPlan(original)["tracks"][0]["routes"])
         self.assertEqual([i for i,_,_ in keys], [0,2])
         raw = json.dumps(original).encode()
         for edit in (dict(along=.5), dict(side="right"), dict(joint="L8",along=0)):
             changed = route(1, support(**edit))
-            patch = dict(version="yoyo-patch/1",baseSha256=hashlib.sha256(raw).hexdigest(),
-                         operations=[dict(op="setRoute", **changed)])
+            patch = dict(version="yoyo-patch/2",baseSha256=hashlib.sha256(raw).hexdigest(),
+                         operations=[dict(op="setRoute",cord=0, **changed)])
             patch = checked_patch(hashlib.sha256(raw).hexdigest(),patch)
             updated = apply_edits(json.loads(raw), patch.operations)
-            self.assertEqual(updated["routes"][1], changed)
-            self.assertEqual(CalibrationPlan(updated).rope.supports[1][0],
+            self.assertEqual(updated["tracks"][0]["routes"][1], changed)
+            self.assertEqual(CalibrationPlan(updated).ropes[0].supports[1][0],
                              dict(joint="L7", along=.25, side="front", layer=0) | edit)
 
     def test_bad_supports_rejected_before_inference(self):
@@ -111,7 +112,7 @@ class SupportAnnotations(unittest.TestCase):
             with self.subTest(visits=visits), self.assertRaisesRegex(ValueError, "layer"):
                 CalibrationPlan(calibration(route(0,*visits)))
         # A repeated visit on a different normal can remain directly on the skin.
-        plan = CalibrationPlan(calibration(route(0, support(), "Y0", support()))).rope
+        plan = CalibrationPlan(calibration(route(0, support(), "Y0", support()))).ropes[0]
         self.assertEqual([s["layer"] for s in plan.supports[0]], [0,0])
 
     def test_layer_is_part_of_contact_identity(self):
@@ -124,13 +125,13 @@ class SupportAnnotations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "id"):
             CalibrationPlan(calibration(a,b))
         b["ids"][1] = "base"
-        plan = CalibrationPlan(calibration(a,b)).rope
+        plan = CalibrationPlan(calibration(a,b)).ropes[0]
         self.assertEqual(plan.support_ids[:2], [["top","base"],["base"]])
 
     @staticmethod
     def solved(*routes):
         spec = CalibrationPlan(calibration(*routes))
-        plan = spec.rope
+        plan = spec.ropes[0]
         frames = []
         for i, path in enumerate(plan.routes):
             left = [[1.,1.,1.]]*21
@@ -141,7 +142,7 @@ class SupportAnnotations(unittest.TestCase):
             body[10] = right[0]
             frames.append(dict(L=left,R=right,body=body,balls=[[.4,0.,0.]],axes=[[0,0,1]],
                                t=i/30,strings=[path]))
-        solve_surfaces(frames, 0, plan.budgets, calibration=spec)
+        solve_surfaces(frames, 0, plan.budgets, calibration=spec.ropes[0])
         return Motion(version="yoyo/4",source="agent",division="1A",name="test",duration=.1,
                       fps=30,frames=frames,steps=[dict(t=0,title="test",note="test")])
 

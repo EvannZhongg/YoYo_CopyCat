@@ -1,5 +1,1 @@
-{
-  "pixelsPerMeter": 345,
-  "cordLength": 0.88,
-  "lengthMode": "adaptive"
-}
+{"pixelsPerMeter":345,"lengthMode":"adaptive","tracks":[{"cordLength":0.88}]}

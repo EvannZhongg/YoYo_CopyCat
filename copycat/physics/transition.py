@@ -153,7 +153,7 @@ def fit_transitions(frames,index,budgets,spec,records,groove):
     Reverse time for release. Use the deployed budget of each exposure so
     ordinary winding does not count as transport of unobserved material.
     """
-    routes = [_route(f,index,spec.rope.supports[i]) for i,f in enumerate(frames)]
+    routes = [_route(f,index,spec.supports[i]) for i,f in enumerate(frames)]
     def reserve(i):
         p = [anchor(frames[i],k) for k in frames[i]["strings"][index]]
         return budgets[i]-arc(p)[-1]

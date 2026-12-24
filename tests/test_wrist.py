@@ -3,11 +3,12 @@ import unittest
 
 import numpy as np
 
-from copycat.analysis.calibration import reconstruct_pair
-from copycat.analysis.calibration_spec import CalibrationPlan, PairedPlan
+from copycat.analysis.calibration import expand_routes, reconstruct_cords
+from copycat.analysis.calibration_spec import CalibrationPlan
 from copycat.demo import hand
 from copycat.motion import MotionFile, RIG, ROOT
 from copycat.physics.armcord import WRIST_SEGMENTS, arm_gaps, hand_pair_gap, wrist_arc
+from copycat.physics.cord import FoldPoint, INTERLOCK_PROFILE, interlock
 from copycat.physics.fingers import audit
 from copycat.physics.length import path_length
 from copycat.physics.torso import arm_torso_gap
@@ -20,10 +21,11 @@ def project(division="2A"):
                 elbows={"L":[[0,160,90,.4],[2,160,100,.5]]},handYaw={"R":[[0,15],[2,40]]})
     axle = dict(axis=[1,0,0],turns=[],evidence="两杯左右排列")
     if division=="1A":
-        return dict(data,axle=axle,cordLength=.9,ball=[[40,120,.9]]*3,
-                    depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.3,leftZ=.4,ballZ=.4)],
+        from calibration_projects import single_track
+        return single_track(dict(data,axle=axle,cordLength=.9,ball=[[40,120,.9]]*3,
+                    depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.3,leftZ=.4,ballZ=[.4])],
                     routes=[dict(startFrame=0,nodes=["R10","Y0"])],
-                    observations=[dict(frame=i,status="uncertain",lines=[]) for i in range(3)])
+                    observations=[dict(frame=i,status="uncertain",lines=[]) for i in range(3)]))
     tracks = [dict(ball=[[x,120,.9]]*3,axle=axle,cordLength=.9,
                    phases=[dict(endFrame=0,phase="normal",woundM=0.)],
                    routes=[dict(startFrame=0,nodes=[tie,f"Y{k}"],evidence="独立出线")])
@@ -31,7 +33,8 @@ def project(division="2A"):
     tracks[0]["routes"][0]["nodes"].insert(1,"sleeve")
     tracks[0]["bodyWraps"] = dict(sleeve=dict(type="wrist",side="L",evidence="逆向滑过袖口",
                                               keys=[[0,.3,190,10],[2,.5,170,-10]]))
-    return dict(data,tracks=tracks,depth=[[0,0.,.3,.4,.4,.5]])
+    return dict(data,tracks=tracks,depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.3,leftZ=.4,ballZ=[.4,.5])],
+                observations=[dict(frame=i,status="uncertain",lines=[]) for i in range(3)])
 
 
 class WristArc(unittest.TestCase):
@@ -59,7 +62,7 @@ class WristArc(unittest.TestCase):
                 wrist_arc(body,"L",.2,0,90)
 
     def test_moving_wrap_survives_material_and_surface_solve(self):
-        plan = PairedPlan(project())
+        plan = CalibrationPlan(project())
         body = np.zeros((3,17,3))
         body[:,:7,1] = 1.
         body[:,9] = [0.,0.,.45]
@@ -75,7 +78,7 @@ class WristArc(unittest.TestCase):
                 h[:,9:13] = [[0.,y,.45] for y in (.085,.13,.155,.17)]
             hands[side] = h
         positions = [np.tile(point,(3,1)) for point in ([.23,0.,.35],[0.,.45,.54])]
-        frames = reconstruct_pair(body,hands,np.arange(3)/30,plan,lambda p:p,positions)
+        frames = reconstruct_cords(body,hands,np.arange(3)/30,plan,lambda p:p,positions)
         for i,f in enumerate(frames):
             path = f["strings"][0]
             self.assertEqual((path[0],path[-1]),("R10","Y0"))
@@ -130,7 +133,7 @@ class WristCalibration(unittest.TestCase):
         self.assertLess(crossing["maxLengthErrorMm"],.01)
 
     def test_arm_pose_tracks_share_the_observation_clock(self):
-        for division,model in (("1A",CalibrationPlan),("2A",PairedPlan),("3A",PairedPlan)):
+        for division,model in (("1A",CalibrationPlan),("2A",CalibrationPlan),("3A",CalibrationPlan)):
             src = project(division)
             self.assertEqual(model(src)["elbows"],src["elbows"])
             self.assertEqual(model(src)["handYaw"],src["handYaw"])
@@ -144,13 +147,13 @@ class WristCalibration(unittest.TestCase):
         src = project()
         wrap = src["tracks"][0]["bodyWraps"]["sleeve"]
         wrap["keys"] = [[0,0.,340,390],[2,1.,370,420]]
-        self.assertEqual(PairedPlan(src)["tracks"][0]["bodyWraps"]["sleeve"]["keys"],wrap["keys"])
+        self.assertEqual(CalibrationPlan(src)["tracks"][0]["bodyWraps"]["sleeve"]["keys"],wrap["keys"])
         for rows in ([],[[0,-.1,0,90]],[[0,1.1,0,90]],[[3,.5,0,90]],[[0,.5,0,0]],
                      [[0,.5,10,370]],[[0,.5,10,-350]],[[0,.5,0,90],[1,.5,0,-90]],
                      [[1,.5,0,90],[1,.5,0,90]],[[2,.5,0,90],[1,.5,0,90]]):
             wrap["keys"] = rows
             with self.subTest(rows=rows),self.assertRaises(ValueError):
-                PairedPlan(src)
+                CalibrationPlan(src)
 
     def test_interlock_index_counts_only_earlier_expanded_arcs(self):
         src = project()
@@ -160,20 +163,46 @@ class WristCalibration(unittest.TestCase):
         second["routes"][0]["nodes"][1:1] = ["fold","other"]
         src["interlocks"] = [dict(name="fold",pixels=[[0,100,170],[2,120,180]],
                                   upperFront="L",evidence="共同折返点")]
-        self.assertEqual(PairedPlan(src).interlocks,[[([2+WRIST_SEGMENTS,1],"L")]]*3)
+        self.assertEqual(CalibrationPlan(src).interlocks,[[([2+WRIST_SEGMENTS,1],"L")]]*3)
         src["interlocks"][0]["name"] = "sleeve"
         first["routes"][0]["nodes"].remove("fold")
         second["routes"][0]["nodes"][1] = "sleeve"
         with self.assertRaisesRegex(ValueError,"同名"):
-            PairedPlan(src)
+            CalibrationPlan(src)
+
+    def test_multiple_interlocks_use_stations_after_wrist_expansion_only(self):
+        src = project()
+        first,second = src["tracks"]
+        first["routes"][0]["nodes"].insert(2,"fold")
+        first["routes"][0]["nodes"].insert(3,"pair")
+        second["bodyWraps"] = dict(other=dict(first["bodyWraps"]["sleeve"],side="R"))
+        second["routes"][0]["nodes"][1:1] = ["fold","other","pair"]
+        src["interlocks"] = [
+            dict(name="fold",pixels=[[0,100,170],[2,120,180]],upperFront="L",evidence="共同折返点"),
+            dict(name="pair",pixels=[[0,110,175],[2,130,185]],upperFront="R",evidence="第二个共同折返点"),
+        ]
+        plan = CalibrationPlan(src)
+        body = np.zeros((3,17,3))
+        body[:,9:11,2] = RIG["forearm"]
+        expanded = [expand_routes(body,rope,lambda xy:xy/plan["pixelsPerMeter"]) for rope in plan.ropes]
+        groups = {mark["name"]:k for k,mark in enumerate(src["interlocks"])}
+        for i,marks in enumerate(plan.interlocks):
+            paths = [points[i] for points,_ in expanded]
+            frame = dict(strings=paths,R=[[-.2,0.,.4]]*21,L=[[.2,0.,.4]]*21)
+            interlock(frame,marks)
+            for path,(_,routes) in zip(paths,expanded,strict=True):
+                expected = []
+                for key in routes[i]:
+                    expected.extend([groups.get(key)]*(len(INTERLOCK_PROFILE) if key in groups else 1))
+                self.assertEqual([p.group if isinstance(p,FoldPoint) else None for p in path],expected)
 
     def test_local_guide_conflict_and_expanded_route_limit(self):
         src = project()
         track = src["tracks"][0]
         track["guides"] = {"sleeve":[[0,100,170]]}
         with self.assertRaisesRegex(ValueError,"同名"):
-            PairedPlan(src)
+            CalibrationPlan(src)
         del track["guides"]
         track["routes"][0]["nodes"][1:2] = ["sleeve"]*(1+62//(WRIST_SEGMENTS+1))
         with self.assertRaisesRegex(ValueError,"64"):
-            PairedPlan(src)
+            CalibrationPlan(src)

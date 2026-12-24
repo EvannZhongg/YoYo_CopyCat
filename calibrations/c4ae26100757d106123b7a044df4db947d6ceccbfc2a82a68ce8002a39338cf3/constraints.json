@@ -1,13 +1,1 @@
-{
- "pixelsPerMeter": 395,
- "cordLength": 1.11,
- "lengthMode": "adaptive",
- "limitPx": 9,
- "traced": [
-  [
-   181,
-   189,
-   5
-  ]
- ]
-}
+{"pixelsPerMeter":395,"lengthMode":"adaptive","limitPx":9,"tracks":[{"cordLength":1.11,"traced":[[181,189,5]]}]}

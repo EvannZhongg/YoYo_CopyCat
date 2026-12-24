@@ -1,6 +1,6 @@
 # 分层标定
 
-适用于 `calibrationMode: layered`。按[标准流程](../SKILL.md#标准流程)提取并核对[候选](CANDIDATES.md)。已有工程先[读局部窗口](EDITING.md#修改分层工程)，窗口合并了多层信息，不能原样写回。根据清单加读[自由端](#自由端)或[配重](#配重)。双绳工程只复用本页的[指面对象](#指面标注)，字段位置见[双绳格式](DUAL.md)。
+适用于 `calibrationMode: layered`。按[标准流程](../SKILL.md#标准流程)提取并核对[候选](CANDIDATES.md)。已有工程先[读局部窗口](EDITING.md#修改分层工程)，窗口合并了多层信息，不能原样写回。根据清单加读[自由端](#自由端)或[配重](#配重)。双绳另读[跨轴与穿套](DUAL.md)。
 
 ## observations.json
 
@@ -15,45 +15,47 @@
 | `uncertain` | 归属存疑或模糊，保留能辨认的线，允许空对象 |
 | `not_visible` | 确认不可见，`lines` 为空对象 |
 
-实测球心 `ball` 和配重中心 `weight` 写在对应观测行，格式为 `[x,y,评分]`，评分大于 0 且不超过 1。遮挡时省略该点，把估计位置写入推断层。可用 `note` 记录拖影和遮挡。未审阅的帧保留 `pending` 和空的 `lines: {}`，正式求解前须逐帧复核。
+实测球心用 `balls` 数组，按球号逐项写入，缺测填 null，例如 `[[220,240,0.9],null]`。配重中心单列 `weight`。每个实测点格式为 `[x,y,评分]`，评分大于 0 且不超过 1。遮挡时省略该点，把估计位置写入推断层。可用 `note` 记录拖影和遮挡。未审阅的帧保留 `pending` 和空的 `lines: {}`，正式求解前须逐帧复核。
 
 ## hypotheses.json
+
+固定写 `"version":"yoyo-calibration/2"`。假设和约束的 `tracks` 都按绳号排列，长度等于 manifest 中的 count。单绳也填写数组。轴向、路线、导向点、遮挡、收放和回股跟随各自的绳。双绳固定 R10 → Y0、L10 → Y1，单绳固定系绳端由首个节点决定。所有路线共享时钟、身体和双手姿态。
 
 | 字段 | 写法 |
 | --- | --- |
 | `observationsSha256` | 完成补描后，对实际要编译的观测表运行 inspect-calibration，复制其 `baseSha256` |
-| `name`、`division` | 片名与组别。固定系绳从 R10 或 L10 起绳，全片不换手。配重从 CW 起绳。默认以 Y0 结束，自由端以托绳指面或 FREE 结束 |
-| `timeline` | 从 0 到末帧。用 `visits` 按绳序列出初始经过，用 `events` 表达 pickup、slide、release，用 `shape` 描述相邻经过间的临时弯折。每次经过单独命名。见[时间线规则](EDITING.md#修改分层工程) |
-| `bodyWraps` | 可选的[后颈、肘部和大腿绕行](#身体绕行)，在相邻经过之间按名称引用 |
+| `name`、`division` | 片名与组别。固定系绳从 R10 或 L10 起绳，全片不换手。配重从 CW 起绳。默认以本球轴结束，自由端以托绳指面或 FREE 结束 |
+| `tracks[k].timeline` | 从 0 到末帧。用 `visits` 按绳序列出初始经过，用 `events` 表达 pickup、slide、release，用 `shape` 描述相邻经过间的临时弯折。每次经过单独命名。见[时间线规则](EDITING.md#修改分层工程) |
+| `tracks[k].bodyWraps` | 可选的[后颈、肘部和大腿绕行](#身体绕行)，在相邻经过之间按名称引用 |
 | `legLifts` | 可选的[抬腿关键帧](#身体绕行)，按骨架侧 L、R 分开写 |
-| `cases`、`selected` | 至少一个具名解释，每项必填 evidence。用 edits 表达相对共同时间线的差异，按需加 [assignments](LINE_EVIDENCE.md#股归属与权重)、[depthOrder](DEPTH.md) 或替换 phases、axle、steps。多个解释用 selected 选默认项，或每次指定 --hypothesis |
-| `takeCandidates`、`ball`、`weight` | 可选用核对过的[候选轨迹](CANDIDATES.md)。缺失位置或候选修订用 `[帧,x,y,评分]`，遮挡估计评分为 0。已有直接观测的帧不能再写同一目标 |
+| `cases`、`selected` | 至少一个具名解释，每项必填 evidence。用 edits 表达相对共同时间线的差异，按需加 [assignments](LINE_EVIDENCE.md#股归属与权重)、[depthOrder](DEPTH.md) 或用 case.tracks[k] 替换 phases、axle，用 case.steps 替换步骤。多个解释用 selected 选默认项，或每次指定 --hypothesis |
+| `takeCandidates`、`tracks[k].ball`、`weight` | 可选用核对过的[候选轨迹](CANDIDATES.md)。缺失位置或候选修订用 `[帧,x,y,评分]`，遮挡估计评分为 0。已有直接观测的帧不能再写同一目标 |
 | `grips` | 关键帧 `[帧,Rx,Ry,Lx,Ly]`，按骨架 R、L 排列。固定系绳时，系绳手取中指 10，另一手取食指 7，配重时两手取食指 7。实际接触用 support 表达 |
-| `depth` | 关键帧如 `{"frame":0,"shoulderYawDeg":28,"rightZ":0.43,"leftZ":0.32,"ballZ":0.49}`。正角表示右肩更靠近镜头，Z 用米。配重时每项还需 weightZ |
-| `axle` | [先核对双杯并校准初值](AXLE.md)。按稳定段和转向段填写 axis、evidence、turns。转向区间递增且不重叠，注明可见帧和估计的前后倾角 |
+| `depth` | 关键帧如 `{"frame":0,"shoulderYawDeg":28,"rightZ":0.43,"leftZ":0.32,"ballZ":[0.49]}`。ballZ 按球号排列。正角表示右肩更靠近镜头，Z 用米。配重时每项还需 weightZ |
+| `tracks[k].axle` | [先核对双杯并校准初值](AXLE.md)。按稳定段和转向段填写 axis、evidence、turns。转向区间递增且不重叠，注明可见帧和估计的前后倾角 |
 | `steps` | 如 `[{"startFrame":0,"title":"放球","note":"右中指系绳，左手张开。"}]`，从 0 开始 |
 
-也可用 `routes` 路线键，每项从 startFrame 起生效到下一键之前。它与 timeline 必须二选一。固定端点可用 timeline，松开或接回自由绳尾时改用 [routes](#自由端)。所有关键帧按帧号递增。
+也可用 `tracks[k].routes` 路线键，每项从 startFrame 起生效到下一键之前。它与 timeline 必须二选一。固定端点可用 timeline，松开或接回自由绳尾时改用 [routes](#自由端)。所有关键帧按帧号递增。
 
 ## constraints.json
 
 | 字段 | 写法 |
 | --- | --- |
 | `pixelsPerMeter` | 正数。用清晰球径和肩宽交叉估计像素/米 |
-| `cordLength` | 一根绳的材料总长（米），大于 0 且至多 5。用多个拉紧帧核对，按材料顺序累加各段弧长，再加轴上卷绕量。折返重合的两段各计一次，仍只填一个总长 |
+| `tracks[k].cordLength` | 一根绳的材料总长（米），大于 0 且至多 5。用多个拉紧帧核对，按材料顺序累加各段弧长，再加轴上卷绕量。折返重合的两段各计一次，仍只填一个总长 |
 | `lengthMode` | 默认 adaptive，放出长度为上限，未解释余量单列。尺度和完整绳路可信时可用 fixed 强制等长。命令行优先 |
 | `limitPx`、`limits` | visible 帧须有正的像素容差。limitPx 给默认值，limits 用 `[[帧,容差],…]` 按帧覆盖，如 `[[3,5],[4,7]]`，只指定 visible 帧 |
 | `lines` | 按帧和线名设置[拟合权重或留出复核](LINE_EVIDENCE.md#股归属与权重)。观测行的同名字段保存像素折线 |
-| `straightSpans` | 只锁定有依据的直股，使用经过 id 的有序对，见[直股和配对](#直股和配对) |
+| `tracks[k].straightSpans` | 只锁定有依据的直股，使用经过 id 的有序对，见[直股和配对](#直股和配对) |
 | `paired` | 可选的逐帧配对区间，用于播放器回投复核，与双绳工程格式无关 |
-| `traced`（固定系绳） | 实测绳路区间，每行 `[起帧,止帧,允许位移像素]`。区间内不能混用自动曲线、绕臂和释放点 |
-| `armSide`（固定系绳） | 绕臂避让，每行 `[起帧,止帧,三维避让向量,额外间距米数]` |
+| `tracks[k].traced`（固定系绳） | 实测绳路区间，每行 `[起帧,止帧,允许位移像素]`。区间内不能混用自动曲线、绕臂和释放点 |
+| `tracks[k].armSide`（固定系绳） | 绕臂避让，每行 `[起帧,止帧,三维避让向量,额外间距米数]` |
 
 ## 指面标注
 
 搭指前和脱指后沿相邻支点之间的同一股追踪。分层工程的按画面求解会在可调整的自由段上比较多帧间隙和余量变化。原有支点仍按标定保留。若回放中绳股突然吸向手指，检查[搭脱诊断](DIAGNOSTICS.md)和原片中的折返、遮挡及出线，必要时重标股归属或搭脱帧。
 
-本节的 support 对象也适用于双绳路线。下方 timeline 示例仅用于分层。先定位搭线前、受力转折、滑移和脱线后的独立曝光。识别绳从哪一面绕过时，查看指缘遮挡、两侧出线方向及手指运动是否带动绳股。只在投影中重合的一帧不足以确认搭绳。被遮挡的两段可见绳芯分开描，保留缺口。
+下面是单条轨迹内的时间线。先定位搭线前、受力转折、滑移和脱线后的独立曝光。识别绳从哪一面绕过时，查看指缘遮挡、两侧出线方向及手指运动是否带动绳股。只在投影中重合的一帧不足以确认搭绳。被遮挡的两段可见绳芯分开描，保留缺口。
 
 | 字段 | 标注方法 |
 | --- | --- |
@@ -102,13 +104,13 @@
 
 - **收放与交接**。`phases` 从 0 起，每项如 `{"endFrame":0,"phase":"normal","woundM":0}`，后续状态描述截至这一帧的区间，卷绕量线性插值，末项后恢复常态。轴到指再回轴时可写 `fingerReturns`，每项含 `start,end,joint,side,evidence`，路线以 `Y0 R8 Y0` 等收尾，避开 traced 实测及绕臂转搭区间。`fingerReturns.side` 描述球槽出股方向，沿轴向与径向的叉积取 1，反向取 −1。手指绕行面另在 `support.side` 中填写。
 - **折点与松圈**。`guides` 按名称给出 `[[帧,x,y],…]`，在 `timeline.shape[].via` 中引用。共享三维折点才重用名称，投影相交则各自独立。`curves` 列出松圈控制点名称。可在 `guideDepthMm` 写 `[[帧,{"点名":相对球心Z毫米}]]`，内部折点仅用于实测区间。非实测帧只允许标注[自由绳尾](#自由端)。
-- **反三角等相扣绳形**。在支持 `traced` 的单绳标定中，把可辨认的相扣区间写入 constraints.json 的 `traced`，两次经过同一交汇点时引用同名折点。普通松圈拟合可能把同名折点沿不同支段分别平滑。用 `inspect --fields strings` 确认两次经过的三维坐标完全一致，再核对从交汇点到手指和球槽的各条短边。只在画面上交叉的两段仍要分别标注。
+- **反三角等相扣绳形**。在允许实测的轨迹中，把可辨认的相扣区间写入 constraints.json 的 `tracks[k].traced`，两次经过同一交汇点时引用同名折点。普通松圈拟合可能把同名折点沿不同支段分别平滑。用 `inspect --fields strings` 确认两次经过的三维坐标完全一致，再核对从交汇点到手指和球槽的各条短边。只在画面上交叉的两段仍要分别标注。
 - **局部姿势**。`handYaw`、`elbows` 按 L/R 分别列出 `[帧,度]`、`[帧,x,y,权重]`。`fingerPoses` 每项含 `digit`（如 `LThumb`）、`evidence` 和 `keys`。每行 `[帧,指根,第二点,第三点,指尖]` 的四点均为相对手腕的三维毫米坐标，仅用于该段未挂绳的手指。
 - **绕臂**。`behind` 每行 `[起帧,止帧,遮挡物]` 包含两端。遮挡物填 L 或 R 表示该侧手臂，填 head 表示头部。`armContact` 用 `[帧,从肘到肩的比例,袖面偏转度]` 定义托绳侧的 `arm` 点。`armTransfers` 每项按 `start < lift < contact < release` 给出开始、提绳、触轴、脱臂的帧号。以 R10 起绳为例，触轴前后路线由 `R10 arm L7 Y0` 变为 `R10 Y0 L7 Y0`。
 
 ## 身体绕行
 
-分层可用以下三类绕行。双绳的 `bodyWraps` 写在每条轨迹中，仅支持[双绳绕腕](DUAL.md#双绳绕腕)。
+各轨迹可用以下三类绕行。双绳还支持[双绳绕腕](DUAL.md#双绳绕腕)。
 
 在 hypotheses.json 的 `bodyWraps` 中命名绕行，再把名称放入对应绳股的 `timeline.shape[].via`，或直接在路线键中引用。以下为三个独立的示例。
 
@@ -149,19 +151,21 @@
 ```json
 {
   "division":"4A",
-  "routes":[
-    {"startFrame":0,"nodes":["R10","L7"]},
-    {"startFrame":5,"nodes":["R10","Y0","L7"]},
-    {"startFrame":9,"nodes":["R10","Y0","FREE"]},
-    {"startFrame":12,"nodes":["R10","FREE"]},
-    {"startFrame":16,"nodes":["R10","L7"]}
-  ],
-  "guides":{"FREE":[[9,451,305],[11,480,275],[13,448,248],[15,407,261]]},
-  "phases":[{"endFrame":0,"phase":"normal","woundM":0}]
+  "tracks":[{
+    "routes":[
+      {"startFrame":0,"nodes":["R10","L7"]},
+      {"startFrame":5,"nodes":["R10","Y0","L7"]},
+      {"startFrame":9,"nodes":["R10","Y0","FREE"]},
+      {"startFrame":12,"nodes":["R10","FREE"]},
+      {"startFrame":16,"nodes":["R10","L7"]}
+    ],
+    "guides":{"FREE":[[9,451,305],[11,480,275],[13,448,248],[15,407,261]]},
+    "phases":[{"endFrame":0,"phase":"normal","woundM":0}]
+  }]
 }
 ```
 
-- `FREE` 仅可作末端，须提供 `guides.FREE` 的 `[帧,x,y]` 像素轨迹。在甩出、弧顶、回摆和接回前补键。转弯处的松圈另用具名导向点。未标注时绳尾深度先沿用最后一个支点。若脱轴时绳尾仍在腿的另一侧，可在 `hypotheses.json` 的 `guideDepthMm` 逐帧填 `[[12,{"FREE":-80}]]`，表示该帧绳尾估计比球心远 80 毫米。正值朝镜头，不向未标帧延续。只用于路线以 FREE 结束且不在 `traced` 内的帧。注明遮挡依据，求解后复核实际深度与绕向。导出的 yoyo/4 用三维坐标或指面对象表示绳尾，不写 FREE。
+- `FREE` 仅可作末端，须提供 `guides.FREE` 的 `[帧,x,y]` 像素轨迹。在甩出、弧顶、回摆和接回前补键。转弯处的松圈另用具名导向点。未标注时绳尾深度先沿用最后一个支点。若脱轴时绳尾仍在腿的另一侧，可在 `hypotheses.json` 的 `tracks[0].guideDepthMm` 逐帧填 `[[12,{"FREE":-80}]]`，表示该帧绳尾估计比球心远 80 毫米。正值朝镜头，不向未标帧延续。只用于路线以 FREE 结束且不在 `traced` 内的帧。注明遮挡依据，求解后复核实际深度与绕向。导出的 yoyo/4 用三维坐标或指面对象表示绳尾，不写 FREE。
 - 无卷绕时保持 normal 和零卷绕。`--raw` 只估计持尾和搭轴，不自动标卷绕。起手放绳、末段卷收确有依据时才在 `phases` 标 throw 或 return。高抛距离不计入材料长度。
 - 腿下穿绳先按[身体绕行](#身体绕行)标 `legLifts`。有出入线证据再把 `bodyWraps` 中的 thigh 名称插入对应股。球被手臂或头部挡住时核对 `behind`，与绳股绕行分别标注。
 
@@ -173,7 +177,7 @@
 
 | 层 | 需要补充的内容 |
 | --- | --- |
-| 观测 | 逐帧区分 `ball` 与 `weight`。不要把球杯认作另一物体，配重拖影只用于定位，不描成绳芯 |
+| 观测 | 逐帧区分 `balls[0]` 与 `weight`。不要把球杯认作另一物体，配重拖影只用于定位，不描成绳芯 |
 | 假设 | `takeCandidates` 可选 `weight`。逐帧补全配重，估计点用 `[帧,x,y,0]`。两手始终跟踪食指 7。每个 `depth` 键都填 `weightZ`，过球前后同时标 `ballZ`。有遮挡证据时在 case 的 [depthOrder](DEPTH.md) 中用 CW 作参照 |
 | 约束 | 只填一根绳的总长。线位、留出和直股沿用上表。放开配重不表示轴上放绳 |
 

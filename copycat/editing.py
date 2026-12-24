@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StrictInt
 
 from copycat.analysis.calibration_spec import (
-    DepthKey, FreehandDepth, GripSample, Index, Number, RouteKey,
+    DepthKey, GripSample, Index, Number, RouteKey,
 )
 from copycat.analysis.draft import Reading, TrackCorrection, replace_samples, validate_ledger
 from copycat.analysis.timeline import SetShape, SetSupport, SetTimeline, edit_routes
@@ -52,6 +52,7 @@ def summary(clip, *, geometry=False):
         from copycat.checks.diagnostics import diagnose
         report = diagnose(clip)
         issues.update(penetrationFrames=report["penetrationReview"],
+                      strandOverlapFrames=report["strandReview"],
                       fingerWarnings=report["fingerReview"], otherStrandWarnings=report["otherStrandReview"],
                       handShellCollisions=report["handShellReview"],
                         armTorsoCollisions=report["armTorsoReview"],
@@ -99,6 +100,7 @@ class UpdateStep(Record):
 
 class SetRoute(RouteKey):
     op: Literal["setRoute"]
+    cord: Index
 
 
 class SetObservations(Record):
@@ -108,10 +110,11 @@ class SetObservations(Record):
 
 class SetTracks(Record):
     op: Literal["setTracks"]
+    cord: Index
     ball: list[TrackCorrection] = []
     weight: list[TrackCorrection] = []
     grips: list[GripSample] = []
-    depth: list[DepthKey | FreehandDepth] = []
+    depth: list[DepthKey] = []
     guides: dict[str, list[tuple[Index, Number, Number]]] = {}
 
 
@@ -128,7 +131,7 @@ Operation = Annotated[
 
 
 class Patch(Record):
-    version: Literal["yoyo-patch/1"]
+    version: Literal["yoyo-patch/2"]
     baseSha256: str = Field(pattern="^[0-9a-f]{64}$")
     operations: list[Operation] = Field(min_length=1)
 
@@ -142,11 +145,12 @@ def _keys(old, rows, field):
     return [values[k] for k in sorted(values)]
 
 
-def _tracks(data, op):
-    updates = op.model_dump(mode="json", exclude={"op"}, exclude_unset=True)
+def _tracks(shared, track, op):
+    updates = op.model_dump(mode="json", exclude={"op","cord"}, exclude_unset=True)
     if not any(updates.values()):
         raise ValueError("缺少轨迹修改内容")
     for field, rows in updates.items():
+        data = track if field in ("ball","guides") else shared
         if field in ("ball", "weight"):
             if field not in data:
                 raise ValueError(f"标定没有 {field} 轨迹")
@@ -159,8 +163,13 @@ def _tracks(data, op):
             data[field] = _keys(data[field], rows, field)
 
 
-def apply_edits(data, edits):
+def apply_edits(shared, edits):
     for op in edits:
+        data = shared
+        if not isinstance(op, UpdateStep):
+            if op.cord >= len(shared["tracks"]):
+                raise ValueError("补丁绳序越界")
+            data = shared["tracks"][op.cord]
         if isinstance(op, UpdateStep):
             if op.index >= len(data["steps"]) or (op.title is None and op.note is None):
                 raise ValueError("步骤索引越界或缺少修改内容")
@@ -169,14 +178,14 @@ def apply_edits(data, edits):
                 if value is not None:
                     data["steps"][op.index][field] = value
         elif isinstance(op, SetTracks):
-            _tracks(data, op)
+            _tracks(shared, data, op)
         elif isinstance(op, SetRoute):
             routes = {row["startFrame"]: row for row in data["routes"]}
-            routes[op.startFrame] = op.model_dump(mode="json", exclude={"op"}, exclude_none=True)
+            routes[op.startFrame] = op.model_dump(mode="json", exclude={"op","cord"}, exclude_none=True)
             data["routes"] = [routes[i] for i in sorted(routes)]
         else:
             data["routes"] = edit_routes(data["routes"], op, len(data["ball"]))
-    return data
+    return shared
 
 
 def checked_patch(digest, changes):
@@ -221,7 +230,10 @@ def patch_preview(raw, updated):
         old, new = original.get(key), updated.get(key)
         if old == new:
             continue
-        if key in ("grips", "depth", "routes"):
+        if key == "tracks":
+            result[key] = {i:patch_preview(json.dumps(a).encode(),b)["changedKeys"]
+                           for i,(a,b) in enumerate(zip(old,new,strict=True)) if a!=b}
+        elif key in ("grips", "depth", "routes"):
             def by_frame(rows):
                 return {(r[0] if key == "grips" else r["frame" if key == "depth" else "startFrame"]): r
                         for r in rows}

@@ -1,18 +1,18 @@
 import json
 import unittest
 
-from copycat.analysis.calibration_spec import CalibrationPlan
+from calibration_projects import single_plan
 from copycat.checks.review import audit_supports
 from copycat.checks.straight import check_straight, match_straight
 from copycat.physics.surface import support_radius
 
 
 def plan(lines, status="partial", route=("R10", "L7", "Y0"), **kwargs):
-    return CalibrationPlan(dict(
+    return single_plan(dict(
         division="1A", name="sample", sha256="a"*64, fps=30, pixelsPerMeter=100,
         cordLength=3, ball=[[100, 200, 1]]*2, grips=[[0, 0, 100, 100, 100]],
         steps=[dict(startFrame=0, title="sample", note="sample")],
-        depth=[dict(frame=0, shoulderYawDeg=0, rightZ=0, leftZ=0, ballZ=0)],
+        depth=[dict(frame=0, shoulderYawDeg=0, rightZ=0, leftZ=0, ballZ=[0])],
         axle=dict(axis=[0, 0, 1], evidence="front", turns=[]),
         routes=[dict(startFrame=0, nodes=route)],
         observations=[dict(frame=i, lines=lines, status=status) for i in range(2)],
@@ -35,7 +35,7 @@ class StraightEvidence(unittest.TestCase):
                     frame("R10","Y0",dict(node,layer=1),"Y0"),
                     frame("R10","Y0",dict(node,along=.4),"Y0"),
                     frame("R10",node,"Y0")):
-            result = audit_supports([ok,bad],spec.rope,0)
+            result = audit_supports([ok,bad],spec.ropes[0],0)
             self.assertEqual([r["frame"] for r in result],[1])
             self.assertEqual(result[0]["expected"][2]["side"],"front")
 
@@ -54,7 +54,7 @@ class StraightEvidence(unittest.TestCase):
         spec = plan([[[10, 100], [90, 100]]])
         plain = frame("R10", "L7", "Y0")
         bent = frame("R10", [.5, -.4, .3], "L7", (0, 0, 0), "Y0")
-        self.assertEqual(match_straight(plain, spec, 0), match_straight(bent, spec, 0))
+        self.assertEqual(match_straight(plain, spec.ropes[0], 0), match_straight(bent, spec.ropes[0], 0))
         result = check_straight([bent], spec)
         json.dumps(result, allow_nan=False)
         row, = result["review"]
@@ -68,7 +68,7 @@ class StraightEvidence(unittest.TestCase):
         route = ["R10", "Y0", "L7", "Y0"]
         spec = plan([[[100, 110], [100, 190]]], route=route)
         f = frame(*route)
-        self.assertEqual(match_straight(f, spec, 0), {})
+        self.assertEqual(match_straight(f, spec.ropes[0], 0), {})
         result = check_straight([f], spec)
         self.assertEqual([r["span"] for r in result["review"]], [1, 2])
         self.assertEqual(result["ambiguous"], 2)
@@ -79,10 +79,10 @@ class StraightEvidence(unittest.TestCase):
         for line in ([[10, 100], [51, 100]], [[10, 106], [90, 106]],
                      [[10, 100], [50, 104], [90, 100]],
                      [[10, 100], [70, 100], [30, 100], [90, 100]]):
-            self.assertFalse(match_straight(f, plan([line]), 0))
+            self.assertFalse(match_straight(f, plan([line]).ropes[0], 0))
         lines = [[[10, 100], [70, 100]], [[95, 101], [5, 101]]]
-        self.assertFalse(match_straight(f, plan(lines, status="uncertain"), 0))
-        self.assertEqual(match_straight(f, plan(lines), 0)[0]["line"], 1)
+        self.assertFalse(match_straight(f, plan(lines, status="uncertain").ropes[0], 0))
+        self.assertEqual(match_straight(f, plan(lines).ropes[0], 0)[0]["line"], 1)
         self.assertEqual(check_straight([f], plan(lines))["matched"], 1)
 
     def test_deliberate_guide_bends_are_not_counted_as_false_sag(self):
@@ -98,7 +98,7 @@ class StraightEvidence(unittest.TestCase):
         spec = plan([], status="not_visible",
                     straightSpans=[dict(start=0, end=0, span=0, evidence="taut")])
         f = frame("R10", [.5, -.1, 0], "L7", "Y0")
-        self.assertEqual(match_straight(f, spec, 0), {})
+        self.assertEqual(match_straight(f, spec.ropes[0], 0), {})
         row, = check_straight([f, f], spec)["review"]
         self.assertEqual((row["reason"], row["deviationPx"]), ("explicit", 10))
         self.assertIsNone(row["spanErrorPx"])

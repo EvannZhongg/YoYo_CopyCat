@@ -20,7 +20,7 @@ class Distribution(unittest.TestCase):
     def test_manifest_matches_protocol_and_solver_capabilities(self):
         self.assertEqual(set(DIVISIONS), set(get_args(Division)))
         self.assertEqual({k:v["calibrationMode"] for k,v in DIVISIONS.items()},
-                         {"1A":"layered","2A":"paired","3A":"paired","4A":"layered","5A":"layered"})
+                         {"1A":"layered","2A":"layered","3A":"layered","4A":"layered","5A":"layered"})
         self.assertEqual({k for k,v in DIVISIONS.items() if v.get("pairedCords")},{"2A","3A"})
         self.assertEqual({k for k,v in DIVISIONS.items() if v.get("looping")},{"2A"})
         for key, expected in {

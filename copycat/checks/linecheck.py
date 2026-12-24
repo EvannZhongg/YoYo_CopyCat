@@ -1,4 +1,4 @@
-"""Image-space checks for single-cord calibrations. All distances in pixels."""
+"""Image-space checks for calibrated material paths. All distances in pixels."""
 import numpy as np
 
 from copycat.motion import reference
@@ -118,43 +118,62 @@ def validate_observations(spec, count, *, draft=False):
 
 
 def check_frames(frames, spec, *, enforcing=False):
+    from copycat.analysis.calibration_spec import route_pins
+
     results = []
     for i,original in enumerate(spec["observations"]):
-        row = fit_observation(original) if enforcing else original
-        strokes = row["lines"]
-        item = dict(frame=i,t=frames[i]["t"],status=row["status"],passed=None)
+        item = dict(frame=i,t=frames[i]["t"],status=original["status"],passed=None)
         results.append(item)
-        visible = row["status"] == "visible"
-        if not strokes or (enforcing and not visible):
+        visible = original["status"]=="visible"
+        if not original["lines"] or (enforcing and not visible):
             continue
-        xy = projection(frames[i],np.array(spec["ball"][i][:2]),spec["pixelsPerMeter"])
-        path = frames[i]["strings"][0]
-        hints = row.get("lineHints", [])
-        same_route = True
-        if any("span" in h for h in hints):
-            from copycat.analysis.calibration_spec import route_pins
-            route = spec.rope.routes[i]
-            same_route = [route[j] for j in route_pins(route)] == list(path_pins(path).values())
-        targets = line_targets(path,xy,row) if same_route else None
-        errors,extra = compare_lines(xy,strokes,row["masks"] if visible else None,targets)
-        if visible:
-            item.update(limit=row["limit"],extra=None if extra is None else round(extra,3),
-                        passed=same_route and max(*errors,extra or 0.)<=row["limit"])
-        item["edges"] = [round(float(e),3) for e in errors]
-        if hints and not enforcing:
-            item["lineEvidence"] = []
-            for j,hint in enumerate(hints):
-                detail = dict(hint, line=j, pathErrorPx=item["edges"][j],
-                              passed=errors[j] <= row["limit"] if visible else None)
-                if hint["use"] == "fit":
+        edges, details, extras = {}, {}, []
+        valid = True
+        for rope in spec.ropes:
+            row = rope.fit_observations[i] if enforcing else rope["observations"][i]
+            if not row["lines"]:
+                continue
+            k = rope.index
+            ids = rope.line_indices[i]
+            if enforcing and original.get("lineHints"):
+                ids = [j for j in ids if original["lineHints"][j]["use"]=="fit"]
+            xy = projection(frames[i],np.array(rope["ball"][i][:2]),spec["pixelsPerMeter"],k)
+            path = frames[i]["strings"][k]
+            hints = row.get("lineHints", [])
+            route = rope.routes[i]
+            same = [route[j] for j in route_pins(route)] == list(path_pins(path).values())
+            if not same and any("span" in h for h in hints):
+                valid = False
+            targets = line_targets(path,xy,row) if same else None
+            errors,extra = compare_lines(xy,row["lines"],row["masks"] if visible else None,targets)
+            if extra is not None:
+                extras.append(extra)
+            for j,(line,error) in enumerate(zip(ids,errors,strict=True)):
+                edges[line] = round(error,3)
+                if visible and error>row["limit"]:
+                    valid = False
+                if not hints or enforcing:
+                    continue
+                hint = hints[j]
+                detail = dict(hint,line=line,pathErrorPx=edges[line],
+                              passed=error<=row["limit"] if visible else None)
+                if hint["use"]=="fit":
                     detail.setdefault("weight",1.)
                 if "span" in hint:
-                    if same_route:
-                        detail["spanErrorPx"] = item["edges"][j]
-                        detail["pathErrorPx"] = round(float(distances(samples(strokes[j]),[xy]).max()),3)
+                    if same:
+                        detail["spanErrorPx"] = edges[line]
+                        detail["pathErrorPx"] = round(float(distances(samples(row["lines"][j]),[xy]).max()),3)
                     else:
-                        detail.update(spanErrorPx=None, passed=None, reason="routeMismatch")
-                item["lineEvidence"].append(detail)
+                        detail.update(spanErrorPx=None,passed=None,reason="routeMismatch")
+                details[line] = detail
+        if edges:
+            item["edges"] = [edges[j] for j in sorted(edges)]
+            if visible:
+                extra = max(extras,default=None)
+                item.update(limit=original["limit"],extra=None if extra is None else round(extra,3),
+                            passed=valid and (extra or 0.)<=original["limit"])
+        if details:
+            item["lineEvidence"] = [details[j] for j in sorted(details)]
     return results
 
 

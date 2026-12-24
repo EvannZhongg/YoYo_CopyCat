@@ -64,6 +64,8 @@ In 2A and 3A replays, the orange string runs from the right middle finger R10 to
 
 Replays now use `yoyo/4`. Each finger visit records a radial `layer`. Two strands can sit side by side or stack at one point, one string diameter apart. The player numbers layers from 1, starting at the finger. Earlier replay files must be regenerated. See [finger contact](docs/finger-contact.md) and the [cord factor graph](docs/development.md#绳路因子图).
 
+All five divisions use one `yoyo-calibration/2` project. Each cord has its own timeline, evidence assignments and length budget. Shared turns and strand collisions are solved with separate length constraints for each cord. Use `yoyo-patch/2` with a zero-based `cord` for route and track edits. Replays use `yoyo/4`.
+
 Adaptive reconstruction from a layered calibration checks how a strand approaches or leaves a finger and limits abrupt changes in unexplained length around the event. In a review report, inspect `fingerTimeline.events` for the free strand gap and length changes. A small gap alone cannot confirm which strand the finger caught.
 
 ## Analyze with an Agent
@@ -75,7 +77,7 @@ Configure the Agent from the first-run guide or "Guide" to load the [yoyo-analys
 ## Documentation
 
 - [Development and packaging](docs/development.md): source setup, project structure, analysis and replay internals, packaging and updates.
-- [From video evidence to verifiable motion](docs/annotation-flow.md): shared observation flow, dual-string and layered calibration, validation and troubleshooting.
+- [From video evidence to verifiable motion](docs/annotation-flow.md): shared observation flow, multi-cord calibration, validation and troubleshooting.
 - [Yo-yo, string and finger constraints](docs/finger-contact.md): finger surface contact, string length, direction and review checks.
 - [Rope length and straight strands](docs/rope-reconstruction.md): length modes, why straight strands bend and how to diagnose them.
 - [Yoyo analysis Skill](skills/yoyo-analysis/SKILL.md) and references, including the [motion protocol](skills/yoyo-analysis/references/PROTOCOL.md).

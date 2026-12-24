@@ -112,7 +112,7 @@ class DraftCompilation(unittest.TestCase):
         self.plan = dict(division="1A", name="trial", observationsSha256="a"*64,
                          cases=dict(main=dict(evidence="左手托绳")),
                          axle=dict(axis=[0,0,1], turns=[], evidence="正面"),
-                         depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.2,leftZ=.1,ballZ=.3)],
+                         depth=[dict(frame=0,shoulderYawDeg=0,rightZ=.2,leftZ=.1,ballZ=[.3])],
                          steps=[dict(startFrame=0,title="搭指",note="看左手")],
                          takeCandidates=["ball","grips"],
                          timeline=dict(start=0,end=2,
@@ -126,7 +126,9 @@ class DraftCompilation(unittest.TestCase):
                                reviewQueue=[dict(frame=1,reasons=["Y0Low"])])
 
     def compile(self, plan, candidates=None):
-        rules = dict(pixelsPerMeter=400, cordLength=1.2)
+        plan = dict(plan,version="yoyo-calibration/2")
+        plan["tracks"] = [{k:plan.pop(k) for k in ("ball","timeline","axle","routes") if k in plan}]
+        rules = dict(pixelsPerMeter=400, tracks=[dict(cordLength=1.2)])
         return compile_calibration(self.ledger,plan,rules,candidates)[1]
 
     def test_pending_can_be_inspected_but_never_exported(self):
@@ -143,10 +145,10 @@ class DraftCompilation(unittest.TestCase):
     def test_explicit_selection_and_sparse_correction_preserve_scores(self):
         plan = self.plan | dict(ball=[[1,15,48,.6]], grips=[[2,13,23,33,43]])
         result = self.compile(plan,self.candidates)
-        self.assertEqual(result["ball"], [[10,30,.8],[15,48,.6],[15,45,0]])
+        self.assertEqual(result["tracks"][0]["ball"], [[10,30,.8],[15,48,.6],[15,45,0]])
         self.assertEqual(result["grips"][2],[2,13,23,33,43])
         self.assertEqual(self.candidates["tracks"][0]["samples"][1],[15,45,0])
-        self.assertEqual(result["routes"][1],dict(startFrame=1, nodes=["R10","L7","Y0"],ids=["tie","left","end"]))
+        self.assertEqual(result["tracks"][0]["routes"][1],dict(startFrame=1, nodes=["R10","L7","Y0"],ids=["tie","left","end"]))
         self.assertNotIn("timeline",result)
         self.assertNotIn("takeCandidates",result)
         self.assertNotIn("source",result)
